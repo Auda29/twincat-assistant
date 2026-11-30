@@ -30,11 +30,12 @@ namespace TwinCatAssistant.Native
         internal bool EngineeringEditorProfileEnabled { get { return _engineeringEditorEnabled; } }
         internal string EngineeringProfileCaption => _activeEngineeringProfile == "debug" ? "DebugCaption"
             : _activeEngineeringProfile == "editor" ? "EditorCaption" : "ReadOnlyCaption";
+        private bool EngineeringEditorSuspended => _engineeringProjectSuspended || _engineeringWebViewSuspended;
 
         private bool EditorProfileIsCurrent()
         {
             ThreadHelper.ThrowIfNotOnUIThread();
-            return !_disposed && _engineeringEditorEnabled && !_engineeringProjectSuspended
+            return !_disposed && _engineeringEditorEnabled && !EngineeringEditorSuspended
                 && _editorTransport != null && _engineering?.Binding != null
                 && _engineering.Binding.SessionId == _editorBinding && _chatSession?.IsRunning == true
                 && CanPromptCurrentChat() && _chatBinding?.IsGeneral == false
@@ -56,9 +57,9 @@ namespace TwinCatAssistant.Native
             bool SameContext() => !_disposed && !cancellation.IsCancellationRequested && session != null && session == _engineering
                 && binding != null && binding.Same(session.Binding) && generation == _editorGeneration;
             if (!SameContext()) return false;
-            if (!_engineeringProjectSuspended) return true;
+            if (!EngineeringEditorSuspended) return true;
             var elapsed = Stopwatch.StartNew();
-            while (SameContext() && _engineeringProjectSuspended)
+            while (SameContext() && EngineeringEditorSuspended)
             {
                 var remaining = milliseconds - (int)elapsed.ElapsedMilliseconds;
                 if (remaining <= 0) return false;
@@ -81,11 +82,11 @@ namespace TwinCatAssistant.Native
                 if (!await WaitForTransientProjectResumeAsync(session, binding, cancellation, suspendWait, generation)
                     || timeout.IsCompleted || !EditorProfileIsCurrent()) return false;
                 suspendWait -= (int)elapsed.ElapsedMilliseconds;
-                var capabilityGeneration = _engineeringCapabilityGeneration;
+                var permissionGeneration = _engineeringPermissionGeneration;
                 var pending = ReadChatSelectionAsync();
                 var selection = await Task.WhenAny(pending, timeout) == pending ? await pending : null;
                 if (selection == null || cancellation.IsCancellationRequested || generation != _editorGeneration) return false;
-                if (capabilityGeneration != _engineeringCapabilityGeneration)
+                if (permissionGeneration != _engineeringPermissionGeneration)
                 {
                     // A read that straddled suspension cannot verify the resumed view.
                     if (!waitForResume) return false;
@@ -148,7 +149,7 @@ namespace TwinCatAssistant.Native
                 || selection?.IsSelected != true || selection.profileRequest != null
                 || selection.activeEngineeringProfile != "twincat-readonly"
                 || _chatBinding?.IsGeneral != false || !CanPromptCurrentChat()
-                || _engineering?.Binding == null || _engineeringProjectSuspended
+                || _engineering?.Binding == null || EngineeringEditorSuspended
                 || DateTime.UtcNow < _analysisRetryUtc) return;
             _editorToggleRequested = true;
             try
@@ -332,7 +333,7 @@ namespace TwinCatAssistant.Native
             if (!EditorSelectionMatches(_chatSelection) || _projectWorkspace != _editorWorkspace
                 || _engineering?.Binding == null || _engineering.Binding.SessionId != _editorBinding)
             { RevokeEngineeringEditor(); return; }
-            if (_engineeringProjectSuspended) return;
+            if (EngineeringEditorSuspended) return;
             if (_engineeringEditorChanging && !_engineeringEditorEnabled) return;
             if (!EditorProfileIsCurrent()) RevokeEngineeringEditor();
         }

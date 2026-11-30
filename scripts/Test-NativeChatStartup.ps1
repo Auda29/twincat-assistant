@@ -586,8 +586,9 @@ createInterface({ input: process.stdin }).on('line', line => {
  $token=[Threading.CancellationToken]::None
  $otherProject=[Activator]::CreateInstance($project.GetType(),@([int]$PID,'C:/Synthetic/Other.sln','C:/Synthetic/Other.plcproj'))
  try {
-  foreach($scenario in @('analysis','editor','debug','switch')){
+  foreach($scenario in @('analysis','editor','debug','switch','close')){
    $profile=if($scenario -eq 'switch'){'analysis'}else{$scenario}
+   if($scenario -eq 'close'){$profile='debug'}
    $fixtureSession=[Runtime.Serialization.FormatterServices]::GetUninitializedObject($sessionType)
    $fixtureBinding=$bindingType.GetConstructors($flags)[0].Invoke([object[]]@([Guid]::NewGuid(),[int]$PID,$started,$project.SolutionFile,$project.ProjectFile,'profile-fixture'))
    $sessionType.GetField('binding',$flags).SetValue($fixtureSession,$fixtureBinding)
@@ -598,6 +599,7 @@ createInterface({ input: process.stdin }).on('line', line => {
    if($profile -ne 'analysis'){Request-FixtureProfile (@{editor='Editor';debug='Debug'}[$profile])}
    $selection=Await (Invoke-Private 'ReadChatSelectionAsync' @($true))
    Put '_chatSelection' $selection
+   Await (Invoke-Private 'PermitCurrentChatAsync')|Out-Null
    if($scenario -eq 'analysis'){
     Invoke-Private 'RenderEngineeringProject' @($null,$true)|Out-Null
     Await (Invoke-Private 'EnableEngineeringEditorCoreAsync' @($profile,$selection))|Out-Null
@@ -626,6 +628,17 @@ createInterface({ input: process.stdin }).on('line', line => {
     Await ([Threading.Tasks.Task]::Delay(25))|Out-Null
    }
    Check (!$activation.IsCompleted -and $null -ne (Field '_editorTransport')) "$profile fixture reaches the native bind"
+   if($scenario -eq 'close'){
+    Invoke-Private 'RenderEngineeringProject' @($null,$false)|Out-Null
+    Check (!$activation.IsCompleted -and !(Field '_engineeringEditorEnabled') -and $null -eq (Field '_editorTransport')) 'a real project close revokes the in-flight bind before its reply'
+    New-Item -ItemType File -Path $controlGate|Out-Null
+    Await $activation|Out-Null
+    Await (Field '_editorRevocation')|Out-Null
+    $afterClose=Await (Invoke-Private 'ReadChatSelectionAsync' @($false))
+    Check (!(Test-Path -LiteralPath $controlGate) -and $runtime.IsRunning -and !(Field '_engineeringEditorEnabled') -and $null -eq (Field '_activeEngineeringProfile') -and $null -eq (Field '_debugGrant') -and $null -eq (Field '_editorTransport') -and $afterClose.activeEngineeringProfile -ceq 'twincat-readonly') 'a late editor-ready reply after project close leaves both native and WebView profile authority revoked'
+    Await (Invoke-Private 'FinishChatProfileRequestAsync' @($selection,$null))|Out-Null
+    continue
+   }
    Invoke-Private 'RenderEngineeringProject' @($null,$true)|Out-Null
    if($scenario -eq 'switch'){
     Invoke-Private 'RenderEngineeringProject' @($otherProject,$false)|Out-Null
@@ -666,13 +679,21 @@ createInterface({ input: process.stdin }).on('line', line => {
    Check ((Await $verification) -and (Invoke-Private 'EngineeringOpenSourceIsCurrent' @($fixtureBinding,$epoch))) "$profile resumes WebView verification, new approvals and buffer eligibility"
    if($profile -eq 'debug'){
     Invoke-Private 'RenderEngineeringProject' @($null,$true)|Out-Null
-    $debugContext=$sessionType.GetMethod('CreateRequest',$flags).Invoke($fixtureSession,@('debug.context',[Guid]::NewGuid(),@{}))
-    $watch=Invoke-Private 'DispatchEditorEngineeringAsync' @($fixtureSession,'debug',$debugContext,$token,$generation)
-    Check (!$watch.IsCompleted) 'Debug context waits for the project instead of reading during suspension'
+    Await (Invoke-Private 'PermitCurrentChatAsync')|Out-Null
+    $suspendedView=Await (Invoke-Private 'ReadChatSelectionAsync' @($false))
+    Check ($suspendedView.activeEngineeringProfile -ceq 'twincat-readonly' -and (Field '_activeEngineeringProfile') -ceq 'debug') 'suspended WebView permission masks the retained Debug profile'
+    $createRequest=$sessionType.GetMethod('CreateRequest',$flags)
+    $debugContext=$createRequest.Invoke($fixtureSession,@('debug.context',[Guid]::NewGuid(),@{}))
     Invoke-Private 'RenderEngineeringProject' @($project,$false)|Out-Null
     (Field '_engineeringRefreshDelay').Stop()
+    # Start the poll before pumping the dispatcher that publishes the permit.
+    $watch=Invoke-Private 'DispatchEditorEngineeringAsync' @($fixtureSession,'debug',$debugContext,$token,$generation)
+    Check (!(Field '_engineeringProjectSuspended') -and !(Invoke-Private 'EditorProfileIsCurrent') -and !$watch.IsCompleted) 'Debug context grants no access after native resume while WebView permission is pending'
     $watchResult=(Await $watch)|ConvertFrom-Json
-    Check ($watchResult.status -ceq 'succeeded' -and $watchResult.result.loggedIn) 'Debug context verifies the same login after resume'
+    Check ($watchResult.status -ceq 'succeeded' -and $watchResult.result.loggedIn -and $watchResult.result.grantId -and (Field '_editorGeneration') -eq $generation) 'Debug context waits for WebView permission and retains the same grant'
+    $debugContext=$createRequest.Invoke($fixtureSession,@('debug.context',[Guid]::NewGuid(),@{}))
+    $subsequent=(Await (Invoke-Private 'DispatchEditorEngineeringAsync' @($fixtureSession,'debug',$debugContext,$token,$generation)))|ConvertFrom-Json
+    Check ($subsequent.status -ceq 'succeeded' -and $subsequent.result.grantId -ceq $watchResult.result.grantId) 'subsequent Debug context polls succeed with the original grant'
    }
    Invoke-Private 'RenderEngineeringProject' @($null,$true)|Out-Null
    $stalled=Invoke-Private 'VerifyEngineeringEditorViewAsync' @($generation,$token,$true)

@@ -43,6 +43,8 @@ namespace TwinCatAssistant.Native
         private ChatSelection _chatSelection;
         private ChatContextBinding _chatBinding;
         private bool _chatActionPending, _chatAdapterReady, _chatPolling, _autoConnectAttempted, _automating;
+        private bool _engineeringWebViewSuspended = true;
+        private long _engineeringPermissionGeneration;
         private readonly TextBlock _modelStatus = new TextBlock { Text = HostText.Get("H043"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
         private readonly TextBlock _mcpStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
         private DispatcherTimer _chatReconnect, _automationKick, _noticeTimer, _profilePoll;
@@ -280,22 +282,39 @@ namespace TwinCatAssistant.Native
             if (!_disposed && generation == _chatConnection.Generation) await RunAutomationAsync();
         }
 
+        private void SuspendEngineeringWebViewPermission()
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            _engineeringWebViewSuspended = true;
+            ++_engineeringPermissionGeneration;
+        }
+
         private async Task PermitCurrentChatAsync()
         {
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
             CheckEngineeringEditorContext();
             var selection = _chatSelection;
             var active = _chatActive?.Identity?.ProjectIdentity?.Equals(_chatProject) == true ? _chatActive : null;
-            var metadata = CanPromptCurrentChat() && !_chatBinding.IsGeneral ? ChatContextMetadata(active, _chatProject) : null;
-            var permission = CanPromptCurrentChat() ? new { sessionId = selection.sessionId, selection.epoch, selection.documentId,
+            var canPrompt = CanPromptCurrentChat() && (!_engineeringProjectSuspended || _chatBinding.IsGeneral);
+            var metadata = canPrompt && !_chatBinding.IsGeneral ? ChatContextMetadata(active, _chatProject) : null;
+            var permission = canPrompt ? new { sessionId = selection.sessionId, selection.epoch, selection.documentId,
                 contextKey = _chatBinding.IsGeneral ? "general" : ProjectKey(_chatProject), context = metadata } : null;
             var suspended = permission == null && _engineeringProjectSuspended && _engineeringProject != null
                 && selection?.IsSelected == true && _chatBinding?.SameProjectContext(_engineeringProject) == true
                 && SameDirectory(selection.directory, _projectWorkspace)
                 ? new { sessionId = selection.sessionId, selection.epoch, selection.documentId, contextKey = ProjectKey(_engineeringProject) } : null;
+            if (permission == null) SuspendEngineeringWebViewPermission();
+            var permissionGeneration = _engineeringPermissionGeneration;
+            var documentGeneration = _chatDocumentGeneration;
             var serializer = new JavaScriptSerializer();
-            await _browser.CoreWebView2.ExecuteScriptAsync("window.__twinCatChat?.permit("
+            var result = await _browser.CoreWebView2.ExecuteScriptAsync("window.__twinCatChat?.permit("
                 + serializer.Serialize(permission) + "," + serializer.Serialize(suspended) + ")");
+            if (result == "true" && metadata != null && !_engineeringProjectSuspended
+                && permissionGeneration == _engineeringPermissionGeneration && documentGeneration == _chatDocumentGeneration
+                && HasCurrentChatBinding() && _chatBinding.SameProjectContext(_engineeringProject)
+                && _chatSelection.sessionId == selection.sessionId && _chatSelection.epoch == selection.epoch
+                && _chatSelection.documentId == selection.documentId)
+                _engineeringWebViewSuspended = false;
         }
         private object ChatContextMetadata(ActiveEditorSnapshot active, NativeProjectIdentity project)
         {

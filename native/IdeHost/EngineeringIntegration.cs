@@ -103,6 +103,7 @@ namespace TwinCatAssistant.Native
                 // save and frame events. Pause approvals and live source access
                 // while retaining the profile and any pending build observer.
                 _engineeringProjectSuspended = true;
+                SuspendEngineeringWebViewPermission();
                 _engineering?.SuspendApprovals();
                 _engineeringBuildButton.IsEnabled = false;
                 EngineeringSourceContextChanged();
@@ -118,6 +119,15 @@ namespace TwinCatAssistant.Native
                 {
                     EngineeringSourceContextChanged();
                     QueueEngineeringCapabilityRefresh();
+                    _ = ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
+                    {
+                        // Let RenderProjectContext publish the resumed chat project first.
+                        await Task.Yield();
+                        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                        if (_engineeringProjectSuspended || !_engineeringWebViewSuspended || !HasCurrentChatBinding()) return;
+                        try { await PermitCurrentChatAsync(); }
+                        catch { } // The next chat poll can retry an interrupted WebView publication.
+                    });
                 }
                 return;
             }
@@ -204,6 +214,7 @@ namespace TwinCatAssistant.Native
         {
             ThreadHelper.ThrowIfNotOnUIThread();
             ++_engineeringCapabilityGeneration;
+            SuspendEngineeringWebViewPermission();
             _engineeringRefreshDelay.Stop();
             ++_engineeringEpoch;
             RevokeEngineeringEditor();
