@@ -17,12 +17,14 @@ $fixtureUri=[Uri]$fixtureConnection.origin
 if($fixtureConnection.password -cne 'synthetic-product-ui-only-not-an-operator-credential' -or $fixtureUri.Scheme -cne 'http' -or $fixtureUri.Host -cne '127.0.0.1' -or $fixtureUri.Port -lt 1024 -or $fixtureUri.UserInfo -or $fixtureUri.AbsolutePath -cne '/' -or $fixtureUri.Query -or $fixtureUri.Fragment){throw 'Only the synthetic startup backend is accepted.'}
 $HostAssembly=[IO.Path]::GetFullPath($HostAssembly)
 $bin=Split-Path $HostAssembly -Parent
-$oldOverride=$env:TWINCAT_ASSISTANT_TEST_CONFIG
+if($env:TWINCAT_ASSISTANT_TEST_CONFIG){throw 'Run the standalone startup fixture without an IDE test profile override.'}
 $control=$null
 $checks=[Collections.Generic.List[string]]::new()
 function Check([bool]$value,[string]$label){if(!$value){throw ('FAIL '+$label)};$checks.Add($label);Write-Output ('PASS '+$label)}
-$profileInfo=& (Join-Path $PSScriptRoot 'New-PrivateHostAcceptanceProfile.ps1') -ProfileId ('startup-' +[guid]::NewGuid().ToString('N')) | ConvertFrom-Json
-$env:TWINCAT_ASSISTANT_TEST_CONFIG=$profileInfo.ConfigurationPath
+# Keep the credential and hashed binding files below the .NET Framework path
+# limit even when the workspace itself has a long path.
+$fixtureProfile=Join-Path $fixtureParent ('startup-profile-'+[guid]::NewGuid().ToString('N').Substring(0,16))
+$profileInfo=@{StateRoot=(Join-Path $fixtureProfile 'state');CredentialDirectory=(Join-Path $fixtureProfile 'native-chat')}
 [IO.Directory]::CreateDirectory($OutputDirectory)|Out-Null
 $assets=Get-Content (Join-Path $root 'native/IdeHost/X86/obj/project.assets.json') -Raw | ConvertFrom-Json
 $packageRoot=@($assets.packageFolders.PSObject.Properties)[0].Name
@@ -43,7 +45,8 @@ Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System
 $flags=[Reflection.BindingFlags]'Instance,NonPublic'
 function Field([string]$name){return ,($control.GetType().GetField($name,$flags).GetValue($control))}
 function Make-Control {
- $script:control=[Activator]::CreateInstance($assembly.GetType('TwinCatAssistant.Native.AssistantControl'))
+ $constructor=$assembly.GetType('TwinCatAssistant.Native.AssistantControl').GetConstructor($flags,$null,[type[]]@([string]),$null)
+ $script:control=$constructor.Invoke([object[]]@([string]$profileInfo.CredentialDirectory))
  $control.GetType().GetField('_autoConnectAttempted',$flags).SetValue($control,$true)
  (Field '_chatHealth').Stop();(Field '_automationKick').Stop();(Field '_chatReconnect').Stop()
 }
@@ -309,7 +312,7 @@ try{
  # would invalidate its native controller before startup acceptance.
  $browser=Field '_browser'
  $webType=[Microsoft.Web.WebView2.Core.CoreWebView2Environment]
- $environment=Await ($webType::CreateAsync($null,(Join-Path (Split-Path $profileInfo.ConfigurationPath -Parent) ('WebView2/'+$PID)),$null))
+ $environment=Await ($webType::CreateAsync($null,(Join-Path $fixtureProfile ('WebView2/'+$PID)),$null))
  Await ($browser.EnsureCoreWebView2Async($environment))|Out-Null
  $core=$browser.CoreWebView2
  (Field '_chatCredentials').Save('synthetic-product-ui-only-not-an-operator-credential')
@@ -651,4 +654,4 @@ window.fetch = function(path, options) {
  Check ((Field '_chatHealthFailures') -eq 0 -and $connection.Phase -eq 'failed' -and !$healthTimer.IsEnabled -and $reconnectTimer.IsEnabled) 'a dead owned session immediately schedules reconnect even when the port is healthy'
  $reconnectTimer.Stop()
  [pscustomobject]@{passed=$checks.Count;checks=@($checks);hostSha256=(Get-FileHash -LiteralPath $HostAssembly -Algorithm SHA256).Hash.ToLowerInvariant();embeddedChatSha256=$bundleSha256;installedIdeAcceptance=$false}|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $OutputDirectory 'result.json') -Encoding UTF8
-}finally{if($control){$control.Dispose()};if($window){$window.Close()};[AppDomain]::CurrentDomain.remove_AssemblyResolve($resolver);$env:TWINCAT_ASSISTANT_TEST_CONFIG=$oldOverride}
+}finally{if($control){$control.Dispose()};if($window){$window.Close()};[AppDomain]::CurrentDomain.remove_AssemblyResolve($resolver)}

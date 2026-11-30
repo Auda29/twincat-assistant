@@ -21,6 +21,7 @@ namespace TwinCatAssistant.Native
         private NativeChatSession _editorOwner;
         private Task _editorRevocation = Task.CompletedTask;
         private bool _editorToggleRequested;
+        private DateTime _analysisRetryUtc;
         private SettledChatProfileRequest _settledProfileRequest;
         internal event Action EngineeringEditorModeChanged;
         internal bool EngineeringEditorProfileEnabled { get { return _engineeringEditorEnabled; } }
@@ -53,7 +54,8 @@ namespace TwinCatAssistant.Native
             var timeout = Task.Delay(TimeSpan.FromSeconds(3), cancellation);
             var selection = await Task.WhenAny(pending, timeout) == pending ? await pending : null;
             if (cancellation.IsCancellationRequested || generation != _editorGeneration || !EditorProfileIsCurrent()) return false;
-            if (EditorSelectionMatches(selection) && selection.activeEngineeringProfile == "twincat-" + _activeEngineeringProfile) return true;
+            if (EditorSelectionMatches(selection)
+                && selection.activeEngineeringProfile == EngineeringProfileOperations.ChatProfile(_activeEngineeringProfile)) return true;
             RevokeEngineeringEditor();
             return false;
         }
@@ -76,11 +78,11 @@ namespace TwinCatAssistant.Native
                 {
                     if (_engineeringEditorEnabled) RevokeEngineeringEditor();
                     await _editorRevocation;
-                    if (request.profile == "twincat-readonly") { handled = true; return; }
                     if (documentGeneration != _chatDocumentGeneration
                         || !request.Matches(selection, await ReadChatSelectionAsync(includeProfileRequest: true))) return;
                     handled = true;
-                    var profile = request.profile == "twincat-editor" ? "editor"
+                    var profile = request.profile == "twincat-readonly" ? "analysis"
+                        : request.profile == "twincat-editor" ? "editor"
                         : request.profile == "twincat-debug" ? "debug" : null;
                     if (profile != null) await EnableEngineeringEditorCoreAsync(profile, selection);
                 }
@@ -99,17 +101,46 @@ namespace TwinCatAssistant.Native
             finally { _editorToggleRequested = false; }
         }
 
+        private async Task EnsureEngineeringAnalysisAsync(ChatSelection selection)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            if (_disposed || _editorToggleRequested || _engineeringEditorChanging || _engineeringEditorEnabled
+                || selection?.IsSelected != true || selection.profileRequest != null
+                || selection.activeEngineeringProfile != "twincat-readonly"
+                || _chatBinding?.IsGeneral != false || !CanPromptCurrentChat()
+                || _engineering?.Binding == null || _engineeringProjectSuspended
+                || DateTime.UtcNow < _analysisRetryUtc) return;
+            _editorToggleRequested = true;
+            try
+            {
+                await _editorRevocation;
+                await EnableEngineeringEditorCoreAsync("analysis", selection);
+            }
+            catch { } // A missing live session leaves saved-project tools available.
+            finally { _editorToggleRequested = false; }
+        }
+
+        private static bool EngineeringSelectionMatches(ChatSelection expected, ChatSelection actual)
+        {
+            if (expected.profileRequest != null) return expected.profileRequest.Matches(expected, actual);
+            return actual?.IsSelected == true && actual.sessionId == expected.sessionId && actual.epoch == expected.epoch
+                && actual.documentId == expected.documentId && actual.directory == expected.directory
+                && actual.profileRequest == null && actual.activeEngineeringProfile == "twincat-readonly";
+        }
+
         private async Task EnableEngineeringEditorCoreAsync(string profile, ChatSelection expected)
         {
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
             var session = _engineering;
             var runtime = _chatSession;
-            if (_disposed) return;
+            var analysis = profile == "analysis";
+            if (_disposed || _chatSelection?.sessionId != expected.sessionId) return;
             var hasProjectChat = HasCurrentChatBinding()
                 && (_engineeringProject == null || _chatBinding.SameProjectContext(_engineeringProject));
             if (!hasProjectChat || _engineeringProject == null || session?.Binding == null || runtime?.IsRunning != true
                 || _engineeringProjectSuspended || string.IsNullOrEmpty(_projectWorkspace))
             {
+                if (analysis) return;
                 var key = profile != "debug" ? "EngineeringEditorUnavailable"
                     : hasProjectChat ? "EngineeringDebugVerificationUnavailable" : "EngineeringDebugProjectRequired";
                 SetEngineeringStatus(key);
@@ -151,10 +182,10 @@ namespace TwinCatAssistant.Native
                     }
                 }
             }
-            else if (!ConfirmEngineeringConsent(HostText.Get("EngineeringEditorConsent"), HostText.Get("EngineeringEditorEnable"))) return;
+            else if (!analysis && !ConfirmEngineeringConsent(HostText.Get("EngineeringEditorConsent"), HostText.Get("EngineeringEditorEnable"))) return;
             var afterConsent = await ReadChatSelectionAsync(includeProfileRequest: true);
             if (_disposed || session != _engineering || runtime != _chatSession || _chatSelection?.sessionId != chat
-                || _chatDocumentGeneration != selectedDocumentGeneration || !expected.profileRequest.Matches(expected, afterConsent)
+                || _chatDocumentGeneration != selectedDocumentGeneration || !EngineeringSelectionMatches(expected, afterConsent)
                 || _projectWorkspace != workspace || _engineeringProjectSuspended) return;
             _engineeringEditorChanging = true;
             var generation = ++_editorGeneration;
@@ -167,7 +198,7 @@ namespace TwinCatAssistant.Native
                 var configuration = await GetChatConfigurationAsync();
                 if (_disposed || generation != _editorGeneration || session != _engineering || runtime != _chatSession || _chatSelection?.sessionId != chat
                     || _projectWorkspace != workspace || _engineeringProjectSuspended) return;
-                transport = new EngineeringHostTransport(binding.SessionId, (request, ct) => DispatchEditorEngineeringAsync(session, request, ct, generation));
+                transport = new EngineeringHostTransport(binding.SessionId, (request, ct) => DispatchEditorEngineeringAsync(session, profile, request, ct, generation));
                 _editorTransport = transport;
                 var id = Guid.NewGuid().ToString("D");
                 var command = new { kind = "editor.bind", requestId = id, profile,
@@ -180,7 +211,7 @@ namespace TwinCatAssistant.Native
                 if (!await runtime.EditorControlAsync(command, id, "editor-ready", CancellationToken.None)) throw new InvalidOperationException();
                 var freshSelection = await ReadChatSelectionAsync(includeProfileRequest: true);
                 if (_disposed || generation != _editorGeneration || !EditorSelectionMatches(freshSelection)
-                    || !expected.profileRequest.Matches(expected, freshSelection)
+                    || !EngineeringSelectionMatches(expected, freshSelection)
                     || session != _engineering || runtime != _chatSession || _chatSelection?.sessionId != chat
                     || _projectWorkspace != workspace || _engineeringProjectSuspended) throw new InvalidOperationException();
                 _editorTransport = transport; transport = null;
@@ -188,10 +219,11 @@ namespace TwinCatAssistant.Native
                 _activeEngineeringProfile = profile;
                 _debugGrant = debug;
                 _engineeringEditorEnabled = true;
-                if (!EditorProfileIsCurrent() || !await FinishChatProfileRequestAsync(expected, "twincat-" + profile)
+                if (!EditorProfileIsCurrent() || (!analysis && !await FinishChatProfileRequestAsync(expected, EngineeringProfileOperations.ChatProfile(profile)))
                     || generation != _editorGeneration
                     || !EditorProfileIsCurrent()) throw new InvalidOperationException();
                 EngineeringEditorModeChanged?.Invoke();
+                if (analysis) { _analysisRetryUtc = DateTime.MinValue; return; }
                 SetEngineeringStatus(profile == "debug"
                     ? (debug?.AllowAllSymbols == true ? "EngineeringDebugStatusAuto" : "EngineeringDebugEnabled")
                     : "EngineeringEditorEnabled");
@@ -202,7 +234,8 @@ namespace TwinCatAssistant.Native
             {
                 RevokeEngineeringEditor();
                 if (submitted) await _editorRevocation;
-                if (!_disposed)
+                if (analysis) _analysisRetryUtc = DateTime.UtcNow.AddSeconds(10);
+                else if (!_disposed)
                 {
                     SetEngineeringStatus(profile == "debug" ? "EngineeringDebugUnavailable" : "EngineeringEditorUnavailable");
                     if (profile == "debug" && session == _engineering && _chatSelection?.sessionId == chat)
@@ -245,7 +278,7 @@ namespace TwinCatAssistant.Native
             if (!EditorSelectionMatches(_chatSelection) || _projectWorkspace != _editorWorkspace
                 || _engineering?.Binding == null || _engineering.Binding.SessionId != _editorBinding)
             { RevokeEngineeringEditor(); return; }
-            if (_engineeringProjectSuspended) return;
+            if (_engineeringProjectSuspended) { RevokeEngineeringEditor(); return; }
             if (_engineeringEditorChanging && !_engineeringEditorEnabled) return;
             if (!EditorProfileIsCurrent()) RevokeEngineeringEditor();
         }

@@ -50,7 +50,7 @@ namespace TwinCatAssistant.Native
                     || pending.Cancellation.IsCancellationRequested || pending.Session != _engineering || pending.Binding == null || !pending.Binding.Same(pending.Session.Binding)) return false;
                 var raw = EditorProperty(providerApproval, "RawRequestJson") as string;
                 var kind = EditorProperty(providerApproval, "Operation") as string;
-                if (_activeEngineeringProfile != "editor" && kind != "build.start") return false;
+                if (!EngineeringProfileOperations.AllowsApproval(_activeEngineeringProfile, kind)) return false;
                 var expected = EditorProperty(providerApproval, "Expected");
                 if (raw != pending.Raw || kind != pending.Operation || (Guid)EditorProperty(providerApproval, "SessionId") != pending.Binding.SessionId
                     || !EditorExpectedObject(expected, pending.Binding) || EditorProperty(providerApproval, "CanonicalRequestDigest") as string != EngineeringAction.HashRequest(raw)) return false;
@@ -263,20 +263,20 @@ namespace TwinCatAssistant.Native
 
         // One child request passes through the exact same provider instance.
         // An interrupted await is not evidence that the provider stopped.
-        private async Task<string> DispatchEditorEngineeringAsync(EngineeringProviderSession session, string request, CancellationToken cancellation, long generation)
+        private async Task<string> DispatchEditorEngineeringAsync(EngineeringProviderSession session, string profile, string request, CancellationToken cancellation, long generation)
         {
             var binding = session?.Binding;
             var parsed = EditorParseRequest(request, binding);
-            if (parsed == null) throw new InvalidOperationException("Invalid engineering request.");
+            if (parsed == null || !EngineeringProfileOperations.Allows(profile, parsed.Operation))
+                throw new InvalidOperationException("Invalid operation for the Engineering profile.");
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellation);
             if (_disposed || generation != _editorGeneration || session != _engineering || !binding.Same(session.Binding))
                 throw new InvalidOperationException("Engineering grant changed.");
-            if (parsed.Operation != "session.ping" && !await VerifyEngineeringEditorViewAsync(generation, cancellation))
+            if (parsed.Operation != "session.ping" && (_activeEngineeringProfile != profile
+                || !await VerifyEngineeringEditorViewAsync(generation, cancellation)))
                 throw new InvalidOperationException("Engineering grant is not active.");
             if (parsed.Operation == "debug.context")
                 return await DescribeDebugGrantAsync(session, binding, parsed, generation, cancellation);
-            if (_activeEngineeringProfile != "editor" && parsed.Operation.StartsWith("source.", StringComparison.Ordinal))
-                throw new InvalidOperationException("The active profile does not allow source operations.");
             using (var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
             {
                 var mutation = parsed.Operation == "build.start" || EngineeringAction.IsSourceMutation(parsed.Operation);

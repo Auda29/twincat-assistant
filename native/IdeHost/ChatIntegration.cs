@@ -58,11 +58,11 @@ namespace TwinCatAssistant.Native
         private string _noticeText, _noticeTone, _noticeActionLabel;
         private Action _noticeAction;
 
-        private void InitializeChatIntegration()
+        private void InitializeChatIntegration(string credentialDirectory)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
             _chatWorkspace = () => System.IO.Path.Combine(ConnectedChatConfiguration().StateRoot, "workspace");
-            _chatBindings = new ChatBindingStore(() => ConnectedChatConfiguration().StateRoot);
+            _chatBindings = new ChatBindingStore(() => ConnectedChatConfiguration().StateRoot, credentialDirectory);
             Loaded += OnChatLoaded;
             _chatReconnect = new DispatcherTimer(DispatcherPriority.Background);
             _chatReconnect.Tick += ReconnectChat;
@@ -272,7 +272,11 @@ namespace TwinCatAssistant.Native
             }
             finally { _chatPolling = false; }
             if (!_disposed && generation == _chatConnection.Generation && documentGeneration == _chatDocumentGeneration)
+            {
                 await ConsumeChatProfileRequestAsync(selection, documentGeneration);
+                if (generation == _chatConnection.Generation && documentGeneration == _chatDocumentGeneration)
+                    await EnsureEngineeringAnalysisAsync(selection);
+            }
             if (!_disposed && generation == _chatConnection.Generation) await RunAutomationAsync();
         }
 
@@ -879,9 +883,10 @@ namespace TwinCatAssistant.Native
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
             var config = await GetChatConfigurationAsync();
             _mcpEnabled = !string.IsNullOrEmpty(config.McpSettingsPath);
-            if (_preparedProject?.Equals(project) == true && _preparedMcpSettings == config.McpSettingsPath
+            if (_preparedProject?.Equals(project) == true && string.Equals(_preparedProject.TwinCatProjectFile, project.TwinCatProjectFile, StringComparison.OrdinalIgnoreCase)
+                && _preparedMcpSettings == config.McpSettingsPath
                 && (workspace == null || SameDirectory(workspace, _projectWorkspace))) return true;
-            var key = ProjectKey(project) + "\0" + config.McpSettingsPath + "\0" + workspace;
+            var key = ProjectKey(project) + "\0" + project.TwinCatProjectFile + "\0" + config.McpSettingsPath + "\0" + workspace;
             if (_mcpFailureKey == key) return false;
             _preparedProject = null; _projectWorkspace = null; _projectWorkspaces = null;
             _mcpFailureKey = null; _mcpFailureMessage = null;

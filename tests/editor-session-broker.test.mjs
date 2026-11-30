@@ -44,7 +44,7 @@ test('Editor remote MCP connects the real SDK, gates exact chat metadata, and st
     assert.equal(value.inheritedSentinel, false);
     assert.ok(!JSON.stringify(broker).includes(bootstrap().capability));
     assert.ok(!JSON.stringify(broker.configuration()).includes(bootstrap().capability));
-    for (const params of [call('plc_source_apply', 'ses_analysis'), call('plc_source_apply'), call('plc_source_read'), call('plc_write'), call('bash'), { name: 'tc_session_describe', arguments: {} }])
+    for (const params of [call('plc_source_apply', 'ses_analysis'), call('plc_source_apply'), call('plc_write'), call('bash'), { name: 'tc_session_describe', arguments: {} }])
       await assert.rejects(client.callTool(params));
     assert.equal((await rpc(broker, 'tools/list', {}, { Authorization: 'Bearer wrong' })).response.status, 403);
     assert.equal((await rpc(broker, 'tools/list', {}, { Origin: 'http://evil.invalid' })).response.status, 403);
@@ -59,7 +59,7 @@ test('Editor remote MCP connects the real SDK, gates exact chat metadata, and st
 test('revocation and child exit fail closed without retrying a pending call', { timeout: 15000 }, async () => {
   const controller = new AbortController();
   const broker = await startEditorSession(options(), controller.signal);
-  const pending = rpc(broker, 'tools/call', call('tc_build_project', 'ses_editor_1', { delay: true }));
+  const pending = rpc(broker, 'tools/call', call('plc_build_project', 'ses_editor_1', { delay: true }));
   controller.abort();
   await assert.rejects(pending);
   await broker.close();
@@ -71,14 +71,14 @@ test('revocation and child exit fail closed without retrying a pending call', { 
 
 test('native Editor and Debug children expose mutually exclusive capabilities', { timeout: 15000 }, async () => {
   for (const [profile, allowed, denied] of [
-    ['editor', 'plc_source_create', 'plc_debug_read'],
-    ['debug', 'plc_debug_read', 'plc_source_create'],
+    ['editor', 'plc_source_create', 'plc_read'],
+    ['debug', 'plc_read', 'plc_source_create'],
   ]) {
     const broker = await startEditorSession({ ...options(), profile });
     try {
       const allowedReply = await rpc(broker, 'tools/call', call(allowed));
       assert.ok(allowedReply.value.result);
-      for (const name of ['plc_debug_wait_until', 'plc_debug_watch', 'plc_debug_unwatch', 'plc_debug_list_watches']) {
+      for (const name of ['plc_wait_until', 'plc_watch', 'plc_unwatch', 'plc_list_watches']) {
         const reply = (await rpc(broker, 'tools/call', call(name))).value;
         assert.ok(profile === 'debug' ? reply.result : reply.error, name);
       }

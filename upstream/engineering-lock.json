@@ -1,49 +1,57 @@
 {
   "schemaVersion": 2,
   "repository": "Auda29/twincat-mcp-mono",
-  "tag": "engineering-v0.5.13",
-  "version": "0.5.13",
-  "revision": "aee9b6d5c39dc7b03b87725e8fec61199c29f689",
-  "sourceTreeSha256": "520b1f5f8ff0d89c928132536e4e7f8cca8f6840c4f14ed201823004751e96cc",
+  "tag": "engineering-v0.6.0",
+  "version": "0.6.0",
+  "revision": "3bf4952cf582199c84ccd585ada8d5eff34fa211",
+  "sourceTreeSha256": "7de1b99187f0f4ae97c1796d1b0303a6d3d203dceb0919654d5013d253c1d055",
   "moduleVersion": "1.0.0.0",
   "catalogs": {
+    "analysis": {
+      "path": "engineering-analysis-catalog.json",
+      "sha256": "76cc5db4036e17d5475b240732373f270d7278464c17de124d85259067aa78ba"
+    },
     "build": {
       "path": "engineering-catalog.json",
-      "sha256": "c0b0214a180d42bb8fb5359aec0f87d5a4326c472a2deadca8b5096ec274987a"
+      "sha256": "d775018be0e0c6a053cb41b27eb5220b949355c890d902c2fe4a7b31a6035778"
     },
     "editor": {
       "path": "engineering-editor-catalog.json",
-      "sha256": "bd5d205ceec3f465d732fa921687e5e13b6a9e7f4c17a079bf1915f42704e954"
+      "sha256": "a37446aa8812752a8f06a4ed4ddfc0df9085cff2f71035b6f8c94fe4f6c304e5"
     },
     "debug": {
       "path": "engineering-debug-catalog.json",
-      "sha256": "f4eb37e22f77110f3c0b31c519165dcafca68651928e0dcabd0e9205c37b1831"
+      "sha256": "066816d1e68e63477bbfad0993d9987068a3a0d3b295cad95a373be88e8177de"
     }
   },
   "releaseArtifacts": [
     {
-      "name": "engineering-v0.5.13-runtime-win-x86.zip",
-      "sha256": "3979a4a74f620cad9e1d83bfdb80c4e227dee1fc06c51cd68a14cac07685b71a"
+      "name": "engineering-v0.6.0-runtime-win-x86.zip",
+      "sha256": "d0f9e27bc33d6cb609dd1a160c81b18b75e06c42d1ceda63672ff4b1f4e37132"
     },
     {
-      "name": "engineering-v0.5.13-sources.zip",
-      "sha256": "2cba6b0936f913d644068d3518c7ae9f62c814cd1daba032b20f97d0f8b08711"
+      "name": "engineering-v0.6.0-sources.zip",
+      "sha256": "e145587ce70524fd952372f7b49ba0a04be1d9d7eb22b04a4a195460d1a5e2b5"
     },
     {
-      "name": "engineering-v0.5.13-receipt.json",
-      "sha256": "2c125f009406c0cddeed624ec9694ffdc1a1a41060e33bb9a5eb50032667b2d3"
+      "name": "engineering-v0.6.0-receipt.json",
+      "sha256": "8487f1f798a5760918d669b7115bf60d0944d9d2a09908178358c9ee2e946323"
+    },
+    {
+      "name": "engineering-analysis-catalog.json",
+      "sha256": "76cc5db4036e17d5475b240732373f270d7278464c17de124d85259067aa78ba"
     },
     {
       "name": "engineering-catalog.json",
-      "sha256": "c0b0214a180d42bb8fb5359aec0f87d5a4326c472a2deadca8b5096ec274987a"
+      "sha256": "d775018be0e0c6a053cb41b27eb5220b949355c890d902c2fe4a7b31a6035778"
     },
     {
       "name": "engineering-editor-catalog.json",
-      "sha256": "bd5d205ceec3f465d732fa921687e5e13b6a9e7f4c17a079bf1915f42704e954"
+      "sha256": "a37446aa8812752a8f06a4ed4ddfc0df9085cff2f71035b6f8c94fe4f6c304e5"
     },
     {
       "name": "engineering-debug-catalog.json",
-      "sha256": "f4eb37e22f77110f3c0b31c519165dcafca68651928e0dcabd0e9205c37b1831"
+      "sha256": "066816d1e68e63477bbfad0993d9987068a3a0d3b295cad95a373be88e8177de"
     }
   ]
 }

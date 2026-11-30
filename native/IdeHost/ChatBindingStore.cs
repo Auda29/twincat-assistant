@@ -15,7 +15,11 @@ namespace TwinCatAssistant.Native
         private readonly string _stateRoot;
         private readonly Func<string> _connectedStateRoot;
         private string StateRoot { get { return _stateRoot ?? Path.GetFullPath(_connectedStateRoot != null ? _connectedStateRoot() : NativeChatConfiguration.Load().StateRoot).TrimEnd('\\', '/'); } }
-        internal ChatBindingStore(Func<string> connectedStateRoot) : this(null, null) { _connectedStateRoot = connectedStateRoot; }
+        internal ChatBindingStore(Func<string> connectedStateRoot, string credentialDirectory)
+        {
+            _connectedStateRoot = connectedStateRoot;
+            _directory = Path.Combine(credentialDirectory ?? NativeChatConfiguration.CredentialDirectory, "threads");
+        }
         public ChatBindingStore(string directory = null) : this(directory, null) { }
         public ChatBindingStore(string directory, string stateRoot)
         {

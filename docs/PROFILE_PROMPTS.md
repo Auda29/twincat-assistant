@@ -27,22 +27,22 @@ earlier prompt text was present. That earlier configuration-only probe made no m
 
 ## Actual tools and rights
 
-The Analysis configuration denies `*` and allows only `READ_TOOLS` plus `question`. Its prompt lists the tools of the configured servers; a test checks this against `READ_TOOLS`. Editor and Debug also use separate broker permissions.
+Analysis denies `*` and allows `READ_TOOLS`, `question` and the six exact actions of the project-bound `engineering_analysis` broker. Only the project prompt names the live tools. Editor and Debug each have a separate live action allowlist.
 
 | Scope | Tools named in the prompt |
 | --- | --- |
 | General chat (native) | 9 `knowledge_tc_*` tools, `question`; "No PLC project is connected" |
-| Project chat | Knowledge tools, 9 `engineering_*` tools for the saved files of one `.plcproj`, `question` |
+| Project chat | Knowledge tools, 14 static Engineering tools, six optional `engineering_analysis_*` tools, `question` |
 | Editor | Knowledge and saved-project tools, 16 `engineering_editor_*` tools for ST discovery, read, preview, approved edits and creation, journal and rollback, and separately approved PLC builds |
-| Debug | Knowledge and saved-project tools, 15 `engineering_debug_*` tools for read-only ADS samples, condition waits, watches and separately approved PLC builds |
-| Operator CLI with global engineering | As the project chat, described as operator-configured saved files |
+| Debug | Knowledge and saved-project tools, 20 `engineering_debug_*` tools for shared IDE snapshots, read-only ADS observations and separately approved PLC builds |
+| Operator CLI with global engineering | Knowledge and operator-configured saved-file tools, `question` |
 | Without knowledge | No documentation citations; answers marked as not verified |
 
 `engineering_plc_read_pou` returns `declaration` and `implementation`
 separately. Methods, actions and properties are separate objects with a
 `qualifiedName`. `engineering_plc_search_code` returns single lines with section
 and line number. This was checked in the engineering checkout at
-`3c303837e6d6f72bec1b9d38e778a7c32c61ae5c`. Analysis has no tool that verifies the current editor buffer.
+`3c303837e6d6f72bec1b9d38e778a7c32c61ae5c`. Live source reads carry the source kind and dirty evidence reported by the IDE. IDE Error List and Output snapshots carry no build operation ID.
 
 Editor discovers ST targets across the bound PLC project when no moniker is
 supplied. A moniker filters discovery and prefers supported open XML buffers.
@@ -52,7 +52,7 @@ while project changes remain pending save. It directs rollback through the
 session journal, asks for a manual save when rollback reports
 `unsaved_editor_changes`, and bars retries of unknown outcomes.
 
-The managed upgrade matcher retains the exact C3 and Beta 6–11 policies and
+The managed upgrade matcher retains the exact C3 and Beta 6–12 policies and
 historical prompt variants. The Editor and Debug prompts ask the user to save
 in TwinCAT XAE if build preflight reports `unsaved_project_changes`.
 

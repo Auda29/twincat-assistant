@@ -18,10 +18,10 @@ export function windowsHelperPath() {
   return path;
 }
 
-export async function readWindowsJson(path) {
+export async function readWindowsJson(path, maxBytes = 65536, isProfileJournal = false) {
   try {
-    const { stdout } = await capture(windowsHelperPath(), ['read-json', path],
-      { encoding: 'buffer', maxBuffer: 65536, timeout: 10000, windowsHide: true, shell: false, env: helperEnvironment() });
+    const { stdout } = await capture(windowsHelperPath(), [isProfileJournal ? 'read-profile-journal' : 'read-json', path],
+      { encoding: 'buffer', maxBuffer: maxBytes, timeout: 10000, windowsHide: true, shell: false, env: helperEnvironment() });
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(stdout));
   } catch { throw new Error('Expected a bounded regular JSON file; native Windows validation failed'); }
 }

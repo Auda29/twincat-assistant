@@ -6,8 +6,9 @@ import { createInterface } from 'node:readline';
 import { verifyManifest } from '../scripts/application-manifest.mjs';
 import { applicationRoot, requirePackage, verifyPackageIfPresent } from './package-integrity.mjs';
 import { readJsonFile, statePaths, inspectState } from './state.mjs';
-import { createOpenCodeConfig, validateSettings } from './config.mjs';
-import { ANALYSIS_PROFILE, analysisSystemPrompt, previousAnalysisPrompts } from './agent-prompts.mjs';
+import { createOpenCodeConfig, previousOpenCodeConfigs, previousPolicyConfig, validateSettings } from './config.mjs';
+import { ANALYSIS_PROFILE, analysisSystemPrompt } from './agent-prompts.mjs';
+import { previousProjectPolicies, savedEngineeringConfig } from './native-mcp.mjs';
 import { C0_ANALYSIS_PROMPTS } from './analysis-prompts-c0.mjs';
 import { recoverProfileLocked, withProfileLock, writeProfilePair } from './profile-update.mjs';
 import { projectKey, withProjectLock, updateProjectConfiguration } from './project-workspace.mjs';
@@ -54,11 +55,10 @@ export async function verifyRollbackTarget(target, installation) {
  const required=['runtime/node/node.exe','src/knowledge-client.mjs','runtime/mcp/knowledge/twincat-knowledge.exe','runtime/mcp/engineering/packages/mcp/dist/index.js'];
  for(const m of [current,old]) if(required.some(p=>!m.files.some(f=>f.path===p))) throw new Error('Missing rollback entrypoint');
  for(const [name,digest] of Object.entries(C0_SOURCES)) if(hash(await source(target,name))!==digest) throw new Error('Unknown C0 target capability');
- // Current generator must still implement the exact reviewed C0 non-prompt
- // contract, not just expose a similarly named API or version.
+ // Pin the reviewed generator that reconstructs the C0 policy. The native
+ // profile generator is for the current version, not the downgrade target.
  const factory=await source(applicationRoot,'config');
- const a=factory.indexOf('export function createOpenCodeConfig('), b=factory.indexOf('// Exact configurations',a);
- if(a<0 || b<0 || hash(factory.slice(a,b))!=='08c59b7ba2903856e2263bf20ffc86a286e9515e380f588ad8661dc2e3206479') throw new Error('Unreviewed configuration generator');
+ if(hash(factory)!=='caff53d96a5e5270a3b372082c17bfec60be087b35a78299e9579b5652149704') throw new Error('Unreviewed configuration generator');
  return {current:applicationRoot,target};
 }
 function settingsAt(settings, root) {
@@ -68,11 +68,13 @@ function settingsAt(settings, root) {
   ...(settings.engineering ? {engineering:{...settings.engineering,entrypoint:join(root,'runtime/mcp/engineering/packages/mcp/dist/index.js')}} : {})};
 }
 function runtime(root) { return {node:join(root,'runtime/node/node.exe'),knowledgeClient:join(root,'src/knowledge-client.mjs')}; }
-function generated(settings, root, project, system) {
- const config=createOpenCodeConfig(settings,runtime(root));
- const scope={knowledge:Boolean(settings.knowledge),engineering:Boolean(settings.engineering),project};
- config.agents[ANALYSIS_PROFILE].system=system ?? analysisSystemPrompt(scope);
- return project ? {mcp:config.mcp,agents:config.agents} : config;
+function projectConfig(config, system) {
+ return {mcp:config.mcp,agents:{[ANALYSIS_PROFILE]:{...config.agents[ANALYSIS_PROFILE],system}}};
+}
+function downgrade(settings, root, project) {
+ const system=c0(settings,project);
+ const config=previousPolicyConfig(settings,runtime(root),system);
+ return project ? projectConfig(config,system) : config;
 }
 function c0(settings, project) {
  return C0_ANALYSIS_PROMPTS[project?'project':'profile'][project?Number(Boolean(settings.knowledge)):2*Number(Boolean(settings.knowledge))+Number(Boolean(settings.engineering))];
@@ -83,9 +85,13 @@ function rootsFor(settings, packages) {
  return matches;
 }
 function known(actual, settings, project, packages) {
- return rootsFor(settings,packages).some(root=>[analysisSystemPrompt({knowledge:Boolean(settings.knowledge),engineering:Boolean(settings.engineering),project}),
-  ...previousAnalysisPrompts({knowledge:Boolean(settings.knowledge),engineering:Boolean(settings.engineering),project})]
-  .some(system=>same(actual,generated(settings,root,project,system))));
+ return rootsFor(settings,packages).some(root=>{
+  const run=runtime(root), current=createOpenCodeConfig(settings,run);
+  const candidates=project
+   ? [projectConfig(current,analysisSystemPrompt({knowledge:true,engineering:true,project:true})), ...previousProjectPolicies(settings,run)]
+   : [current,...previousOpenCodeConfigs(settings,run)];
+  return candidates.some(config=>same(actual,config));
+ });
 }
 async function projectPlan(parent, entry, packages) {
  const workspace=join(parent,entry); await directory(workspace);
@@ -98,13 +104,14 @@ async function projectPlan(parent, entry, packages) {
    || !selected.knowledge || !selected.engineering || Object.keys(selected.engineering).join(',')!=='entrypoint') throw new Error('C0 native project requires both MCPs');
  const engineeringConfig=join(workspace,'engineering.json');
  const engineering=await readJsonFile(engineeringConfig);
- const expected={targetAmsNetId:'127.0.0.1.1.1',readOnly:true,writeAllowlist:[],engineering:{enabled:true,backend:'configuredProjectFiles',projectFiles:[{path:receipt.project,type:'plc'}]}};
+ // C0 can only reopen the original one-PLC file policy.
+ const expected=savedEngineeringConfig({project:receipt.project});
  if(!same(engineering,expected)) throw new Error('Project saved-file boundary modified');
  const full=value=>({...value,engineering:{...value.engineering,config:engineeringConfig}});
  const actual=await readJsonFile(join(workspace,'opencode.json'));
  if(!known(actual,full(selected),true,packages)) throw new Error('Unknown project policy');
  const after=settingsAt(full(selected),packages.target); delete after.engineering.config;
- const configuration=value=>generated(full(value),packages.target,true,c0(full(value),true));
+ const configuration=value=>downgrade(full(value),packages.target,true);
  const previous=(value,config)=>known(config,full(value),true,packages)?[config]:[];
  return {workspace,receipt,selected,after,configuration,previous,key:projectKey(receipt.solution,receipt.project)};
 }
@@ -144,7 +151,7 @@ export async function holdPolicyRollback({state,target,installation}, ready) {
     const before={settings:current.settings,config:await readJsonFile(paths.configPath)};
     if(!known(before.config,before.settings,false,packages)) throw new Error('Unknown global policy');
     const settings=settingsAt(before.settings,packages.target);
-    const after={settings,config:generated(settings,packages.target,false,c0(settings,false))};
+    const after={settings,config:downgrade(settings,packages.target,false)};
     await writeProfilePair(state,before,after);
     for(const p of plans) await updateProjectConfiguration(p.workspace,p.receipt,p.after,p.configuration,p.previous,()=>false);
     return ready(); // installer keeps this promise pending until swap is confirmed

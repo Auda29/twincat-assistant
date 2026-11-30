@@ -15,6 +15,11 @@ namespace EnvDTE {
 }
 namespace EnvDTE80 {
     public interface SolutionConfiguration2 : EnvDTE.SolutionConfiguration { }
+    public interface DTE2 : EnvDTE.DTE { }
+    public interface ToolWindows { }
+    public interface ErrorList { }
+    public interface ErrorItems { }
+    public interface ErrorItem { }
 }
 namespace TCatSysManagerLib {
     public interface ITcProjectRoot { }
@@ -71,10 +76,13 @@ internal static class EngineeringFactoryProbe {
         if(args.Length!=0) return ActualCandidate(args);
         var duplicate = AppDomain.CurrentDomain.DefineDynamicAssembly(new AssemblyName("DuplicateInterop"), AssemblyBuilderAccess.Run)
             .DefineDynamicModule("DuplicateInterop");
+        duplicate.DefineType("EnvDTE80.ErrorList", TypeAttributes.Interface | TypeAttributes.Public | TypeAttributes.Abstract).CreateType();
         duplicate.DefineType("EnvDTE.DTE", TypeAttributes.Interface | TypeAttributes.Public | TypeAttributes.Abstract).CreateType();
         var captured = EngineeringInteropReference.Capture();
         Check(captured("EnvDTE.DTE") == typeof(EnvDTE.DTE));
         Check(captured("EnvDTE80.SolutionConfiguration2") == typeof(EnvDTE80.SolutionConfiguration2));
+        foreach (var type in new[] { typeof(EnvDTE80.DTE2), typeof(EnvDTE80.ToolWindows), typeof(EnvDTE80.ErrorList), typeof(EnvDTE80.ErrorItems), typeof(EnvDTE80.ErrorItem) })
+            Check(captured(type.FullName) == type);
         Check(captured("TCatSysManagerLib.ITcSysManager") == typeof(TCatSysManagerLib.ITcSysManager));
         Check(captured("EnvDTE.Project") == null);
         Check(captured("TCatSysManagerLib.ITcProjectRoot") == typeof(TCatSysManagerLib.ITcProjectRoot));
@@ -141,8 +149,9 @@ internal static class EngineeringFactoryProbe {
         Func<string,object> buffer=name=>{throw new Exception("Source callback invoked");};
         Func<string,string,object> section=(name,part)=>{throw new Exception("Section callback invoked");};
         using(var session=new EngineeringProviderSession(candidate,new object(),p=>false,binding,new SynchronizationContext(),buffer,p=>false,section,null,map)) {
-            Check(calls==32);
-            foreach (var name in new[] { "EnvDTE80.SolutionConfiguration2", "TCatSysManagerLib.ITcSysManager",
+            Check(calls==37);
+            foreach (var name in new[] { "EnvDTE80.SolutionConfiguration2", "EnvDTE80.DTE2", "EnvDTE80.ToolWindows", "EnvDTE80.ErrorList",
+                "EnvDTE80.ErrorItems", "EnvDTE80.ErrorItem", "TCatSysManagerLib.ITcSysManager",
                 "TCatSysManagerLib.ITcProjectRoot", "TCatSysManagerLib.ITcPlcDeclaration", "TCatSysManagerLib.ITcPlcImplementation" })
                 Check(requested.Contains(name));
             for(int i=0;i<2;i++) {
@@ -162,9 +171,9 @@ internal static class EngineeringFactoryProbe {
             var source=session.CreateRequest("source.read",Guid.NewGuid(),new {});
             try { session.DispatchAsync(source,CancellationToken.None); throw new Exception("Source request accepted"); }
             catch(InvalidOperationException) {checks++;}
-            Check(calls==32);
+            Check(calls==37);
         }
-        Console.WriteLine("PASS actual candidate factory9 host wire: "+checks+" assertions, all 32 bindings unavailable by design; no COM/IDE/build/source operation");
+        Console.WriteLine("PASS actual candidate factory9 host wire: "+checks+" assertions, all "+calls+" bindings unavailable by design; no COM/IDE/build/source operation");
         return 0;
     }
 }

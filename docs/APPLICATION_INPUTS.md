@@ -35,10 +35,10 @@ components remain and can be retained while the missing component is retried
 individually. An explicitly supplied license and digest are a reviewed input,
 not a machine determination of copyright or redistribution permission.
 
-The Engineering input requires a detached checkout of `engineering-v0.5.13`.
+The Engineering input requires a detached checkout of `engineering-v0.6.0`.
 The checked-out HEAD must match the revision in `upstream/engineering-lock.json`.
 For a release pin, the script verifies the published runtime/source archives,
-receipt and three profile catalogs against the lock, then uses the published
+receipt and all four profile catalogs (Analysis 6, Build 11, Editor 16 and Debug 20) against the lock, then uses the published
 runtime bytes.
 Every ZIP entry is validated before extraction, including path, file-type,
 duplicate and size checks. Production dependencies and compiled MCP/core files

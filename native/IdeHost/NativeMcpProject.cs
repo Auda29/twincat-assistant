@@ -15,6 +15,7 @@ namespace TwinCatAssistant.Native
         public string[] workspaces { get; set; }
         public string project { get; set; }
         public string solution { get; set; }
+        public string twincatProject { get; set; }
         public string source { get; set; }
         public string corpus { get; set; }
     }
@@ -52,6 +53,7 @@ namespace TwinCatAssistant.Native
                     ["state"] = config.StateRoot, ["mcpConfig"] = config.McpSettingsPath,
                     ["solution"] = project.SolutionFile, ["project"] = project.ProjectFile
                 };
+                if (project.TwinCatProjectFile != null) request["twincatProject"] = project.TwinCatProjectFile;
                 if (workspace != null) request["workspace"] = workspace;
                 var input = Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(request));
                 await process.StandardInput.BaseStream.WriteAsync(input, 0, input.Length);
@@ -69,6 +71,7 @@ namespace TwinCatAssistant.Native
                     || !Path.GetFullPath(result.workspace).StartsWith(parent, StringComparison.OrdinalIgnoreCase)
                     || !string.Equals(result.project, project.ProjectFile, StringComparison.OrdinalIgnoreCase)
                     || !string.Equals(result.solution, project.SolutionFile, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(result.twincatProject, project.TwinCatProjectFile, StringComparison.OrdinalIgnoreCase)
                     || result.source != "saved-project-files" || result.workspaces == null || result.workspaces.Length == 0 || result.workspaces.Length > 64)
                     throw new IOException("MCP project setup could not be verified.");
                 foreach (var path in result.workspaces)

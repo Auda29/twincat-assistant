@@ -7,7 +7,9 @@ $csc = @(Get-ChildItem -LiteralPath $sdkRoot -Directory | Sort-Object Name -Desc
 if (-not $csc) { throw 'A .NET SDK with the Roslyn compiler is required.' }
 $references = 'C:\Program Files (x86)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.7.2'
 $tempRoot = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).ProviderPath.TrimEnd('\')
-$fixture = Join-Path $tempRoot ('EngineeringChildFixture-' + [guid]::NewGuid().ToString('N'))
+# Keep the packaged dependency tree within the .NET Framework path limit when
+# the fixture is under a long workspace path.
+$fixture = Join-Path $tempRoot ('e-child-' + [guid]::NewGuid().ToString('N').Substring(0,16))
 $exe = Join-Path $tempRoot ('EngineeringChildProbe-' + [guid]::NewGuid().ToString('N') + '.exe')
 function Write-FixtureManifest([string]$Package) {
     $entries = @(Get-ChildItem -LiteralPath (Join-Path $Package 'runtime') -File -Recurse | ForEach-Object {
@@ -20,6 +22,8 @@ try {
     New-Item -ItemType Directory -Force (Join-Path $synthetic 'runtime\node'), (Join-Path $synthetic 'runtime\mcp\engineering\packages\mcp\dist') | Out-Null
     Copy-Item -LiteralPath (Get-Command node.exe).Source -Destination (Join-Path $synthetic 'runtime\node\node.exe')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fixtures\EngineeringMcpChildProbe.js') -Destination (Join-Path $synthetic 'runtime\mcp\engineering\packages\mcp\dist\index.js')
+    # The fixture uses require even when TEMP is under a type=module checkout.
+    [IO.File]::WriteAllText((Join-Path $synthetic 'runtime\mcp\engineering\package.json'), '{"type":"commonjs"}')
     Write-FixtureManifest $synthetic
     $refArgs = @('mscorlib.dll','System.dll','System.Core.dll','System.Web.Extensions.dll','System.Security.dll','Microsoft.CSharp.dll') | ForEach-Object { '/reference:' + (Join-Path $references $_) }
     & $dotnet exec $csc /nologo /target:exe /langversion:latest "/out:$exe" $refArgs (Join-Path $root 'native\IdeHost\EngineeringMcpChild.cs') (Join-Path $root 'native\IdeHost\EngineeringHostTransport.cs') (Join-Path $PSScriptRoot 'fixtures\EngineeringMcpChildProbe.cs')
@@ -46,7 +50,7 @@ try {
         $resolved = (Resolve-Path -LiteralPath $fixture).ProviderPath.TrimEnd('\')
         $expected = [IO.Path]::GetFullPath($fixture).TrimEnd('\')
         if (-not $resolved.Equals($expected, [StringComparison]::OrdinalIgnoreCase) -or
-            -not $resolved.StartsWith($tempRoot + '\EngineeringChildFixture-', [StringComparison]::OrdinalIgnoreCase) -or
+            (Split-Path $resolved -Leaf) -cnotmatch '^e-child-[a-f0-9]{16}$' -or
             -not ([IO.Path]::GetDirectoryName($resolved)).Equals($tempRoot, [StringComparison]::OrdinalIgnoreCase) -or
             ((Get-Item -LiteralPath $resolved -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw 'Refusing to remove an unexpected fixture path.'

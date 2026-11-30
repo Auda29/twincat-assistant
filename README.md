@@ -8,7 +8,7 @@ Explain Structured Text, explore PLC project code and find relevant Beckhoff
 documentation in a docked chat window. TwinCAT Assistant connects the active
 project and POU to a conversation that you can return to later.
 
-**0.2.0 Beta 12 · Analysis, Editor and Debug**
+**0.2.0 Beta 13 · Analysis, Editor and Debug**
 
 [Get started](#getting-started) · [Documentation](docs/README.md) · [Releases](https://github.com/Auda29/twincat-assistant/releases)
 
@@ -65,7 +65,7 @@ installed Beckhoff InfoSys help.
 1. Close TcXaeShell, verify the downloaded setup checksum and double-click the
    EXE. Confirm UAC with your normal Windows account. The setup window handles
    installation and managed updates without Git, npm or compilation. See the
-   [release notes](docs/releases/native-v0.2.0-beta.12.md), and the separate
+   [release notes](docs/releases/native-v0.2.0-beta.13.md), and the separate
    [migration notes for old unpackaged prototypes](docs/PROTOTYPE_PROFILE_MIGRATION_20261109.md).
 2. Open the TwinCAT Assistant tool window, connect your model provider and
    select a model in the chat.
@@ -88,7 +88,7 @@ For development builds, use the [development setup](docs/INSTALLATION.md) and
 
 ## Beta scope
 
-Analysis reads project code and documentation. Editor discovers Structured Text
+Analysis reads documentation, saved project code, PLC tasks, hardware topology and I/O links. A project chat can also use read-only live IDE source, Error List and Output snapshots. Editor discovers Structured Text
 across the bound PLC project. Each edit or new object requires separate native
 approval. Automation Interface edits may persist directly to disk. Edits to a
 supported open XML buffer remain unsaved. Creating an object writes its file
@@ -116,7 +116,7 @@ two dedicated local MCP services.
 | Assistant Host | Native tool window, IDE context and WebView2 integration | C# / WPF |
 | Assistant Chat | Messages, input, attachments and conversation display | [OpenChamber](https://github.com/openchamber/openchamber) |
 | Assistant Core | Model providers, agent execution, MCP client and conversation storage | [OpenCode](https://github.com/anomalyco/opencode) |
-| Engineering MCP 0.5.13 | Saved project analysis, bound builds, Editor and Debug | [Released runtime and sources](https://github.com/Auda29/twincat-mcp-mono/releases/tag/engineering-v0.5.13) |
+| Engineering MCP 0.6.0 | Saved project analysis and live IDE tools for Analysis, Build, Editor and Debug | [Released runtime and sources](https://github.com/Auda29/twincat-mcp-mono/releases/tag/engineering-v0.6.0) |
 | Knowledge MCP 0.1.2 | Nine documentation tools, including symbol/library/error lookup | [Released package](https://github.com/Auda29/twincat-knowledge-mcp/releases/tag/v0.1.2) |
 
 Model execution and MCP processes run outside the IDE. Documentation, generated
@@ -124,6 +124,7 @@ indexes and user project files are not bundled with the application.
 
 ## Documentation
 
+- [0.2.0 Beta 13 — Saved hardware and tasks, live IDE snapshots and Engineering 0.6.0](docs/releases/native-v0.2.0-beta.13.md)
 - [0.2.0 Beta 12 — Debug watches, source diffs and selective builds](docs/releases/native-v0.2.0-beta.12.md)
 - [0.2.0 Beta 11 — Structured Text edits and object creation](docs/releases/native-v0.2.0-beta.11.md)
 - [0.2.0 Beta 10 — automatic read-only Debug connection and Engineering 0.5.8](docs/releases/native-v0.2.0-beta.10.md)

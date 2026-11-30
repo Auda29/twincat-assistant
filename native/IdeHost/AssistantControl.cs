@@ -66,8 +66,8 @@ namespace TwinCatAssistant.Native
         private readonly Border _diagnostics = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(12, 8, 12, 10), Visibility = Visibility.Collapsed };
         private readonly TextBlock _chatStatus = new TextBlock { Text = HostText.Get("H005"), TextWrapping = TextWrapping.Wrap };
         private readonly ChatConnectionState _chatConnection = new ChatConnectionState();
-        private NativeChatCredentials _chatCredentials = new NativeChatCredentials();
-        private NativeChatPreferences _chatPreferences = NativeChatPreferences.Load();
+        private NativeChatCredentials _chatCredentials;
+        private NativeChatPreferences _chatPreferences;
         private readonly DispatcherTimer _chatHealth;
         private NativeChatSession _chatSession;
         private bool _checkingChatHealth, _setupMissing;
@@ -107,9 +107,13 @@ namespace TwinCatAssistant.Native
         private Events _events;
         private SolutionEvents _solutionEvents;
 
-        public AssistantControl()
+        public AssistantControl() : this(null) { }
+
+        internal AssistantControl(string credentialDirectory)
         {
             ThreadHelper.ThrowIfNotOnUIThread();
+            _chatCredentials = new NativeChatCredentials(credentialDirectory);
+            _chatPreferences = NativeChatPreferences.Load(credentialDirectory);
             InitializeLanguage();
             Resources = _theme;
             ApplyTheme(AssistantTheme.IsDark(TryFindResource(EnvironmentColors.ToolWindowBackgroundBrushKey) as Brush) ? AssistantTheme.Dark : AssistantTheme.Light);
@@ -145,7 +149,7 @@ namespace TwinCatAssistant.Native
             _chatHealth = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(3) };
             _chatHealth.Tick += CheckChatHealth;
             _viewHold.Tick += (sender, args) => { _viewHold.Stop(); if (_holdingView) { _holdingView = false; RenderContext(_chatActive, _heldReason); } };
-            InitializeChatIntegration();
+            InitializeChatIntegration(credentialDirectory);
             RenderContext(null, null);
             ApplyLanguageBindings();
         }

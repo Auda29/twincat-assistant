@@ -100,8 +100,10 @@ namespace TwinCatAssistant.Native
             {
                 ++_engineeringCapabilityGeneration;
                 // The tracker briefly clears its publication on ordinary text,
-                // save and frame events. Revoke approval, not build observation.
+                // save and frame events. Revoke chat tools and approvals while
+                // retaining the native observer for any pending build.
                 _engineeringProjectSuspended = true;
+                RevokeEngineeringEditor();
                 _engineering?.SuspendApprovals();
                 _engineeringBuildButton.IsEnabled = false;
                 EngineeringSourceContextChanged();

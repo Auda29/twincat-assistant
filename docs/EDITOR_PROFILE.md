@@ -1,20 +1,24 @@
 # Profiles and native engineering
 
 Choose the profile in the chat composer. Analysis is the default.
-These profiles apply to TwinCAT Assistant 0.2.0 Beta 12 with Engineering MCP 0.5.13.
+These profiles apply to TwinCAT Assistant 0.2.0 Beta 13 with Engineering MCP 0.6.0.
 To use Editor or Debug, open a chat for the active PLC project in this
 Assistant window. With the PLC project selected in TwinCAT, click **+**
 in the Assistant to create a chat for that project. Selecting Editor or
 Debug activates a project-bound grant. Editor asks for native consent; Debug
 connects automatically by default as described below. Switching back to Analysis
-or changing chat, project or runtime owner revokes the grant. Switching profiles
+or changing chat, project or runtime owner, or suspending project context,
+revokes the current broker before the next binding. Analysis binds its read-only
+broker automatically when the IDE session is available. Switching profiles
 preserves the selected chat and queued follow-ups.
 
 | Profile | Access |
 | --- | --- |
-| Analysis | Read-only project and documentation tools. Saved-project tools use the static `engineering` server. |
+| Analysis | Saved code, libraries, tasks, hardware topology and I/O links through `engineering`. The optional six-tool `engineering_analysis` broker reads live IDE source and diagnostics. |
 | Editor | Project-wide ST discovery, read and preview, approved source edits and object creation, and selective builds via `engineering_editor`. |
-| Debug | Read-only ADS samples, condition waits and symbol watches from the connected PLC target, and selective builds via `engineering_debug`. |
+| Debug | Read-only ADS samples, symbol discovery, target identity, condition waits and watches, plus shared IDE reads and selective builds via `engineering_debug`. |
+
+Use the live source tools with their returned provenance and dirty evidence. IDE Error List and Output snapshots can include other projects or earlier activity. Build-owned diagnostics and output carry the build operation ID. Saved-project tools remain available when the live Analysis broker is unavailable.
 
 ## Editor
 
@@ -23,7 +27,7 @@ Assistant to find a Structured Text object in the bound project or limit
 discovery to a file. Review the exact before and proposed text in the native
 side-by-side approval dialog, with additions and removals highlighted in color.
 
-Engineering MCP 0.5.13 sends tool approvals with a 90-second expiry, within
+Engineering MCP 0.6.0 sends tool approvals with a 90-second expiry, within
 the native host's 120-second ceiling. The Engineering MCP client and native
 host allow 125 seconds for a mutation. The pipe exchange allows 130 seconds.
 The broker allows 150 seconds for a child exchange and 155 seconds for MCP
@@ -70,19 +74,18 @@ after a logout/relogin between observations; re-select Debug after changing
 targets. The Debug process uses a strictly read-only ADS connection
 (`readOnly: true`, empty write allowlist, up to 8 scalar symbols per read)
 through the local ADS router and returns timestamped scalar samples. Use
-`engineering_debug_plc_debug_wait_until` to wait up to 120 seconds for a
+`engineering_debug_plc_wait_until` to wait up to 120 seconds for a
 condition on approved symbols. Set `stableForMs` when the condition must stay
-true for a minimum duration. Use `engineering_debug_plc_debug_watch` to
-register or reuse a bounded watch, `engineering_debug_plc_debug_list_watches`
+true for a minimum duration. Use `engineering_debug_plc_watch` to
+register or reuse a bounded watch, `engineering_debug_plc_list_watches`
 to see active watches and their latest observations, and
-`engineering_debug_plc_debug_unwatch` to release a watch. Debug does not
+`engineering_debug_plc_unwatch` to release a watch. Debug does not
 offer source edits, PLC writes, breakpoints, stepping, forcing, login or
-runtime control.
+runtime control. Use `engineering_debug_target_info` to verify the target identity and inspect source and project dirty evidence before relating runtime observations to code. An IDE source snapshot does not prove what is running on the PLC.
 
 ## Builds
 
-Both Editor and Debug can request a local build of the exact PLC project
-using the verified configuration and platform. Each build asks for separate
+Editor uses `engineering_editor_plc_build_project` and Debug uses `engineering_debug_plc_build_project` to build the exact PLC project using its verified configuration and platform. Each build asks for separate
 native approval. Build output and diagnostics are bound to that operation.
 Diagnostic navigation requires a current native error item and the recorded
 build evidence. A build never widens to the whole TwinCAT solution.
@@ -112,8 +115,8 @@ single-flight toggling prevent late activation after a context switch.
 ## Acceptance still required
 
 The supported host is exactly TcXaeShell x86 / TwinCAT 3.1.4024.78.
-The [Beta 12 release notes](releases/native-v0.2.0-beta.12.md) record the
-isolated dirty-state and preflight checks on a synthetic PLC project.
+The [Beta 13 release notes](releases/native-v0.2.0-beta.13.md) record the
+isolated verification on a synthetic PLC project.
 End-to-end acceptance in the installed host remains open.
 
 The attached native ST buffer and Automation Interface boundaries are documented in

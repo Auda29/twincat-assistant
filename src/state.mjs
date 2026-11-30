@@ -1,6 +1,6 @@
 import { mkdir, open, readFile, lstat, rm, rename, unlink } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { resolve, join, dirname } from 'node:path';
+import { resolve, join, dirname, basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createOpenCodeConfig, previousOpenCodeConfigs, validateSettings } from './config.mjs';
 import { readWindowsJson, secureWindowsDirectory } from './windows-native.mjs';
@@ -9,20 +9,24 @@ import { installTwinCatCommands } from './commands.mjs';
 import { installTwinCatThemes, migrateTwinCatThemePreferences, withTwinCatThemes } from './themes.mjs';
 
 export const MAX_SETTINGS_BYTES = 65536;
+export const PROFILE_JOURNAL_NAME = '.profile-update.json';
+export const MAX_PROFILE_JOURNAL_BYTES = 262144;
 export async function readJsonFile(path) {
-  if (process.platform === 'win32') return readWindowsJson(resolve(path));
+  const isProfileJournal = basename(path) === PROFILE_JOURNAL_NAME;
+  const maxBytes = isProfileJournal ? MAX_PROFILE_JOURNAL_BYTES : MAX_SETTINGS_BYTES;
+  if (process.platform === 'win32') return readWindowsJson(resolve(path), maxBytes, isProfileJournal);
   const metadata = await lstat(path);
-  if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size > MAX_SETTINGS_BYTES) {
+  if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size > maxBytes) {
     throw new Error('Expected a bounded regular settings file');
   }
   if (!constants.O_NOFOLLOW) throw new Error('Secure JSON reads require native no-follow support; this platform is not enabled');
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));
   try {
     const stat = await file.stat();
-    if (!stat.isFile() || stat.size > MAX_SETTINGS_BYTES || stat.dev !== metadata.dev || stat.ino !== metadata.ino) throw new Error('Invalid settings file');
-    const data = Buffer.alloc(MAX_SETTINGS_BYTES + 1);
+    if (!stat.isFile() || stat.size > maxBytes || stat.dev !== metadata.dev || stat.ino !== metadata.ino) throw new Error('Invalid settings file');
+    const data = Buffer.alloc(maxBytes + 1);
     const { bytesRead } = await file.read(data, 0, data.length, 0);
-    if (bytesRead > MAX_SETTINGS_BYTES) throw new Error('Settings file is too large');
+    if (bytesRead > maxBytes) throw new Error('Settings file is too large');
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data.subarray(0, bytesRead)));
   } finally { await file.close(); }
 }

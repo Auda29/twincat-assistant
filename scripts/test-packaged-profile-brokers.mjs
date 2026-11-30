@@ -18,7 +18,7 @@ if (process.platform !== 'win32' || !runtimeDirectory || process.argv.length > 4
 const entrypoint = resolve(runtimeDirectory, 'packages/mcp/dist/index.js');
 const lock = JSON.parse(await readFile(new URL('../upstream/engineering-lock.json', import.meta.url), 'utf8'));
 const catalogs = new Map();
-for (const [profile, count] of Object.entries({ build: 9, editor: 16, debug: 15 })) {
+for (const [profile, count] of Object.entries({ analysis: 6, build: 11, editor: 16, debug: 20 })) {
   const { path, sha256 } = lock.catalogs[profile];
   const bytes = await readFile(resolve(catalogDirectory, path));
   assert.equal(createHash('sha256').update(bytes).digest('hex'), sha256, path);
@@ -61,6 +61,7 @@ const server = createServer(socket => {
       assert.deepEqual(request.expected, bootstrap.expected);
       observed.push(request.operation);
       let result = null;
+      let provenance = {};
       if (request.operation === 'session.ping') result = { contextValidated: true, capabilities: {} };
       else if (request.operation === 'debug.context' && ++debugContextCalls === 2) {
         result = { loggedIn: true, grantId: '00000000-0000-0000-0000-000000000001', amsNetId: '1.2.3.4.5.6', adsPort: 851, symbolScope: 'all' };
@@ -78,9 +79,24 @@ const server = createServer(socket => {
         assert.deepEqual(request.arguments, {});
         result = sourceTargetDiscovery();
       }
-      assert.ok(['session.ping', 'source.preview', 'source.create', 'source.targets', 'debug.context'].includes(request.operation));
+      else if (request.operation === 'ide.diagnostics.read') {
+        result = { items: [], totalObserved: 0, truncated: false, severityFilter: 'all' };
+        provenance = { source: 'ide_error_list_snapshot' };
+      }
+      else if (request.operation === 'ide.output.read') {
+        result = { text: '', truncated: false, available: true };
+        provenance = { source: 'ide_output_snapshot' };
+      }
+      else if (request.operation === 'build.start') {
+        const { approvalExpiresUtc, configuration, platform } = request.arguments;
+        assert.ok(Date.parse(approvalExpiresUtc) > Date.now());
+        assert.deepEqual({ configuration, platform }, { configuration: 'Release', platform: 'TwinCAT RT (x64)' });
+        result = { buildOperationId: request.operationId };
+        provenance = { buildOperationId: request.operationId };
+      }
+      assert.ok(['ide.diagnostics.read', 'ide.output.read', 'session.ping', 'source.preview', 'source.create', 'source.targets', 'debug.context', 'build.start'].includes(request.operation));
       const response = JSON.stringify({ protocolVersion: 1, sessionId, operationId: request.operationId,
-        status: result ? 'succeeded' : 'unsupported', provenance: {}, result });
+        status: request.operation === 'build.start' ? 'accepted' : result ? 'succeeded' : 'unsupported', provenance, result });
       if (request.operation === 'source.targets') assert.ok(Buffer.byteLength(response) < 1024 * 1024);
       socket.end(JSON.stringify({ response, proof: mac('response', response) }) + '\n');
     } catch (error) { pipeError = error; socket.destroy(); }
@@ -105,6 +121,20 @@ try {
     try {
       const response = await rpc(broker, 'tools/list', {});
       assert.deepEqual(response.result.tools.map(tool => tool.name).sort(), names);
+      for (const [tool, source] of [['tc_ide_error_list', 'ide_error_list_snapshot'], ['tc_ide_output_read', 'ide_output_snapshot']]) {
+        const snapshot = await rpc(broker, 'tools/call', call(tool));
+        const evidence = snapshot.result.structuredContent;
+        assert.equal(evidence.status, 'succeeded');
+        assert.equal(evidence.provenance.source, source);
+        for (const record of [evidence, evidence.provenance, evidence.result]) assert.ok(!Object.hasOwn(record, 'buildOperationId'));
+      }
+      const build = await rpc(broker, 'tools/call', call('plc_build_project', { configuration: 'Release', platform: 'TwinCAT RT (x64)' }));
+      if (profile === 'analysis') assert.ok(build.error);
+      else {
+        const evidence = build.result.structuredContent;
+        assert.equal(evidence.status, 'accepted');
+        assert.equal(evidence.result.buildOperationId, evidence.operationId);
+      }
       const preview = await rpc(broker, 'tools/call', call('plc_source_preview', { objectId: 'fixture', section: 'implementation', proposedText: '' }));
       assert.equal(Boolean(preview.result), profile === 'editor');
       if (profile === 'editor') {
@@ -131,18 +161,19 @@ try {
         assert.equal(created.result.persistence, 'fileWrittenProjectPendingSave');
         console.log(`Packaged Editor completed creation after ${Math.round(elapsedMs)} ms.`);
       }
-      const state = await rpc(broker, 'tools/call', call('plc_debug_state'));
+      const state = await rpc(broker, 'tools/call', call('plc_state'));
       assert.equal(Boolean(state.result), profile === 'debug');
       if (profile === 'debug') {
         assert.equal(JSON.parse(state.result.content[0].text).status, 'online_session_not_verified');
-        const allState = await rpc(broker, 'tools/call', call('plc_debug_state'));
+        const allState = await rpc(broker, 'tools/call', call('plc_state'));
         assert.deepEqual(JSON.parse(allState.result.content[0].text), { status: 'online', symbolScope: 'all' });
       }
     } finally { await broker.close(); }
   }
-  assert.deepEqual(observed, ['session.ping', 'session.ping', 'source.preview', 'source.targets', 'source.create',
-    'session.ping', 'debug.context', 'debug.context']);
-  console.log('Packaged build, Editor and Debug brokers passed catalog and bound operation checks.');
+  const snapshots = ['session.ping', 'ide.diagnostics.read', 'ide.output.read'];
+  assert.deepEqual(observed, [...snapshots, ...snapshots, 'build.start', ...snapshots, 'build.start', 'source.preview', 'source.targets', 'source.create',
+    ...snapshots, 'build.start', 'debug.context', 'debug.context']);
+  console.log('Packaged Analysis, Build, Editor and Debug brokers passed catalog and bound operation checks.');
 } catch (error) {
   throw pipeError ?? error;
 } finally {

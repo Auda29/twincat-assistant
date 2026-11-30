@@ -4,7 +4,8 @@ import { sourceTargetDiscovery } from './editor-source-targets.mjs';
 
 const lines = createInterface({ input: process.stdin });
 const mode = process.argv[2] === '--host-editor-bootstrap-stdin' ? 'editor' :
-  process.argv[2] === '--host-debug-bootstrap-stdin' ? 'debug' : 'build';
+  process.argv[2] === '--host-debug-bootstrap-stdin' ? 'debug' :
+    process.argv[2] === '--host-analysis-bootstrap-stdin' ? 'analysis' : 'build';
 const names = ownedEngineeringProfile(mode).names;
 let bootstrap;
 const send = value => process.stdout.write(JSON.stringify(value) + '\n');

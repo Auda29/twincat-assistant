@@ -1,7 +1,7 @@
 import { open, rename, unlink, lstat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { inspectState, MAX_SETTINGS_BYTES, readJsonFile, statePaths, verifyProfileConfiguration, verifyProfileReferences } from './state.mjs';
+import { inspectState, MAX_PROFILE_JOURNAL_BYTES, PROFILE_JOURNAL_NAME, readJsonFile, statePaths, verifyProfileConfiguration, verifyProfileReferences } from './state.mjs';
 import { createOpenCodeConfig, validateSettings } from './config.mjs';
 import { rebasePackageSettings } from './managed-relocation.mjs';
 
@@ -26,7 +26,7 @@ export async function upgradeProfileConfiguration(root) {
 }
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const journalPath = root => join(statePaths(root).root, '.profile-update.json');
+const journalPath = root => join(statePaths(root).root, PROFILE_JOURNAL_NAME);
 async function pending(root) {
   try { await lstat(journalPath(root)); return true; }
   catch (error) { if (error.code === 'ENOENT') return false; throw error; }
@@ -79,7 +79,7 @@ export async function writeProfilePair(root, before, after) {
       || !same(await readJsonFile(paths.configPath), before.config)) throw new Error('Profile changed under update lock');
   if (same(before, after)) return;
   // The recovery reader is bounded. The journal contains two complete profiles.
-  await atomicJson(journalPath(root), { version: 1, before, after }, { compact: true, maxBytes: MAX_SETTINGS_BYTES });
+  await atomicJson(journalPath(root), { version: 1, before, after }, { compact: true, maxBytes: MAX_PROFILE_JOURNAL_BYTES });
   await atomicJson(paths.configPath, after.config);
   await atomicJson(paths.settingsPath, after.settings);
   await unlink(journalPath(root));

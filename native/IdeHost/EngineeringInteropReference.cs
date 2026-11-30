@@ -36,7 +36,9 @@ namespace TwinCatAssistant.Native
             if (types.TryGetValue("EnvDTE.SolutionConfiguration", out configuration))
             {
                 var platform = PlatformInterface(configuration);
-                if (platform != null) types.Add("EnvDTE80.SolutionConfiguration2", platform);
+                if (platform != null)
+                    CaptureFamily(types, platform.Assembly, "EnvDTE80.",
+                        new[] { "SolutionConfiguration2", "DTE2", "ToolWindows", "ErrorList", "ErrorItems", "ErrorItem" });
             }
 #endif
 

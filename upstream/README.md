@@ -1,6 +1,6 @@
 # Source runtime for the TwinCAT Assistant
 
-Beta 12 bundles published Engineering 0.5.13 and Knowledge 0.1.2. Their exact
+Beta 13 bundles published Engineering 0.6.0 and Knowledge 0.1.2. Their exact
 source, release assets, receipts and tool catalogs are pinned separately in
 [`engineering-lock.json`](engineering-lock.json) and
 [`knowledge-lock.json`](knowledge-lock.json). The native build provider is built
@@ -18,7 +18,7 @@ build described below. See [installation](../docs/INSTALLATION.md).
 Git revisions. Reviewed overlays retain its
 providers, login methods, model catalog, streaming, cancellation, agent loop,
 MCP clients, permissions and database while specializing the delivery surface.
-Analysis reads code and documentation. Editor exposes approved ST editing and
+Analysis reads documentation, saved project code, hardware topology, I/O links and PLC tasks. Project chats can also use a read-only live IDE broker. The release has four pinned Engineering catalogs (Analysis 6, Build 11, Editor 16 and Debug 20). Editor exposes approved ST editing and
 object creation and Debug exposes approved read-only ADS sampling. Both use separate
 approval for selective local PLC builds. See
 [delivery scope](../docs/DELIVERY_SCOPE.md) and

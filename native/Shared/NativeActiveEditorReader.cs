@@ -2,6 +2,10 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Xml;
+using System.Xml.Linq;
 using EnvDTE;
 using TCatSysManagerLib;
 
@@ -85,21 +89,24 @@ namespace TwinCatAssistant.Native
 #endif
             var solution = _dte.Solution.FullName;
             if (string.IsNullOrWhiteSpace(solution)) throw new InvalidOperationException("This IDE has no open solution.");
-            var file = PlcProjectFile(_dte.ActiveDocument?.ProjectItem?.ContainingProject);
-            if (file != null) return new NativeProjectIdentity(_pid, solution, file);
-            var selected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var active = ContainingProject(_dte.ActiveDocument?.ProjectItem);
+            var file = PlcProjectFile(active);
+            if (file != null) return ProjectIdentity(solution, file, OwningTwinCatProject(active, solution));
+            var selected = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (SelectedItem item in _dte.SelectedItems)
             {
-                file = PlcProjectFile(item.ProjectItem?.ContainingProject) ?? PlcProjectFile(item.Project);
-                if (file != null) selected.Add(file);
+                var project = ContainingProject(item.ProjectItem);
+                file = PlcProjectFile(project);
+                if (file == null) { project = item.Project; file = PlcProjectFile(project); }
+                if (file != null) selected[file] = OwningTwinCatProject(project, solution);
             }
             if (selected.Count == 0)
             {
                 var budget = 256;
-                foreach (Project project in _dte.Solution.Projects) CollectPlcProjects(project, selected, 0, ref budget);
+                foreach (Project project in _dte.Solution.Projects) CollectPlcProjects(project, solution, selected, 0, ref budget);
             }
             if (selected.Count != 1) throw new InvalidOperationException("Select one PLC project in this IDE. No unambiguous project is bound.");
-            foreach (var project in selected) return new NativeProjectIdentity(_pid, solution, project);
+            foreach (var project in selected) return ProjectIdentity(solution, project.Key, project.Value);
             throw new InvalidOperationException("No PLC project is bound.");
         }
 
@@ -108,23 +115,125 @@ namespace TwinCatAssistant.Native
 #if HOST_X86 || HOST_AMD64
             Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
 #endif
-            var file = project?.FullName;
+            string file;
+            try { file = project?.FullName; }
+            catch (Exception e) when (e is COMException || e is NotImplementedException) { return null; }
             return !string.IsNullOrWhiteSpace(file) && Path.IsPathRooted(file)
                 && file.EndsWith(".plcproj", StringComparison.OrdinalIgnoreCase) ? file : null;
         }
-        private static void CollectPlcProjects(Project project, HashSet<string> files, int depth, ref int budget)
+
+        private static Project ContainingProject(ProjectItem item)
+        {
+#if HOST_X86 || HOST_AMD64
+            Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
+#endif
+            try { return item?.ContainingProject; }
+            catch (Exception e) when (e is COMException || e is NotImplementedException) { return null; }
+        }
+        private NativeProjectIdentity ProjectIdentity(string solution, string file, string owner)
+        {
+#if HOST_X86 || HOST_AMD64
+            Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
+#endif
+            if (owner == null)
+            {
+                // Some PLC project flavors do not expose ParentProjectItem.
+                // Recover ownership only from an exact match in the live tree.
+                try
+                {
+                    var projects = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    var budget = 256;
+                    foreach (Project project in _dte.Solution.Projects) CollectPlcProjects(project, solution, projects, 0, ref budget);
+                    projects.TryGetValue(file, out owner);
+                }
+                catch (Exception) { }
+            }
+            return new NativeProjectIdentity(_pid, solution, file, owner);
+        }
+
+        private static string OwningTwinCatProject(Project project, string solution)
+        {
+#if HOST_X86 || HOST_AMD64
+            Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
+#endif
+            try
+            {
+                for (var depth = 0; depth < 8 && project != null; depth++, project = project.ParentProjectItem?.ContainingProject)
+                {
+                    var owner = TwinCatProjectFile(project.FullName, solution);
+                    if (owner != null) return owner;
+                }
+            }
+            catch (Exception) { }
+            return null;
+        }
+
+        private static string TwinCatProjectFile(string file, string solution)
+        {
+            if (string.IsNullOrEmpty(file) || !Path.IsPathRooted(file) || !file.EndsWith(".tsproj", StringComparison.OrdinalIgnoreCase))
+                return null;
+            var path = Path.GetFullPath(file);
+            var root = Path.GetDirectoryName(Path.GetFullPath(solution)).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(path)
+                || (File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return null;
+            return path;
+        }
+
+        private static void CollectPlcProjects(Project project, string solution, Dictionary<string, string> files, int depth, ref int budget)
         {
 #if HOST_X86 || HOST_AMD64
             Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
 #endif
             if (--budget < 0 || depth > 8) throw new InvalidOperationException("Select a PLC project; automatic project discovery is incomplete.");
             var file = PlcProjectFile(project);
-            if (file != null) { files.Add(file); return; } // Never scan POU items.
+            if (file != null)
+            {
+                if (!files.ContainsKey(file)) files.Add(file, null);
+                return; // Never scan POU items.
+            }
+            var twinCat = TwinCatProjectFile(project.FileName, solution);
+            if (twinCat != null)
+            {
+                // The stock TwinCAT project exposes PLCs as TIPC children even
+                // when the DTE flavor omits their ContainingProject/SubProject.
+                var plc = (project.Object as ITcSysManager)?.LookupTreeItem("TIPC");
+                if (plc == null) return;
+                for (int i = 1, count = plc.ChildCount; i <= count; i++)
+                {
+                    if (--budget < 0) throw new InvalidOperationException("TwinCAT project discovery is incomplete.");
+                    var path = PlcMappingPath(plc.get_Child(i).ProduceXml(false));
+                    if (path == null) throw new InvalidOperationException("The PLC project mapping is unavailable.");
+                    if (files.TryGetValue(path, out var existing) && existing != null)
+                        throw new InvalidOperationException("The PLC project has an ambiguous TwinCAT mapping.");
+                    files[path] = twinCat;
+                }
+                return;
+            }
             if (project.ProjectItems == null) return;
             foreach (ProjectItem item in project.ProjectItems)
             {
                 if (--budget < 0) throw new InvalidOperationException("Select a PLC project; automatic project discovery is incomplete.");
-                if (item.SubProject != null) CollectPlcProjects(item.SubProject, files, depth + 1, ref budget);
+                if (item.SubProject != null) CollectPlcProjects(item.SubProject, solution, files, depth + 1, ref budget);
+            }
+        }
+
+        private static string PlcMappingPath(string xml)
+        {
+            const int limit = 1048576;
+            if (xml == null || xml.Length > limit) return null;
+            using (var reader = XmlReader.Create(new StringReader(xml), new XmlReaderSettings {
+                DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = limit
+            }))
+            {
+                var root = XDocument.Load(reader).Root;
+                if (root?.Name != "TreeItem") return null;
+                var definitions = root.Elements().Where(e => e.Name == "PlcProjectDef" || e.Name == "PlcDef").ToArray();
+                var paths = root.Descendants("ProjectPath").ToArray();
+                if (definitions.Length != 1 || paths.Length != 1 || paths[0].Parent != definitions[0]
+                    || paths[0].HasAttributes || paths[0].HasElements) return null;
+                var path = paths[0].Value;
+                return Path.IsPathRooted(path) && path.EndsWith(".plcproj", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(Path.GetFullPath(path), path, StringComparison.OrdinalIgnoreCase) && File.Exists(path) ? path : null;
             }
         }
 

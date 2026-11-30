@@ -8,6 +8,7 @@ import test from 'node:test';
 import { MAX_SETTINGS_BYTES } from '../src/state.mjs';
 import { readFile } from 'node:fs/promises';
 import { ANALYSIS_PROFILE, ANALYSIS_TOOL_NAMES, PREVIOUS_ANALYSIS_PROMPTS, SHARED_RULES, ST_FENCE, analysisSystemPrompt } from '../src/agent-prompts.mjs';
+import { ANALYSIS_ACTIONS } from '../src/editor-tools.mjs';
 import { READ_TOOLS, createOpenCodeConfig, previousOpenCodeConfigs } from '../src/config.mjs';
 import { checkAnswer } from './prompt-evaluation/check-answer.mjs';
 import { composeCase, loadCases, metadataText, snapshotText } from './prompt-evaluation/evaluate.mjs';
@@ -21,7 +22,7 @@ const SCOPES = [
   { knowledge: true, engineering: true, project: false },
   { knowledge: true, engineering: true, project: true },
 ];
-const mentionedTools = prompt => new Set(prompt.match(/\b(?:knowledge|engineering)_[a-z_]+\b/g) ?? []);
+const mentionedTools = prompt => new Set(prompt.match(/\b(?:knowledge|engineering)_[a-z]+_[a-z_]+\b/g) ?? []);
 const source = path => readFile(new URL('../' + path, import.meta.url), 'utf8');
 
 test('prompt tool names are exactly the reviewed tools of the configured servers', () => {
@@ -30,7 +31,7 @@ test('prompt tool names are exactly the reviewed tools of the configured servers
   for (const scope of SCOPES) {
     const tools = mentionedTools(analysisSystemPrompt(scope));
     for (const name of tools) {
-      assert.ok(READ_TOOLS.includes(name), name + ' is not an allowed tool');
+      assert.ok(READ_TOOLS.includes(name) || (scope.project && ANALYSIS_ACTIONS.includes(name)), name + ' is not an allowed tool');
       assert.ok(name.startsWith('knowledge_') ? scope.knowledge : scope.engineering, name + ' named without its server: ' + JSON.stringify(scope));
     }
     if (scope.knowledge) assert.ok(tools.has('knowledge_tc_get_corpus_status'));
@@ -47,7 +48,7 @@ test('generated configurations carry the scope-specific prompt without widening 
   assert.match(agent.system, /No PLC project is connected to this chat/);
   assert.equal(mentionedTools(agent.system).has('engineering_plc_read_pou'), false);
   assert.deepEqual(agent.permissions[0], { action: '*', resource: '*', effect: 'deny' });
-  assert.deepEqual(agent.permissions.filter(rule => rule.effect === 'allow').map(rule => rule.action).sort(), [...READ_TOOLS, 'question'].sort());
+  assert.deepEqual(agent.permissions.filter(rule => rule.effect === 'allow').map(rule => rule.action).sort(), [...READ_TOOLS, 'question', ...ANALYSIS_ACTIONS].sort());
   assert.equal(createOpenCodeConfig({}).agents[ANALYSIS_PROFILE].system, analysisSystemPrompt({}));
   assert.match(createOpenCodeConfig({ knowledge, engineering }).agents[ANALYSIS_PROFILE].system, /saved PLC project files configured by the operator/);
   // Fits the bounded secure JSON reader with ample room for MCP paths.
@@ -62,7 +63,7 @@ test('every profile scope keeps the shared rules and the read-only boundary', ()
     }
     assert.match(prompt, /This profile is read-only/);
     assert.match(prompt, /Every other tool is denied/);
-    assert.match(prompt, /No tool in this profile reads or verifies the current editor buffer/);
+    assert.equal(mentionedTools(prompt).has('engineering_analysis_plc_source_read'), scope.project);
     assert.match(prompt, /never an applied change/);
     assert.doesNotMatch(prompt, /\b(you may|you can) (edit|write|save|build|download|activate)\b/i);
   }
@@ -187,13 +188,13 @@ test('C0 migration matches exact scope without changing policy or permitting oth
   assert.equal(C0_ANALYSIS_PROMPTS.profile.length,4);
   assert.equal(C0_ANALYSIS_PROMPTS.project.length,2);
   for(const knowledge of [false,true])for(const engineering of [false,true]) {
-    const scope={knowledge,engineering};const old=previousAnalysisPrompts(scope).at(-1);
+    const scope={knowledge,engineering};const old=previousAnalysisPrompts(scope).find(p => C0_ANALYSIS_PROMPTS.profile.includes(p));
     assert.equal(old,C0_ANALYSIS_PROMPTS.profile[2*Number(knowledge)+Number(engineering)]);
     assert.notEqual(old,analysisSystemPrompt(scope));
     for(const other of C0_ANALYSIS_PROMPTS.profile)if(other!==old)assert.ok(!previousAnalysisPrompts(scope).includes(other));
   }
   for(const knowledge of [false,true]) {
-    const old=previousAnalysisPrompts({knowledge,engineering:true,project:true}).at(-1);
+    const old=previousAnalysisPrompts({knowledge,engineering:true,project:true}).find(p => C0_ANALYSIS_PROMPTS.project.includes(p));
     assert.equal(old,C0_ANALYSIS_PROMPTS.project[Number(knowledge)]);
   }
 });

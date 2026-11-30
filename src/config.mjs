@@ -7,11 +7,14 @@ import {
   editorSystemPrompt, debugSystemPrompt, previousBeta9DebugSystemPrompt,
   previousC3EditorSystemPrompt, previousC4EditorSystemPrompt, previousBeta10EditorSystemPrompt,
   previousBeta11EditorSystemPrompt, previousBeta11DebugSystemPrompt,
+  previousBeta12EditorSystemPrompt, previousBeta12DebugSystemPrompt, STATIC_TOPOLOGY_TOOLS,
 } from './agent-prompts.mjs';
 import { C2_ANALYSIS_PROMPTS } from './analysis-prompts-c2.mjs';
+import { BETA12_ANALYSIS_PROMPTS } from './analysis-prompts-beta12.mjs';
 import {
-  DEBUG_ACTIONS, DEVELOPMENT_EDITOR_ACTIONS, LEGACY_BUILD_ACTIONS,
+  ANALYSIS_ACTIONS, DEBUG_ACTIONS, DEVELOPMENT_EDITOR_ACTIONS, LEGACY_BUILD_ACTIONS,
   LEGACY_DEVELOPMENT_EDITOR_ACTIONS, BETA11_EDITOR_ACTIONS, LEGACY_DEBUG_ACTIONS,
+  BETA12_EDITOR_ACTIONS, BETA12_DEBUG_ACTIONS,
 } from './editor-tools.mjs';
 
 function object(value, keys) {
@@ -56,7 +59,7 @@ export function validateSettings(settings) {
 }
 
 // Exact upstream tool names. New tools remain denied until reviewed.
-export const READ_TOOLS = Object.freeze([
+const LEGACY_READ_TOOLS = Object.freeze([
   'knowledge_tc_browse_topics', 'knowledge_tc_get_corpus_status',
   'knowledge_tc_get_topic', 'knowledge_tc_search',
   'knowledge_tc_find_symbols', 'knowledge_tc_get_symbol', 'knowledge_tc_find_libraries',
@@ -67,12 +70,14 @@ export const READ_TOOLS = Object.freeze([
   'engineering_plc_describe_pou', 'engineering_plc_list_libraries',
   'engineering_plc_describe_library',
 ]);
+export const READ_TOOLS = Object.freeze([...LEGACY_READ_TOOLS, ...STATIC_TOPOLOGY_TOOLS]);
 
-function createBaseOpenCodeConfig(settings, runtime) {
+function createBaseOpenCodeConfig(settings, runtime, legacy = false) {
   const node = runtime.node ?? process.execPath;
   const knowledgeClient = runtime.knowledgeClient ?? fileURLToPath(new URL('./knowledge-client.mjs', import.meta.url));
   settings = validateSettings(settings);
   const servers = {};
+  const readTools = legacy ? LEGACY_READ_TOOLS : READ_TOOLS;
   if (settings.knowledge) {
     servers.knowledge = {
       type: 'local', protocol: '2026-07-28', codemode: false,
@@ -92,7 +97,7 @@ function createBaseOpenCodeConfig(settings, runtime) {
   }
   const permissions = [
     { action: '*', resource: '*', effect: 'deny' },
-    ...READ_TOOLS.map(action => ({ action, resource: '*', effect: 'allow' })),
+    ...readTools.map(action => ({ action, resource: '*', effect: 'allow' })),
     { action: 'question', resource: '*', effect: 'allow' },
   ];
   const config = {
@@ -104,13 +109,15 @@ function createBaseOpenCodeConfig(settings, runtime) {
       [ANALYSIS_PROFILE]: {
         description: 'Read-only TwinCAT documentation and saved-project assistant',
         mode: 'primary', permissions,
-        system: analysisSystemPrompt({ knowledge: Boolean(settings.knowledge), engineering: Boolean(settings.engineering) }),
+        system: legacy
+          ? BETA12_ANALYSIS_PROMPTS.profile[2 * Number(Boolean(settings.knowledge)) + Number(Boolean(settings.engineering))]
+          : analysisSystemPrompt({ knowledge: Boolean(settings.knowledge), engineering: Boolean(settings.engineering) }),
       },
     },
     experimental: {
       policies: [
         { action: 'permission', resource: '*', effect: 'deny' },
-        ...[...READ_TOOLS, 'question'].map(action => ({ action: 'permission', resource: `${action}:*`, effect: 'allow' })),
+        ...[...readTools, 'question'].map(action => ({ action: 'permission', resource: `${action}:*`, effect: 'allow' })),
         { action: 'provider.use', resource: '*', effect: 'deny' },
       ],
     },
@@ -129,11 +136,14 @@ export function createOpenCodeConfig(settings = {}, runtime = {}) {
   return createNativeProfileConfig(settings, runtime, [
     [EDITOR_PROFILE, editorDescription, DEVELOPMENT_EDITOR_ACTIONS, editorSystemPrompt],
     [DEBUG_PROFILE, debugDescription, DEBUG_ACTIONS, debugSystemPrompt],
-  ], [...DEVELOPMENT_EDITOR_ACTIONS, ...DEBUG_ACTIONS]);
+  ], [...ANALYSIS_ACTIONS, ...DEVELOPMENT_EDITOR_ACTIONS, ...DEBUG_ACTIONS]);
 }
 
-function createNativeProfileConfig(settings, runtime, nativeAgents, nativeActions) {
-  const config = createBaseOpenCodeConfig(settings, runtime);
+function createNativeProfileConfig(settings, runtime, nativeAgents, nativeActions, legacy = false) {
+  const config = createBaseOpenCodeConfig(settings, runtime, legacy);
+  if (!legacy) config.agents[ANALYSIS_PROFILE].permissions = [
+    ...config.permissions, ...ANALYSIS_ACTIONS.map(action => ({ action, resource: '*', effect: 'allow' })),
+  ];
   for (const [id, description, actions, system] of nativeAgents) {
     config.agents[id] = {
       description, mode: 'primary',
@@ -151,13 +161,13 @@ function createNativeProfileConfig(settings, runtime, nativeAgents, nativeAction
 }
 
 // Construct a previously generated policy, including its exact permissions. The
-// five typed tools did not exist in any of the recognized earlier releases.
+// five typed tools were added after the first managed configurations.
 const TYPED_KNOWLEDGE_TOOLS = new Set([
   'knowledge_tc_find_symbols', 'knowledge_tc_get_symbol', 'knowledge_tc_find_libraries',
   'knowledge_tc_get_library', 'knowledge_tc_lookup_error',
 ]);
 export function previousPolicyConfig(settings = {}, runtime = {}, system, { typedKnowledge = false } = {}) {
-  const config = createBaseOpenCodeConfig(settings, runtime);
+  const config = createBaseOpenCodeConfig(settings, runtime, true);
   const oldPermissions = config.permissions.filter(rule => typedKnowledge || !TYPED_KNOWLEDGE_TOOLS.has(rule.action));
   config.permissions = oldPermissions;
   config.agents[ANALYSIS_PROFILE].permissions = oldPermissions;
@@ -176,7 +186,7 @@ export function previousOpenCodeConfigs(settings = {}, runtime = {}) {
     const agents = [[EDITOR_PROFILE, description, editorActions, editorPrompt]];
     const debugActions = debugPrompt ? LEGACY_DEBUG_ACTIONS : [];
     if (debugPrompt) agents.push([DEBUG_PROFILE, debugDescription, debugActions, debugPrompt]);
-    return createNativeProfileConfig(settings, runtime, agents, [...new Set([...LEGACY_BUILD_ACTIONS, ...editorActions, ...debugActions])]);
+    return createNativeProfileConfig(settings, runtime, agents, [...new Set([...LEGACY_BUILD_ACTIONS, ...editorActions, ...debugActions])], true);
   };
   const c3 = legacyConfig('Native-approved source review, unsaved buffer edits and project builds',
     LEGACY_DEVELOPMENT_EDITOR_ACTIONS, previousC3EditorSystemPrompt);
@@ -186,6 +196,11 @@ export function previousOpenCodeConfigs(settings = {}, runtime = {}) {
   const beta9 = legacyConfig(previousEditorDescription, LEGACY_DEVELOPMENT_EDITOR_ACTIONS, previousBeta10EditorSystemPrompt, previousBeta9DebugSystemPrompt);
   const beta10 = legacyConfig(previousEditorDescription, LEGACY_DEVELOPMENT_EDITOR_ACTIONS, previousBeta10EditorSystemPrompt, previousBeta11DebugSystemPrompt);
   const beta11 = legacyConfig(editorDescription, BETA11_EDITOR_ACTIONS, previousBeta11EditorSystemPrompt, previousBeta11DebugSystemPrompt);
-  return [c3, beta6, beta9, beta10, beta11, ...previousAnalysisPrompts(scope).map(system => previousPolicyConfig(settings, runtime, system)),
+  const beta12 = createNativeProfileConfig(settings, runtime, [
+    [EDITOR_PROFILE, editorDescription, BETA12_EDITOR_ACTIONS, previousBeta12EditorSystemPrompt],
+    [DEBUG_PROFILE, debugDescription, BETA12_DEBUG_ACTIONS, previousBeta12DebugSystemPrompt],
+  ], [...BETA12_EDITOR_ACTIONS, ...BETA12_DEBUG_ACTIONS], true);
+  const earlierPrompts = previousAnalysisPrompts(scope, { includeBeta12: false });
+  return [c3, beta6, beta9, beta10, beta11, beta12, ...earlierPrompts.map(system => previousPolicyConfig(settings, runtime, system)),
     previousPolicyConfig(settings, runtime, c2, { typedKnowledge: true })];
 }

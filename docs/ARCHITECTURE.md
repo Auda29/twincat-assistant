@@ -1,6 +1,6 @@
 # Architecture and integration boundaries
 
-TwinCAT Assistant 0.2.0 Beta 12 embeds the source-built OpenChamber 2.1.1 interface in a native WPF/WebView2 host and uses OpenCode 2.0.23 for sessions, model access and MCP clients. The IDE host resolves the IDE, solution and exact PLC project. External processes provide Knowledge and Engineering services. See [Runtime integration](RUNTIME_INTEGRATION.md) and [installation](INSTALLATION.md) for build inputs and setup.
+TwinCAT Assistant 0.2.0 Beta 13 embeds the source-built OpenChamber 2.1.1 interface in a native WPF/WebView2 host and uses OpenCode 2.0.23 for sessions, model access and MCP clients. The IDE host resolves the IDE, solution and exact PLC project. External processes provide Knowledge and Engineering services. See [Runtime integration](RUNTIME_INTEGRATION.md) and [installation](INSTALLATION.md) for build inputs and setup.
 
 ```text
 TcXaeShell x86 / native host
@@ -11,7 +11,7 @@ TcXaeShell x86 / native host
        +-- Engineering MCP: project reads, approved ST changes/builds, read-only Debug
 ```
 
-Analysis is the read-only default. Editor or Debug is bound to the selected project chat and native consent. Each selective build requires its own approval for the exact project, configuration and platform. Diagnostic navigation checks the build baseline and matching native ErrorItem. See [Profiles and native engineering](EDITOR_PROFILE.md).
+Analysis is the read-only default and retains the static `engineering` server. A selected project chat automatically binds the read-only `engineering_analysis` broker when its IDE session is available. Editor and Debug each use a separate native grant and tool catalog through `engineering_editor` and `engineering_debug`. Switching chats or profiles and suspending project context revoke the current broker. Profile changes preserve the selected chat and queued follow-ups. Each selective build requires its own approval for the exact project, configuration and platform. Diagnostic navigation checks the build baseline and matching native ErrorItem. See [Profiles and native engineering](EDITOR_PROFILE.md).
 
 Editor discovers ST across the bound project and supports native-approved edits
 and creation through the TwinCAT Automation Interface. These edits may persist
@@ -22,12 +22,7 @@ Net ID and ADS port in read-only mode (configurable in the `...` menu). It also
 supports condition waits of up to 120 seconds and bounded symbol watches. See
 [Structured Text transaction paths](NORMAL_ST_TRANSACTIONS.md).
 
-Analysis uses the static `engineering` MCP server. Editor and Debug use separate
-temporary `engineering_editor` and `engineering_debug` servers. Profile changes
-revoke the previous grant and remove its registration before enabling the next
-profile, while retaining the selected chat and queued follow-ups.
-
-The published dependencies are Engineering 0.5.13 (`engineering-v0.5.13`, `aee9b6d5c39dc7b03b87725e8fec61199c29f689`) and Knowledge 0.1.2 (`v0.1.2`, `84c437aea8e27da930a246e7bb3ae310e8e5d31d`). Knowledge provides nine read-only tools, including five typed symbol, library and error lookup tools. Its corpus is supplied and activated locally, not bundled; documented metadata and versions do not establish installed libraries. See [Knowledge setup](KNOWLEDGE_SETUP.md) and [native MCP integration](NATIVE_MCP.md).
+The published dependencies are Engineering 0.6.0 (`engineering-v0.6.0`, `3bf4952cf582199c84ccd585ada8d5eff34fa211`) and Knowledge 0.1.2 (`v0.1.2`, `84c437aea8e27da930a246e7bb3ae310e8e5d31d`). Knowledge provides nine read-only tools, including five typed symbol, library and error lookup tools. Its corpus is supplied and activated locally, not bundled; documented metadata and versions do not establish installed libraries. See [Knowledge setup](KNOWLEDGE_SETUP.md) and [native MCP integration](NATIVE_MCP.md).
 
 The native integration uses authenticated local transport, project-bound sessions and explicit disclosure for source attachments. General chat has Knowledge but no project engineering tools. General shell and filesystem mutation are denied by policy. The profiles do not grant PLC activation, download, online change, variable forcing, or runtime start/stop.
 
@@ -56,4 +51,4 @@ TwinCAT 4026 and Shell64 are not enabled. An isolated live run on a synthetic
 standard PLC project verified clean/unsaved project detection and a selective
 build with 0 errors and 0 warnings. Full installed-host workflows, diagnostic
 navigation, real-corpus typed extraction quality and performance remain open.
-See [Beta 12 release scope](releases/native-v0.2.0-beta.12.md) and [status](STATUS.md).
+See [Beta 13 release scope](releases/native-v0.2.0-beta.13.md) and [status](STATUS.md).

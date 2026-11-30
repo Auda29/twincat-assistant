@@ -1,10 +1,12 @@
 import { C1_ANALYSIS_PROMPTS } from '../src/analysis-prompts-c1.mjs';
 import { C0_ANALYSIS_PROMPTS } from '../src/analysis-prompts-c0.mjs';
+import { BETA12_ANALYSIS_PROMPTS } from '../src/analysis-prompts-beta12.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
 import { ANALYSIS_PROFILE, DEBUG_PROFILE, EDITOR_PROFILE, PREVIOUS_ANALYSIS_PROMPTS, analysisSystemPrompt } from '../src/agent-prompts.mjs';
 import { createOpenCodeConfig, previousOpenCodeConfigs, previousPolicyConfig } from '../src/config.mjs';
 import { initializeState, inspectState } from '../src/state.mjs';
@@ -142,6 +144,62 @@ test('an unknown project prompt or widened project policy is still refused', asy
       await assert.rejects(prepareNativeProject(f.request), /workspace modified/);
       assert.deepEqual(JSON.parse(await readFile(config, 'utf8')), value, 'a refused configuration is left for inspection');
     }
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test('the exact Beta 6–12 project policy and PLC-only Engineering config migrate in place to the owning TwinCAT project', async () => {
+  const f = await project();
+  try {
+    const { workspace } = f.first;
+    const config = join(workspace, 'opencode.json');
+    const engineeringConfig = join(workspace, 'engineering.json');
+    const receipt = await readFile(join(workspace, 'project.json'));
+    const savedOnly = JSON.parse(await readFile(engineeringConfig));
+    const twincatProject = join(f.root, 'TwinCAT.tsproj');
+    await writeFile(twincatProject, '<Project/>');
+    const policy = (knowledge, engineering, runtime = {}) => {
+      const old = previousPolicyConfig({ knowledge, engineering }, runtime, BETA12_ANALYSIS_PROMPTS.project[1], { typedKnowledge: true });
+      return { mcp: old.mcp, agents: old.agents };
+    };
+    // All seven release tags generated the same project policy for this scope.
+    const base = resolve('tests/fixtures');
+    const normalize = (_, value) => typeof value === 'string' && value.startsWith(base)
+      ? value.replace(base, '<FIXTURES>').replaceAll('\\', '/') : value;
+    const captured = policy({ executable: join(base, 'knowledge.exe') },
+      { entrypoint: join(base, 'engineering.mjs'), config: join(base, 'engineering.json') },
+      { node: 'legacy-node', knowledgeClient: 'legacy-client' });
+    assert.equal(createHash('sha256').update(JSON.stringify(captured, normalize)).digest('hex'),
+      'eef23523a202f89ca45ca74131309f664031f2649f44a8cbf65219a84da34d7f');
+    const { settings: selected, project: exactPlc } = JSON.parse(receipt);
+    const old = policy(selected.knowledge, { ...selected.engineering, config: engineeringConfig });
+    await writeFile(config, json(old));
+    await writeFile(join(workspace, 'chat-sentinel'), 'kept');
+    const modified = structuredClone(savedOnly);
+    modified.writeAllowlist.push('foreign');
+    await writeFile(engineeringConfig, json(modified));
+    const request = { ...f.request, twincatProject };
+    await assert.rejects(prepareNativeProject(request), /workspace modified/);
+    assert.deepEqual(JSON.parse(await readFile(engineeringConfig)), modified);
+    assert.deepEqual(JSON.parse(await readFile(config)), old);
+    await writeFile(engineeringConfig, json(savedOnly));
+    const foreign = join(f.root, '..', 'foreign-' + f.root.split(/[\\/]/).at(-1) + '.tsproj');
+    await writeFile(foreign, '<Project/>');
+    try { await assert.rejects(prepareNativeProject({ ...request, twincatProject: foreign }), /inside the solution directory/); }
+    finally { await rm(foreign); }
+    const link = join(f.root, 'redirect');
+    await symlink(f.root, link, process.platform === 'win32' ? 'junction' : 'dir');
+    await assert.rejects(prepareNativeProject({ ...request, twincatProject: join(link, 'TwinCAT.tsproj') }), /regular owning/);
+    assert.equal((await prepareNativeProject(request)).workspace, workspace);
+    const updated = JSON.parse(await readFile(engineeringConfig));
+    assert.deepEqual(updated.engineering.projectFiles, [
+      { path: process.platform === 'win32' ? twincatProject.toLowerCase() : twincatProject, type: 'sysManager' },
+      { path: exactPlc, type: 'plc' },
+    ]);
+    assert.equal(JSON.parse(await readFile(config)).agents[ANALYSIS_PROFILE].system,
+      analysisSystemPrompt({ knowledge: true, engineering: true, project: true }));
+    assert.deepEqual(await readFile(join(workspace, 'project.json')), receipt);
+    assert.equal(await readFile(join(workspace, 'chat-sentinel'), 'utf8'), 'kept');
+    assert.equal((await prepareNativeProject(request)).workspace, workspace);
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 

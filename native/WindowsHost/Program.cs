@@ -10,6 +10,7 @@ namespace TwinCatAssistant.WindowsHost;
 internal static class Program
 {
     private const int MaxJsonBytes = 65536;
+    private const int MaxProfileJournalBytes = 262144;
 
     public static async Task<int> Main(string[] args)
     {
@@ -17,9 +18,11 @@ internal static class Program
         {
             if (!OperatingSystem.IsWindows()) return 2;
             if (args is ["--version"]) { Console.WriteLine("1.0.0"); return 0; }
-            if (args is ["read-json", var path])
+            if (args is [var readCommand, var path] && (readCommand == "read-json" || readCommand == "read-profile-journal"))
             {
-                var bytes = ReadRegularFile(path);
+                var journal = readCommand == "read-profile-journal";
+                if (journal && Path.GetFileName(path) != ".profile-update.json") throw new IOException();
+                var bytes = ReadRegularFile(path, journal ? MaxProfileJournalBytes : MaxJsonBytes);
                 // Validate before emitting. Never print a parser exception containing operator data.
                 using var document = JsonDocument.Parse(bytes);
                 await Console.OpenStandardOutput().WriteAsync(bytes);
@@ -97,14 +100,14 @@ internal static class Program
         }
     }
 
-    private static byte[] ReadRegularFile(string path)
+    private static byte[] ReadRegularFile(string path, int maxBytes)
     {
         if (!Path.IsPathFullyQualified(path)) throw new IOException();
         using var handle = Native.CreateFile(path, Native.GenericRead, Native.ShareRead, IntPtr.Zero,
             Native.OpenExisting, Native.OpenReparsePoint | Native.BackupSemantics, IntPtr.Zero);
         if (handle.IsInvalid || !Native.GetFileInformationByHandle(handle, out var info) ||
             Native.GetFileType(handle) != 1 || (info.Attributes & (0x10u | 0x400u)) != 0 ||
-            info.SizeHigh != 0 || info.SizeLow > MaxJsonBytes) throw new IOException();
+            info.SizeHigh != 0 || info.SizeLow > maxBytes) throw new IOException();
         // No write/delete sharing: the opened object cannot be replaced while it is read.
         using var stream = new FileStream(handle, FileAccess.Read);
         using var output = new MemoryStream();
@@ -112,7 +115,7 @@ internal static class Program
         int count;
         while ((count = stream.Read(buffer)) != 0)
         {
-            if (output.Length + count > MaxJsonBytes) throw new IOException();
+            if (output.Length + count > maxBytes) throw new IOException();
             output.Write(buffer, 0, count);
         }
         return output.ToArray();

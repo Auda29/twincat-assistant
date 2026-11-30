@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { startNativeChat } from '../../src/native-chat.mjs';
 import { startEditorSession, registerEditorSession } from '../../src/editor-session-broker.mjs';
 
-test('pinned Core switches ephemeral Editor and Debug catalogs in one location without persisting credentials', {
+test('pinned Core switches ephemeral Analysis, Editor and Debug catalogs in one location without persisting credentials', {
   skip: process.platform !== 'win32', timeout: 100000,
 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'tc-editor-core-'));
@@ -54,24 +54,33 @@ test('pinned Core switches ephemeral Editor and Debug catalogs in one location w
     }
     assert.ok(editor && analysis && debug, 'Core must load all managed profiles: ' + agents.map(agent => agent.id ?? agent.name).join(','));
     const effect = (agent, action) => agent.permissions.findLast(rule => rule.action === '*' || rule.action === action)?.effect;
-    assert.equal(effect(editor, 'engineering_editor_tc_build_project'), 'allow');
+    assert.equal(effect(editor, 'engineering_editor_plc_build_project'), 'allow');
     assert.equal(effect(editor, 'engineering_editor_plc_source_apply'), 'allow');
-    assert.equal(effect(editor, 'engineering_debug_plc_debug_wait_until'), 'deny');
-    assert.equal(effect(debug, 'engineering_debug_tc_build_project'), 'allow');
+    assert.equal(effect(editor, 'engineering_debug_plc_wait_until'), 'deny');
+    assert.equal(effect(debug, 'engineering_debug_plc_build_project'), 'allow');
     assert.equal(effect(debug, 'engineering_editor_plc_source_apply'), 'deny');
-    assert.equal(effect(debug, 'engineering_debug_plc_debug_wait_until'), 'allow');
+    assert.equal(effect(debug, 'engineering_debug_plc_wait_until'), 'allow');
+    assert.equal(effect(analysis, 'engineering_analysis_tc_ide_error_list'), 'allow');
+    assert.equal(effect(editor, 'engineering_analysis_tc_ide_error_list'), 'deny');
+    assert.equal(effect(debug, 'engineering_analysis_tc_ide_error_list'), 'deny');
     assert.equal(effect(analysis, 'engineering_editor_plc_source_apply'), 'deny');
-    assert.equal(effect(analysis, 'engineering_debug_plc_debug_read'), 'deny');
-    assert.equal(effect(analysis, 'engineering_editor_tc_build_project'), 'deny');
+    assert.equal(effect(analysis, 'engineering_debug_plc_read'), 'deny');
+    assert.equal(effect(analysis, 'engineering_editor_plc_build_project'), 'deny');
     assert.equal(effect(editor, 'bash'), 'deny');
-    const dynamic = entry => ['editor', 'engineering_editor', 'engineering_debug'].includes(entry.name);
-    for (const profile of ['editor', 'debug', 'editor']) {
+    const dynamic = entry => ['editor', 'engineering_analysis', 'engineering_editor', 'engineering_debug'].includes(entry.name);
+    for (const profile of ['analysis', 'editor', 'debug', 'analysis']) {
       broker = await start(profile);
       const secret = broker.configuration().headers.Authorization;
       remove = await registerEditorSession({ origin, password, workspace, broker }, controller.signal);
-      const response = await fetch(origin + '/api/mcp', { headers });
-      assert.equal(response.status, 200);
-      const body = await response.json();
+      let body;
+      const deadline = Date.now() + 10000;
+      do {
+        const response = await fetch(origin + '/api/mcp', { headers });
+        assert.equal(response.status, 200);
+        body = await response.json();
+        if (body.data.some(entry => entry.name === 'engineering_' + profile && entry.status.status === 'connected')) break;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      } while (Date.now() < deadline);
       assert.ok(!JSON.stringify(body).includes(secret));
       const servers = body.data.filter(dynamic);
       assert.deepEqual(servers.map(entry => entry.name), ['engineering_' + profile]);

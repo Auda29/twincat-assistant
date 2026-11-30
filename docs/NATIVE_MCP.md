@@ -1,6 +1,6 @@
 # Native MCP integration
 
-Beta 12 uses published Knowledge 0.1.2 and Engineering 0.5.13, pinned in [knowledge-lock.json](../upstream/knowledge-lock.json) and [engineering-lock.json](../upstream/engineering-lock.json). Analysis retains saved-file and documentation reads. The temporary `engineering_editor` server adds native source operations. The temporary `engineering_debug` server adds configurable read-only ADS sampling, condition waits and watches for the connected PLC target. Both profiles require separate native approval for each build. See [release notes](releases/native-v0.2.0-beta.12.md) and [Profiles and native engineering](EDITOR_PROFILE.md).
+Beta 13 uses published Knowledge 0.1.2 and Engineering 0.6.0, pinned in [knowledge-lock.json](../upstream/knowledge-lock.json) and [engineering-lock.json](../upstream/engineering-lock.json). Analysis reads documentation and saved project files. For a selected project chat it registers the read-only `engineering_analysis` server when the IDE session is available. The temporary `engineering_editor` server adds native source operations. The temporary `engineering_debug` server adds configurable read-only ADS sampling, condition waits and watches for the connected PLC target. Both profiles require separate native approval for each build. See [release notes](releases/native-v0.2.0-beta.13.md) and [Profiles and native engineering](EDITOR_PROFILE.md).
 
 Native 0.1.9 adds [automatic documentation setup](KNOWLEDGE_SETUP.md). Users can
 prepare installed Beckhoff help from **Wissenssuche einrichten**; a manual TOML
@@ -103,7 +103,7 @@ remain at the old version while editable source already reports a new one.
 ## Project and disclosure boundaries
 
 The native host resolves a project identity independently of a supported ST
-source editor: IDE PID, solution path and exact `.plcproj` path. It first uses
+source editor: IDE PID, solution path, exact `.plcproj` path and, when resolved, its owning `.tsproj`. It first uses
 the active document's project, then selected project metadata, then a bounded
 unique-PLC fallback. Ambiguous/incomplete resolution clears project context.
 The fallback visits project metadata only; it does not enumerate POU source.
@@ -114,7 +114,7 @@ Each solution/project/MCP-configuration combination gets an immutable private
 chat location under `<StateRoot>\projects\<hash>`. OpenCode never runs with the
 customer PLC folder as its chat working directory. Generated configuration
 selects `configuredProjectFiles`, `readOnly: true`, an empty write allowlist and
-exactly one `.plcproj`. It reads that project's referenced saved files. This is
+exactly one `.plcproj`. It includes the verified owning `.tsproj` as a `sysManager` entry when available. Engineering reads saved POUs, libraries, configured tasks, hardware topology and I/O links. Beta 6–12 workspaces upgrade in place when their policies match the managed templates. This is
 the existing backend's project boundary, not a filesystem sandbox; legitimate
 project references can point outside the project folder.
 
@@ -132,8 +132,7 @@ native launch without MCP setup refuses a legacy global engineering profile.
 An existing project conversation cannot be relabelled as general to retain its
 engineering tools.
 
-Submitting a project question authorizes the selected model to retrieve saved
-project files through the reviewed read tools. Opening a project does not submit
+Submitting a project question authorizes the selected model to use the reviewed saved-file and available live tools for the active profile. IDE Error List and Output snapshots report the current view separately from diagnostics and output owned by a build operation. Opening a project does not submit
 source to a model. **Attach** separately stages the supported active POU's
 Automation Interface snapshot; optional automatic attachment remains off by
 default. This snapshot is not verified unsaved editor-buffer text and can differ

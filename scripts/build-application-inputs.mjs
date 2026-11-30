@@ -48,7 +48,7 @@ function isolated(scratch) {
 
 async function verifiedEngineeringRelease(lock, directory) {
   if (typeof directory !== 'string' || !isAbsolute(directory)) throw new Error('Engineering release artifact directory must be absolute');
-  const profiles = lock.schemaVersion === 2 ? ['build', 'editor', 'debug'] : ['build'];
+  const profiles = lock.schemaVersion === 2 ? ['analysis', 'build', 'editor', 'debug'] : ['build'];
   const catalogName = profile => profile === 'build' ? 'engineering-catalog.json' : `engineering-${profile}-catalog.json`;
   const names=[`${lock.tag}-runtime-win-x86.zip`, `${lock.tag}-sources.zip`, `${lock.tag}-receipt.json`, ...profiles.map(catalogName)];
   if (!/^engineering-v[0-9]+\.[0-9]+\.[0-9]+$/.test(lock.tag) || lock.tag !== 'engineering-v' + lock.version

@@ -1,6 +1,14 @@
 # Implementation status
 
-## Unreleased native fix, 2026-11-30
+## Beta 13
+
+Application `0.2.0-beta.13` / native `0.2.0.19` adds saved hardware topology,
+I/O links and PLC tasks, plus read-only live IDE snapshots across the three chat
+profiles. Managed Beta 6–12 policies migrate in place. See the
+[Beta 13 release notes](releases/native-v0.2.0-beta.13.md) for verification and
+remaining acceptance work.
+
+### Engineering dialog placement
 
 Engineering consent, edit/rollback diffs, object creation, build approval,
 manual Debug consent and creation recovery now resolve a native owner from the
@@ -8,14 +16,14 @@ bound IDE before display. Dialogs appear on that owner's monitor and remain
 inside its working area. Missing or foreign-process owners refuse approval.
 This replaces ownerless `CenterScreen` windows and message boxes.
 
-Both Release host builds, 1,343 native regressions, 123 WPF/WebView2 startup
+The original dialog placement change passed both Release host builds, 1,343
+native regressions, 123 WPF/WebView2 startup
 checks and three backend startup checks pass. The standalone
 placement fixture passes 102 checks in x86 and 102 in x64 across two monitors.
-The published Beta 12 installer is unchanged. Installed-IDE acceptance of this
-fix takes priority over new features. See
+Installed-IDE acceptance of this fix remains open. See
 [dialog placement and verification](ENGINEERING_DIALOG_PLACEMENT.md).
 
-## Current release, 2026-11-27
+## Beta 12, published 2026-11-27
 
 **Beta 12 published.** Application `0.2.0-beta.12` / native `0.2.0.18` is
 [available on GitHub](https://github.com/Auda29/twincat-assistant/releases/tag/native-v0.2.0-beta.12).
@@ -71,7 +79,7 @@ profile permissions. See [Roadmap](ROADMAP.md) for exit gates.
 
 The entries below describe their original versions and test conditions. In
 particular, references to inactive source tools, unimplemented builds or
-unpublished installers do not describe Beta 12. The current release summary
+unpublished installers describe the versions listed below. The current release summary
 above and [profile guide](EDITOR_PROFILE.md) define the active scope.
 
 **Beta 11.** Application `0.2.0-beta.11` / native `0.2.0.17`.

@@ -1,10 +1,12 @@
 import { withPackageVerificationScope } from './package-verification-scope.mjs';
 import { lstat, mkdir, open, realpath } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readJsonFile, inspectState } from './state.mjs';
 import { createOpenCodeConfig, previousPolicyConfig, validateSettings } from './config.mjs';
 import { ANALYSIS_PROFILE, previousAnalysisPrompts, analysisSystemPrompt } from './agent-prompts.mjs';
+import { BETA12_ANALYSIS_PROMPTS } from './analysis-prompts-beta12.mjs';
+import { C2_ANALYSIS_PROMPTS } from './analysis-prompts-c2.mjs';
 import { atomicJson, updateProfile } from './profile-update.mjs';
 import { effectiveKnowledge } from './knowledge-paths.mjs';
 import { findProjectWorkspace, projectKey, updateProjectConfiguration, withProjectLock } from './project-workspace.mjs';
@@ -59,30 +61,66 @@ async function privateDirectory(directory) {
   const stat = await lstat(directory);
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Redirected native MCP workspace rejected');
 }
-async function managedJson(file, expected) {
+async function managedJson(file, expected, previous) {
   try {
     const handle = await open(file, 'wx', 0o600);
     try { await handle.writeFile(JSON.stringify(expected, null, 2) + '\n'); await handle.sync(); }
     finally { await handle.close(); }
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
-    if (JSON.stringify(await readJsonFile(file)) !== JSON.stringify(expected))
-      throw new Error('Native MCP workspace modified; refusing an unknown project or policy');
+    const actual = JSON.stringify(await readJsonFile(file));
+    if (actual === JSON.stringify(expected)) return false;
+    if (previous && actual === JSON.stringify(previous)) return true;
+    throw new Error('Native MCP workspace modified; refusing an unknown project or policy');
   }
+  return false;
 }
+
+const canonicalCase = value => process.platform === 'win32' ? value.toLowerCase() : value;
+const canonical = async value => canonicalCase(await realpath(value));
+
+export async function verifiedTwinCatProject(value, solution) {
+  const file = await regularFile(value);
+  const actual = await canonical(file);
+  const relation = relative(dirname(solution), actual);
+  if (!/\.tsproj$/i.test(file) || !/\.tsproj$/i.test(actual)
+      || actual !== canonicalCase(file) || !relation || relation === '..' || relation.startsWith('..' + sep) || isAbsolute(relation))
+    throw new Error('A regular owning TwinCAT project inside the solution directory is required');
+  return actual;
+}
+
+export function savedEngineeringConfig({ project, twincatProject }) {
+  const projectFiles = [
+    ...(twincatProject ? [{ path: twincatProject, type: 'sysManager' }] : []),
+    { path: project, type: 'plc' },
+  ];
+  return {
+    targetAmsNetId: '127.0.0.1.1.1', readOnly: true, writeAllowlist: [],
+    engineering: { enabled: true, backend: 'configuredProjectFiles', projectFiles },
+  };
+}
+
+export function previousProjectPolicies(settings, runtime) {
+  const index = Number(Boolean(settings.knowledge));
+  const typedPrompts = [...new Set([C2_ANALYSIS_PROMPTS.project[index], BETA12_ANALYSIS_PROMPTS.project[index]])];
+  return [
+    ...previousAnalysisPrompts({ knowledge: Boolean(settings.knowledge), engineering: true, project: true }, { includeBeta12: false })
+      .map(system => previousPolicyConfig(settings, runtime, system)),
+    ...typedPrompts.map(system => previousPolicyConfig(settings, runtime, system, { typedKnowledge: true })),
+  ].map(({ mcp, agents }) => ({ mcp, agents }));
+}
+
 async function prepareNativeProjectOperation(input) {
-  exactKeys(input, ['state', 'mcpConfig', 'solution', 'project', 'workspace']);
+  exactKeys(input, ['state', 'mcpConfig', 'solution', 'project', 'twincatProject', 'workspace']);
   const state = path(input.state);
   const solution = await regularFile(input.solution);
   const project = await regularFile(input.project);
   if (!/\.sln$/i.test(solution) || !/\.plcproj$/i.test(project)) throw new Error('Exact solution and PLC project files are required');
+  const identity = { solution: await canonical(solution), project: await canonical(project) };
+  if (input.twincatProject !== undefined)
+    identity.twincatProject = await verifiedTwinCatProject(input.twincatProject, identity.solution);
   const settings = await configureNativeMcp(state, input.mcpConfig);
   const status = await inspectState(state);
-  const canonical = async value => {
-    const actual = await realpath(value);
-    return process.platform === 'win32' ? actual.toLowerCase() : actual;
-  };
-  const identity = { solution: await canonical(solution), project: await canonical(project), settings };
   const parent = join(status.paths.root, 'projects');
   await privateDirectory(parent);
   return withProjectLock(parent, projectKey(identity.solution, identity.project), async () => {
@@ -92,32 +130,34 @@ async function prepareNativeProjectOperation(input) {
     if (!workspaces.includes(workspace)) throw new Error('Workspace belongs to another project');
     await privateDirectory(workspace);
     const engineeringConfig = join(workspace, 'engineering.json');
-    await managedJson(engineeringConfig, {
-      targetAmsNetId: '127.0.0.1.1.1', readOnly: true, writeAllowlist: [],
-      engineering: { enabled: true, backend: 'configuredProjectFiles', projectFiles: [{ path: identity.project, type: 'plc' }] },
-    });
-    const configuration = (selected, system = analysisSystemPrompt({ knowledge: true, engineering: true, project: true }), runtime = {}, legacy = false) => {
+    const engineeringPolicy = savedEngineeringConfig(identity);
+    const upgradeEngineering = await managedJson(engineeringConfig, engineeringPolicy,
+      identity.twincatProject && savedEngineeringConfig({ project: identity.project }));
+    const configSettings = selected => {
       exactKeys(selected, ['knowledge', 'engineering']);
       exactKeys(selected.engineering, ['entrypoint']);
-      const configSettings = { knowledge: selected.knowledge,
+      return { knowledge: selected.knowledge,
         engineering: { entrypoint: selected.engineering.entrypoint, config: engineeringConfig } };
-      const config = legacy ? previousPolicyConfig(configSettings, runtime, system) : createOpenCodeConfig(configSettings, runtime);
+    };
+    const configuration = (selected, runtime) => {
+      const config = createOpenCodeConfig(configSettings(selected), runtime);
       // Provider/default model belong to the protected global profile.
-      const agent = { ...config.agents[ANALYSIS_PROFILE], system };
+      const agent = { ...config.agents[ANALYSIS_PROFILE], system: analysisSystemPrompt({ knowledge: true, engineering: true, project: true }) };
       return { mcp: config.mcp, agents: { [ANALYSIS_PROFILE]: agent } };
     };
-    // Exact configurations written by earlier releases; only their prompt differs.
+    // Match the complete earlier tool policy for the exact recorded settings.
     const previous = async (selected, actual) => {
-      const known = currentPackageSettings(selected) ? previousAnalysisPrompts({ knowledge: Boolean(selected.knowledge), engineering: true, project: true }).map(system => configuration(selected, system, {}, true)) : [];
+      const known = currentPackageSettings(selected) ? previousProjectPolicies(configSettings(selected), {}) : [];
       const runtime = await previousPackageRuntime(actual, selected);
-      if (runtime) known.push(configuration(selected, undefined, runtime), ...previousAnalysisPrompts({ knowledge: Boolean(selected.knowledge), engineering: true, project: true }).map(system => configuration(selected, system, runtime, true)));
+      if (runtime) known.push(configuration(selected, runtime), ...previousProjectPolicies(configSettings(selected), runtime));
       return known;
     };
     // Adopt the 0.1.9 directory before updating its managed MCP configuration.
     await atomicJson(index, { version: 2, solution: identity.solution, project: identity.project,
       directory: found.workspace.slice(parent.length + 1) });
     await updateProjectConfiguration(workspace, identity, settings, configuration, previous, currentPackageSettings);
-    return { configured: true, workspace, workspaces, project, solution, key, source: 'saved-project-files',
+    if (upgradeEngineering) await atomicJson(engineeringConfig, engineeringPolicy);
+    return { configured: true, workspace, workspaces, project, solution, twincatProject: identity.twincatProject, key, source: 'saved-project-files',
       corpus: settings.knowledge.config ? 'not_probed' : 'not_configured' };
   });
 }

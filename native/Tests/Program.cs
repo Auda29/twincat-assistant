@@ -30,5 +30,6 @@ var languageCases = HostTextTests.Run();
 var engineeringCases = EngineeringAuthorizationTests.Run();
 var diffCases = SourceDiffTests.Run();
 var profileCases = ChatProfileRequestTests.Run();
+var profileOperationCases = EngineeringProfileOperationTests.Run();
 var dirtyStateCases = OperatingSystem.IsWindows() ? EngineeringDirtyStateProbe.Run() : 0;
-Console.WriteLine($"{cases.Length + activeCases + chatCases + bindingCases + viewStateCases + hostCases + languageCases + engineeringCases + diffCases + profileCases + dirtyStateCases} native policy/context/chat regressions passed (not live IDE/editor acceptance).");
+Console.WriteLine($"{cases.Length + activeCases + chatCases + bindingCases + viewStateCases + hostCases + languageCases + engineeringCases + diffCases + profileCases + profileOperationCases + dirtyStateCases} native policy/context/chat regressions passed (not live IDE/editor acceptance).");

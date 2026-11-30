@@ -1,6 +1,7 @@
 import { C1_ANALYSIS_PROMPTS } from './analysis-prompts-c1.mjs';
 import { C0_ANALYSIS_PROMPTS } from './analysis-prompts-c0.mjs';
-import { LEGACY_BUILD_ACTIONS, LEGACY_DEVELOPMENT_EDITOR_ACTIONS } from './editor-tools.mjs';
+import { BETA12_ANALYSIS_PROMPTS } from './analysis-prompts-beta12.mjs';
+import { ANALYSIS_ACTIONS, LEGACY_BUILD_ACTIONS, LEGACY_DEVELOPMENT_EDITOR_ACTIONS } from './editor-tools.mjs';
 // System prompt composition for the TwinCAT agent profiles.
 //
 // Analysis stays read-only. Editor requires a native session opt-in and separate
@@ -76,10 +77,22 @@ const KNOWLEDGE_TOOLS = ['knowledge_tc_get_corpus_status', 'knowledge_tc_search'
 const ENGINEERING_TOOLS = ['engineering_plc_list_pous', 'engineering_plc_read_pou', 'engineering_plc_search_code',
   'engineering_plc_describe_pou', 'engineering_plc_list_libraries', 'engineering_plc_describe_library',
   'engineering_tc_list_projects', 'engineering_tc_project_state', 'engineering_tc_list_workbenches'];
+export const STATIC_TOPOLOGY_TOOLS = Object.freeze([
+  'engineering_io_list_topology', 'engineering_io_describe_device', 'engineering_io_describe_terminal',
+  'engineering_tc_list_io_links', 'engineering_plc_list_tasks',
+]);
+
+function ideSnapshotRules(prefix) {
+  return [
+    `Use ${prefix}_plc_source_targets and ${prefix}_plc_source_read to discover targets and read source through the bound IDE. Report the returned source kind and dirty evidence.`,
+    `Use ${prefix}_tc_ide_error_list and ${prefix}_tc_ide_output_read for live IDE Error List and Output snapshots. They show the view at observation time and carry no build operation ID. Saved disk files and build-owned diagnostics are separate evidence.`,
+  ];
+}
 
 function analysisRules({ knowledge, engineering, project }) {
   const tools = [
-    'Your only tools are ' + [...(knowledge ? KNOWLEDGE_TOOLS : []), ...(engineering ? ENGINEERING_TOOLS : []), 'question'].join(', ')
+    'Your only tools are ' + [...(knowledge ? KNOWLEDGE_TOOLS : []), ...(engineering ? [...ENGINEERING_TOOLS, ...STATIC_TOPOLOGY_TOOLS] : []),
+      ...(project ? ANALYSIS_ACTIONS : []), 'question'].join(', ')
       + '. Every other tool is denied. You have no shell, file editing, web access or other agents.',
   ];
   if (engineering) {
@@ -93,7 +106,11 @@ function analysisRules({ knowledge, engineering, project }) {
     ? 'Call knowledge_tc_get_corpus_status before documentation research. If the corpus is unavailable, empty or not configured, say so plainly and mark any answer from general knowledge as not verified against the Beckhoff documentation.'
     : 'Beckhoff documentation search is not configured. Do not cite documentation; mark answers from general knowledge as not verified.');
   if (knowledge) tools.push('Use the typed symbol, library and error tools to find exact documented matches and inspect their returned sources, warnings, missing fields and ambiguity. Search matches names case-insensitively; version and error-code spelling are exact. Multiple matches remain ambiguous even when paginated. A missing typed match or limited coverage does not prove the documentation has no answer; use topic search where appropriate. knowledge_tc_get_symbol returns preserved declaration text and nullable metadata, not an installed library version or live editor content. A documented version is not an installed version; never infer unknown metadata or convert an error code to another spelling.');
-  tools.push('No tool in this profile reads or verifies the current editor buffer.');
+  if (engineering) tools.push('Use the saved-project tools for POUs, libraries, hardware topology, I/O links and configured PLC tasks. Hardware and link evidence requires the owning TwinCAT project file. These tools read saved disk files.');
+  if (project) tools.push(
+    'The optional engineering_analysis server is read-only and bound to this chat and IDE. Check engineering_analysis_tc_session_describe and engineering_analysis_tc_project_association before using live tools. If the server is unavailable, use the saved-project tools and label the evidence.',
+    ...ideSnapshotRules('engineering_analysis'),
+  );
   tools.push('Use question only when a missing object name, project or goal blocks the answer.');
   return {
     tools,
@@ -121,7 +138,8 @@ export function analysisSystemPrompt({ knowledge = false, engineering = false, p
   ].join('\n\n');
 }
 
-export const ANALYSIS_TOOL_NAMES = Object.freeze({ knowledge: Object.freeze([...KNOWLEDGE_TOOLS]), engineering: Object.freeze([...ENGINEERING_TOOLS]) });
+export const ANALYSIS_TOOL_NAMES = Object.freeze({ knowledge: Object.freeze([...KNOWLEDGE_TOOLS]),
+  engineering: Object.freeze([...ENGINEERING_TOOLS, ...STATIC_TOPOLOGY_TOOLS]) });
 
 export function previousC3EditorSystemPrompt() {
   return [
@@ -228,7 +246,7 @@ export function previousBeta11DebugSystemPrompt() {
   ]);
 }
 
-export function editorSystemPrompt() {
+export function previousBeta12EditorSystemPrompt() {
   return nativeEngineeringSystemPrompt('Editor', [
     'engineering_editor_plc_source_targets discovers project ST without moniker. Moniker filters and prefers open XML. Read via engineering_editor_plc_source_read.',
     'Show the exact engineering_editor_plc_source_preview diff. Pass preview, digests and revision to engineering_editor_plc_source_apply. Automation Interface edits support closed or open ST POUs, members, DUTs, interfaces and GVLs. They may write to disk and refuse unverified unsaved edits. XML stays unsaved.',
@@ -237,7 +255,7 @@ export function editorSystemPrompt() {
   ], 'engineering_editor');
 }
 
-export function debugSystemPrompt() {
+export function previousBeta12DebugSystemPrompt() {
   return nativeEngineeringSystemPrompt('Debug', [
     'Use engineering_debug_plc_debug_state to verify an existing online session and its granted symbol scope. Read exact symbol names permitted by that scope via engineering_debug_plc_debug_read. The host chooses the endpoint.',
     'Use engineering_debug_plc_debug_wait_until to wait up to 120 seconds for a read-only condition, for example a position reaching its target. Set optional stableForMs when the condition must stay true for a minimum duration.',
@@ -246,9 +264,28 @@ export function debugSystemPrompt() {
   ], 'engineering_debug');
 }
 
+export function editorSystemPrompt() {
+  return nativeEngineeringSystemPrompt('Editor', [
+    ...ideSnapshotRules('engineering_editor'),
+    'Show the exact engineering_editor_plc_source_preview diff. Pass preview, digests and revision to engineering_editor_plc_source_apply. Automation Interface edits support closed or open ST POUs, members, DUTs, interfaces and GVLs. They may write to disk and refuse unverified unsaved edits. XML stays unsaved.',
+    'Create fb, prg, fun, method, action, property, dut_struct or gvl via engineering_editor_plc_source_create. TwinCAT writes the object or owning POU file now. .plcproj changes pending save. Never rename, delete or save.',
+    'Inspect via engineering_editor_plc_source_journal, undo via engineering_editor_plc_source_rollback. Mutations need separate native approval. On unsaved_editor_changes ask the user to save before retrying.',
+  ], 'engineering_editor');
+}
+
+export function debugSystemPrompt() {
+  return nativeEngineeringSystemPrompt('Debug', [
+    ...ideSnapshotRules('engineering_debug'),
+    'Verify the online session and granted symbol scope via engineering_debug_plc_state. Read exact permitted symbols via engineering_debug_plc_read. Use engineering_debug_plc_list_symbols and engineering_debug_plc_describe_symbol for granted symbol metadata. The host chooses the endpoint.',
+    'Use engineering_debug_plc_wait_until for a read-only condition with a maximum wait of 120 seconds and optional stableForMs. Manage bounded watches via engineering_debug_plc_watch, engineering_debug_plc_list_watches and engineering_debug_plc_unwatch.',
+    'Check engineering_debug_target_info for target identity and inspect the project and source dirty state before relating an observation to code. Live IDE source does not prove what is currently running on the PLC. Report observation times and label inferences. Source edits are outside this profile’s permissions.',
+  ], 'engineering_debug');
+}
+
 // Match historical C0 text to the same tool scope; never adopt a different scope.
-export function previousAnalysisPrompts({knowledge=false,engineering=false,project=false}={}) {
+export function previousAnalysisPrompts({knowledge=false,engineering=false,project=false}={}, { includeBeta12 = true } = {}) {
   const kind=project?'project':'profile';
   const index=project?Number(Boolean(knowledge)):2*Number(Boolean(knowledge))+Number(Boolean(engineering));
-  return [...PREVIOUS_ANALYSIS_PROMPTS[kind], C1_ANALYSIS_PROMPTS[kind][index], C0_ANALYSIS_PROMPTS[kind][index]];
+  return [...PREVIOUS_ANALYSIS_PROMPTS[kind], C1_ANALYSIS_PROMPTS[kind][index], C0_ANALYSIS_PROMPTS[kind][index],
+    ...(includeBeta12 ? [BETA12_ANALYSIS_PROMPTS[kind][index]] : [])];
 }
