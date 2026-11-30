@@ -372,6 +372,7 @@ namespace TwinCatAssistant.Native
         public event Action Stopped;
         public int Port { get; private set; }
         public bool IsRunning { get { try { return _process != null && !_process.HasExited; } catch { return false; } } }
+        internal bool EditorControlBroken => _editorControlBroken;
 
         public async Task<bool> EditorControlAsync(object command, string requestId, string expectedStatus, CancellationToken cancellation)
         {
@@ -394,7 +395,11 @@ namespace TwinCatAssistant.Native
                 object id, status;
                 if (value == null || value.Count != 2 || !value.TryGetValue("requestId", out id) || !Equals(id, requestId)
                     || !value.TryGetValue("status", out status)) { _editorControlBroken = true; return false; }
-                return Equals(status, expectedStatus);
+                if (Equals(status, expectedStatus)) return true;
+                // A broker failure acknowledged for this command leaves the
+                // stream synchronized, so a revoke or later bind can retry.
+                if (!Equals(status, "editor-failed")) _editorControlBroken = true;
+                return false;
             }
             catch { _editorControlBroken = true; return false; }
             finally { _editorControl.Release(); }

@@ -87,8 +87,9 @@ namespace TwinCatAssistant.Native
                 throw new InvalidOperationException("Debug grant is not active.");
             var current = await ObserveDebugLoginAsync(session, cancellation);
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellation);
-            if (!await VerifyEngineeringEditorViewAsync(generation, cancellation) || !ReferenceEquals(grant, _debugGrant)
-                || !EditorProfileIsCurrent() || !binding.Same(session.Binding))
+            if (!await VerifyEngineeringEditorViewAsync(generation, cancellation, waitForResume: true)
+                || !ReferenceEquals(grant, _debugGrant) || !EditorProfileIsCurrent()
+                || session != _engineering || !binding.Same(session.Binding))
                 throw new InvalidOperationException("Debug grant changed.");
             if (!grant.Matches(current.Login))
             {

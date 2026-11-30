@@ -273,7 +273,7 @@ namespace TwinCatAssistant.Native
             if (_disposed || generation != _editorGeneration || session != _engineering || !binding.Same(session.Binding))
                 throw new InvalidOperationException("Engineering grant changed.");
             if (parsed.Operation != "session.ping" && (_activeEngineeringProfile != profile
-                || !await VerifyEngineeringEditorViewAsync(generation, cancellation)))
+                || !await VerifyEngineeringEditorViewAsync(generation, cancellation, waitForResume: parsed.Operation == "debug.context")))
                 throw new InvalidOperationException("Engineering grant is not active.");
             if (parsed.Operation == "debug.context")
                 return await DescribeDebugGrantAsync(session, binding, parsed, generation, cancellation);

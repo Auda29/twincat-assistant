@@ -51,13 +51,12 @@ internal static class EngineeringProfileOperationTests
                     if (!Guid.TryParse(id, out _) || status != "editor-revoked") throw new InvalidOperationException("Invalid revoke command");
                     attempts++;
                     return reply.Task;
-                }, () =>
+                }, () => false, () =>
                 {
                     stopped = true;
                     return Task.CompletedTask;
                 });
                 if (stopped || attempts != 1) throw new InvalidOperationException(profile + " did not wait for the revoke result");
-                // The control API returns false when the pipe is broken or the response times out.
                 reply.SetResult(acknowledged);
                 await revocation;
                 if (stopped != (!acknowledged && profile != "analysis"))
@@ -65,7 +64,15 @@ internal static class EngineeringProfileOperationTests
                 checks += 2;
             }
         }
-        Console.WriteLine($"PASS Engineering revocation keeps Analysis chat alive and stops privileged runtimes on control failure ({checks} checks)");
+        var stoppedOnDesync = false;
+        await EngineeringEditorRevocation.RevokeAsync("analysis", (_, _, _, _) => Task.FromResult(false), () => true, () =>
+        {
+            stoppedOnDesync = true;
+            return Task.CompletedTask;
+        });
+        if (!stoppedOnDesync) throw new InvalidOperationException("Analysis runtime remained active with a broken editor control channel");
+        checks++;
+        Console.WriteLine($"PASS Engineering revocation recovers from control desync and keeps Analysis alive on a synchronized broker refusal ({checks} checks)");
         return checks;
     }
 }

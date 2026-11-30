@@ -52,7 +52,7 @@ function Make-Control {
 }
 function Put([string]$name,$value){$control.GetType().GetField($name,$flags).SetValue($control,$value)}
 function Call([string]$name){$control.GetType().GetMethod($name,$flags).Invoke($control,@())}Add-Type -TypeDefinition @"
-using System; using System.Threading; using System.Threading.Tasks; using System.Windows.Threading;
+using System; using System.Collections.Generic; using System.Threading; using System.Threading.Tasks; using System.Web.Script.Serialization; using System.Windows.Threading;
 public static class StartupPump {
  public static int ConfigurationLoads, ConfigurationThread;
  static readonly ManualResetEventSlim ConfigurationGate = new ManualResetEventSlim(false);
@@ -64,8 +64,19 @@ public static class StartupPump {
  public static object Await(Task t) {var until=DateTime.UtcNow.AddSeconds(90);while(!t.IsCompleted){if(DateTime.UtcNow>until)throw new TimeoutException("Fixture await timed out"); var f=new DispatcherFrame();Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>f.Continue=false));Dispatcher.PushFrame(f);Thread.Sleep(10);}t.GetAwaiter().GetResult();return t.GetType().IsGenericType?t.GetType().GetProperty("Result").GetValue(t,null):null;}
  public static Func<string> Constant(string s){return ()=>s;}
  public static Delegate ConstantObject(Type type, object value){return System.Linq.Expressions.Expression.Lambda(typeof(Func<>).MakeGenericType(type),System.Linq.Expressions.Expression.Constant(value,type)).Compile();}
+ public static Task<string> ObserveFixtureLogin(string request, CancellationToken token) {
+  token.ThrowIfCancellationRequested();
+  var json = new JavaScriptSerializer();
+  var command = json.Deserialize<Dictionary<string, object>>(request);
+  if (!Equals(command["operation"], "project.online")) throw new InvalidOperationException("Unexpected fixture dispatch.");
+  var context = (Dictionary<string, object>)command["expected"];
+  context.Add("sessionId", command["sessionId"]);
+  return Task.FromResult(json.Serialize(new { protocolVersion = 1, sessionId = command["sessionId"],
+   operationId = command["operationId"], status = "succeeded", provenance = new { context },
+   result = new { loggedIn = true, configuredAmsNetId = "1.2.3.4.5.6", configuredAdsPort = 851, mappingDigest = new string('a', 64) } }));
+ }
 }
-"@ -ReferencedAssemblies WindowsBase,System.Core
+"@ -ReferencedAssemblies WindowsBase,System.Core,System.Web.Extensions
 function Await($task){[StartupPump]::Await($task)}
 function Invoke-Private([string]$name,[object[]]$arguments=@()){$control.GetType().GetMethod($name,$flags).Invoke($control,$arguments)}
 $window=$null
@@ -543,6 +554,141 @@ window.fetch = function(path, options) {
   for($queue=0;$queue -lt 10;$queue++){Call 'QueueEngineeringCapabilityRefresh'|Out-Null}
   Check ((Field '_engineeringRefreshDelay').IsEnabled -and !(Field '_engineeringRefreshBusy') -and !(Field '_engineeringEditorEnabled')) 'editor bursts coalesce without starting a check inline or granting profile authority'
  } finally {(Field '_engineeringRefreshDelay').Stop();Put '_engineering' $null;Put '_engineeringProject' $null}
+ # Run the real host activation and WebView verification against an isolated
+ # control peer and a synthetic login observation.
+ $controlPeer=Join-Path $FixtureDirectory 'profile-control.cjs'
+ @'
+const { existsSync, unlinkSync } = require('node:fs');
+const { createInterface } = require('node:readline');
+const gate = process.argv[2];
+createInterface({ input: process.stdin }).on('line', line => {
+  const { kind, requestId } = JSON.parse(line);
+  const reply = status => console.log(JSON.stringify({ status, requestId }));
+  if (kind === 'editor.revoke') return reply('editor-revoked');
+  const timer = setInterval(() => {
+    if (!existsSync(gate)) return;
+    unlinkSync(gate);
+    clearInterval(timer);
+    reply('editor-ready');
+  }, 20);
+});
+'@ | Set-Content -LiteralPath $controlPeer -Encoding ASCII
+ $controlGate=Join-Path $FixtureDirectory 'profile-control-ready'
+ $peerStart=[Diagnostics.ProcessStartInfo]::new((Get-Command node.exe).Source, ('"{0}" "{1}"' -f $controlPeer,$controlGate))
+ $peerStart.UseShellExecute=$false;$peerStart.CreateNoWindow=$true
+ $peerStart.RedirectStandardInput=$true;$peerStart.RedirectStandardOutput=$true
+ $peer=[Diagnostics.Process]::Start($peerStart)
+ $runtime=[Activator]::CreateInstance($assembly.GetType('TwinCatAssistant.Native.NativeChatSession'))
+ $runtime.GetType().GetField('_process',$flags).SetValue($runtime,$peer)
+ $config.RepositoryRoot=$root
+ Put '_chatSession' $runtime
+ (Field '_chatPreferences').AutoDebug=$true
+ $token=[Threading.CancellationToken]::None
+ $otherProject=[Activator]::CreateInstance($project.GetType(),@([int]$PID,'C:/Synthetic/Other.sln','C:/Synthetic/Other.plcproj'))
+ try {
+  foreach($scenario in @('analysis','editor','debug','switch')){
+   $profile=if($scenario -eq 'switch'){'analysis'}else{$scenario}
+   $fixtureSession=[Runtime.Serialization.FormatterServices]::GetUninitializedObject($sessionType)
+   $fixtureBinding=$bindingType.GetConstructors($flags)[0].Invoke([object[]]@([Guid]::NewGuid(),[int]$PID,$started,$project.SolutionFile,$project.ProjectFile,'profile-fixture'))
+   $sessionType.GetField('binding',$flags).SetValue($fixtureSession,$fixtureBinding)
+   $sessionType.GetField('authorization',$flags).SetValue($fixtureSession,[Activator]::CreateInstance($authorization.GetType(),$true))
+   $sessionType.GetField('dispatch',$flags).SetValue($fixtureSession,[StartupPump].GetMethod('ObserveFixtureLogin'))
+   Put '_engineering' $fixtureSession;Put '_engineeringProject' $project
+   Put '_engineeringLifetime' ([Threading.CancellationTokenSource]::new())
+   if($profile -ne 'analysis'){Request-FixtureProfile (@{editor='Editor';debug='Debug'}[$profile])}
+   $selection=Await (Invoke-Private 'ReadChatSelectionAsync' @($true))
+   Put '_chatSelection' $selection
+   if($scenario -eq 'analysis'){
+    Invoke-Private 'RenderEngineeringProject' @($null,$true)|Out-Null
+    Await (Invoke-Private 'EnableEngineeringEditorCoreAsync' @($profile,$selection))|Out-Null
+    Check (!(Field '_engineeringEditorEnabled') -and $null -eq (Field '_editorTransport')) 'activation fails closed when suspension exceeds its resume budget'
+    Invoke-Private 'RenderEngineeringProject' @($project,$false)|Out-Null
+    (Field '_engineeringRefreshDelay').Stop()
+   }
+   $consent=$null
+   if($profile -eq 'editor'){
+    $consentTitle=$hostText.GetMethod('Get').Invoke($null,@('EngineeringEditorEnable'))
+    $consent=[Windows.Threading.Dispatcher]::CurrentDispatcher.BeginInvoke([Action]{
+     $dialog=@([Windows.PresentationSource]::CurrentSources | ForEach-Object {$_.RootVisual} |
+      Where-Object {$_ -is [Windows.Window] -and $_.IsVisible -and $_.Title -ceq $consentTitle})[0]
+     if(!$dialog){throw 'Editor fixture consent dialog was not shown'}
+     try {
+      $button=$dialog.Content.Children[1].Children | Where-Object {$_.Content -ceq $consentTitle}
+      if(!$button){throw 'Editor fixture consent button was not shown'}
+      $button.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+     } finally {if($dialog.IsVisible){$dialog.Close()}}
+    })
+   }
+   $activation=Invoke-Private 'EnableEngineeringEditorCoreAsync' @($profile,$selection)
+   if($consent){Await $consent.Task|Out-Null}
+   $deadline=[DateTime]::UtcNow.AddSeconds(5)
+   while($null -eq (Field '_editorTransport') -and !$activation.IsCompleted -and [DateTime]::UtcNow -lt $deadline){
+    Await ([Threading.Tasks.Task]::Delay(25))|Out-Null
+   }
+   Check (!$activation.IsCompleted -and $null -ne (Field '_editorTransport')) "$profile fixture reaches the native bind"
+   Invoke-Private 'RenderEngineeringProject' @($null,$true)|Out-Null
+   if($scenario -eq 'switch'){
+    Invoke-Private 'RenderEngineeringProject' @($otherProject,$false)|Out-Null
+    New-Item -ItemType File -Path $controlGate|Out-Null
+    Await $activation|Out-Null
+    Await (Field '_editorRevocation')|Out-Null
+    Check (!(Field '_engineeringEditorEnabled') -and $null -eq (Field '_editorTransport') -and $runtime.IsRunning) 'a project switch during bind rejects the old activation and serializes revocation after its reply'
+    continue
+   }
+   New-Item -ItemType File -Path $controlGate|Out-Null
+   Await ([Threading.Tasks.Task]::Delay(150))|Out-Null
+   Check (!$activation.IsCompleted) "$profile fixture activation waits during transient suspension"
+   Invoke-Private 'RenderEngineeringProject' @($project,$false)|Out-Null
+   (Field '_engineeringRefreshDelay').Stop()
+   Await $activation|Out-Null
+   Check ((Field '_activeEngineeringProfile') -ceq $profile) "$profile fixture completes the bind after same-project resume"
+   $generation=Field '_editorGeneration'
+   $epoch=Field '_engineeringEpoch'
+   $transport=Field '_editorTransport'
+   $editorControl=Field '_editorRevocation'
+   $approval=$sessionType.GetMethod('ApproveBuild',$flags)
+   $approvalArgs=[object[]]@([Guid]::NewGuid(),'synthetic exact request',[DateTime]::UtcNow.AddSeconds(20))
+   $verification=Invoke-Private 'VerifyEngineeringEditorViewAsync' @($generation,$token,$true)
+   Check (!$verification.IsCompleted) "$profile fixture has a WebView read in flight"
+   1..10|ForEach-Object{
+    Invoke-Private 'RenderEngineeringProject' @($null,$true)|Out-Null
+    Call 'CheckEngineeringEditorContext'|Out-Null
+   }
+   $approvalBlocked=$false
+   try {$approval.Invoke($fixtureSession,$approvalArgs)|Out-Null}
+   catch {$approvalBlocked=$_.Exception.InnerException -is [InvalidOperationException]}
+   Check ($approvalBlocked -and !(Invoke-Private 'ConfirmEditorEngineeringApproval' @([object]::new())) -and !(Invoke-Private 'EngineeringOpenSourceIsCurrent' @($fixtureBinding,$epoch))) "$profile suspends approvals and both live source callbacks"
+   Check (!(Await (Invoke-Private 'VerifyEngineeringEditorViewAsync' @($generation,$token,$false)))) "$profile strict verification fails closed during suspension"
+   Check (!$verification.IsCompleted -and (Field '_activeEngineeringProfile') -ceq $profile -and [object]::ReferenceEquals((Field '_editorTransport'),$transport) -and [object]::ReferenceEquals((Field '_editorRevocation'),$editorControl)) "$profile survives ten transient notifications without control churn"
+   Invoke-Private 'RenderEngineeringProject' @($project,$false)|Out-Null
+   (Field '_engineeringRefreshDelay').Stop()
+   $approval.Invoke($fixtureSession,$approvalArgs)|Out-Null
+   Check ((Await $verification) -and (Invoke-Private 'EngineeringOpenSourceIsCurrent' @($fixtureBinding,$epoch))) "$profile resumes WebView verification, new approvals and buffer eligibility"
+   if($profile -eq 'debug'){
+    Invoke-Private 'RenderEngineeringProject' @($null,$true)|Out-Null
+    $debugContext=$sessionType.GetMethod('CreateRequest',$flags).Invoke($fixtureSession,@('debug.context',[Guid]::NewGuid(),@{}))
+    $watch=Invoke-Private 'DispatchEditorEngineeringAsync' @($fixtureSession,'debug',$debugContext,$token,$generation)
+    Check (!$watch.IsCompleted) 'Debug context waits for the project instead of reading during suspension'
+    Invoke-Private 'RenderEngineeringProject' @($project,$false)|Out-Null
+    (Field '_engineeringRefreshDelay').Stop()
+    $watchResult=(Await $watch)|ConvertFrom-Json
+    Check ($watchResult.status -ceq 'succeeded' -and $watchResult.result.loggedIn) 'Debug context verifies the same login after resume'
+   }
+   Invoke-Private 'RenderEngineeringProject' @($null,$true)|Out-Null
+   $stalled=Invoke-Private 'VerifyEngineeringEditorViewAsync' @($generation,$token,$true)
+   Check (!(Await $stalled) -and (Field '_activeEngineeringProfile') -ceq $profile) "$profile fails closed after the bounded wait and retains the grant"
+   $stale=Invoke-Private 'VerifyEngineeringEditorViewAsync' @($generation,$token,$true)
+   $nextProject=if($profile -eq 'editor'){$otherProject}else{$null}
+   Invoke-Private 'RenderEngineeringProject' @($nextProject,$false)|Out-Null
+   Check (!(Field '_engineeringEditorEnabled') -and $null -eq (Field '_editorTransport') -and $null -eq (Field '_activeEngineeringProfile') -and !(Await $stale)) "$profile revokes immediately on a real project close or switch"
+   Await (Field '_editorRevocation')|Out-Null
+   if($profile -ne 'analysis'){Await (Invoke-Private 'PublishEngineeringEditorRevocationAsync' @($selection.sessionId,$selection.documentId))|Out-Null}
+  }
+ } finally {
+  Call 'DisposeEngineering'|Out-Null
+  Put '_chatSession' $null
+  Await ($runtime.StopAsync())|Out-Null
+ }
  Check (!$sessionType.GetField('DevelopmentSourceAccess',[Reflection.BindingFlags]'Static,NonPublic').GetValue($null) -and $null -eq (Field '_sourceDiscover')) 'release mode has no experimental source panel or runtime source opt-in'
  $sourceRefused=$true
  foreach($sourceOperation in @('source.targets','source.read','source.preview','source.apply','source.rollback','source.journal')){

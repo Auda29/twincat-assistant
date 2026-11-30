@@ -100,10 +100,9 @@ namespace TwinCatAssistant.Native
             {
                 ++_engineeringCapabilityGeneration;
                 // The tracker briefly clears its publication on ordinary text,
-                // save and frame events. Revoke chat tools and approvals while
-                // retaining the native observer for any pending build.
+                // save and frame events. Pause approvals and live source access
+                // while retaining the profile and any pending build observer.
                 _engineeringProjectSuspended = true;
-                RevokeEngineeringEditor();
                 _engineering?.SuspendApprovals();
                 _engineeringBuildButton.IsEnabled = false;
                 EngineeringSourceContextChanged();
@@ -152,16 +151,12 @@ namespace TwinCatAssistant.Native
                     var binding = new EngineeringBinding(Guid.NewGuid(), process.Id, process.StartTime.ToUniversalTime(),
                         Path.GetFullPath(project.SolutionFile), Path.GetFullPath(project.ProjectFile), epoch.ToString(CultureInfo.InvariantCulture));
                     var editor = new EngineeringEditorAccess(_engineeringRdt, _engineeringSelection, _boundDte, binding,
-                        () => !_disposed && !_engineeringProjectSuspended && epoch == _engineeringEpoch
-                            && EngineeringProfileOperations.AllowsOpenSourceRead(_activeEngineeringProfile, _engineeringEditorEnabled)
-                            && _engineering != null && binding.Same(_engineering.Binding), _engineeringGetService);
+                        () => EngineeringOpenSourceIsCurrent(binding, epoch), _engineeringGetService);
                     var navigation = new EngineeringDiagnosticNavigation(_boundDte, binding,
                         () => !_disposed && !_engineeringProjectSuspended && epoch == _engineeringEpoch
                             && _engineering != null && binding.Same(_engineering.Binding), ConsumeEngineeringNavigationClick);
                     var sections = new EngineeringSectionEditorAccess(_engineeringRdt, _engineeringSelection, _boundDte, binding,
-                        () => !_disposed && !_engineeringProjectSuspended && epoch == _engineeringEpoch
-                            && EngineeringProfileOperations.AllowsOpenSourceRead(_activeEngineeringProfile, _engineeringEditorEnabled)
-                            && _engineering != null && binding.Same(_engineering.Binding), _engineeringGetService);
+                        () => EngineeringOpenSourceIsCurrent(binding, epoch), _engineeringGetService);
                     _engineeringSections = sections;
                     _engineering = new EngineeringProviderSession(assembly, _boundDte, _engineeringDirty, binding,
                         new DispatcherSynchronizationContext(Dispatcher), editor.GetTextBuffer, navigation.Navigate,
@@ -187,6 +182,13 @@ namespace TwinCatAssistant.Native
             {
                 if (!_disposed && epoch == _engineeringEpoch) { DisposeEngineering(); SetEngineeringStatus("EngineeringUnavailable"); }
             }
+        }
+
+        private bool EngineeringOpenSourceIsCurrent(EngineeringBinding binding, long epoch)
+        {
+            return !_disposed && !_engineeringProjectSuspended && epoch == _engineeringEpoch
+                && EngineeringProfileOperations.AllowsOpenSourceRead(_activeEngineeringProfile, _engineeringEditorEnabled)
+                && binding.Same(_engineering?.Binding);
         }
 
         private void UpdateEngineeringBuildButton()

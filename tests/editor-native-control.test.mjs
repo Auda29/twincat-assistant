@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import { PassThrough } from 'node:stream';
 import { resolve, join } from 'node:path';
 import { createServer } from 'node:http';
@@ -118,6 +119,39 @@ test('failed startup reports only request ID and closes broker', async () => {
   owner.enqueue(command()); await until(() => reports.length === 1);
   assert.deepEqual(reports, [{ status: 'editor-failed', requestId: command().requestId }]);
   assert.deepEqual(events, ['closed']); await owner.close();
+});
+
+test('an acknowledged failed Analysis bind can be revoked before repeated profile transitions', { timeout: 5000 }, async () => {
+  let active = null, failFirstBind = true, reportNext;
+  const owner = createEditorNativeControl({ ...opts, origin: 'http://127.0.0.1:1234', password: 'synthetic-password', node: process.execPath,
+    report: value => reportNext(value),
+    startBroker: async ({ profile }) => {
+      if (failFirstBind) { failFirstBind = false; throw new Error('synthetic startup failure'); }
+      return { profile };
+    },
+    register: async ({ broker }) => {
+      assert.equal(active, null);
+      active = broker.profile;
+      return async () => { active = null; };
+    },
+  });
+  async function send(frame, status) {
+    const reply = new Promise(resolve => { reportNext = resolve; });
+    owner.enqueue(frame);
+    assert.deepEqual(await reply, { status, requestId: frame.requestId });
+  }
+  const revoke = () => send({ kind: 'editor.revoke', requestId: randomUUID() }, 'editor-revoked');
+  try {
+    await send({ ...command(randomUUID()), profile: 'analysis' }, 'editor-failed');
+    await revoke();
+    for (let transition = 0; transition < 24; transition++) {
+      const profile = ['editor', 'debug', 'analysis'][transition % 3];
+      await send({ ...command(randomUUID()), profile }, 'editor-ready');
+      assert.equal(active, profile);
+      await revoke();
+      assert.equal(active, null);
+    }
+  } finally { await owner.close(); }
 });
 
 test('a failed PUT with failed cleanup is removed before switching to another profile', { timeout: 15000 }, async () => {
