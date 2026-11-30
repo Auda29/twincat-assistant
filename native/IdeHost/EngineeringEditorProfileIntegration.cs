@@ -151,8 +151,7 @@ namespace TwinCatAssistant.Native
                     }
                 }
             }
-            else if (MessageBox.Show(HostText.Get("EngineeringEditorConsent"), HostText.Get("EngineeringEditorEnable"),
-                MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+            else if (!ConfirmEngineeringConsent(HostText.Get("EngineeringEditorConsent"), HostText.Get("EngineeringEditorEnable"))) return;
             var afterConsent = await ReadChatSelectionAsync(includeProfileRequest: true);
             if (_disposed || session != _engineering || runtime != _chatSession || _chatSelection?.sessionId != chat
                 || _chatDocumentGeneration != selectedDocumentGeneration || !expected.profileRequest.Matches(expected, afterConsent)

@@ -11,6 +11,9 @@ retain their historical scope; they do not override the current profile guide.
 
 ## Current release
 
+The [unreleased dialog placement fix](ENGINEERING_DIALOG_PLACEMENT.md) takes
+priority over new features. It is not part of the published Beta 12 installer.
+
 [0.2.0 Beta 12](releases/native-v0.2.0-beta.12.md) adopts Engineering MCP 0.5.13
 with Debug waits and watches, separate dynamic MCP server names,
 side-by-side source approvals, reliable profile switching and corrected

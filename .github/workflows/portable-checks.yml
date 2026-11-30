@@ -64,6 +64,9 @@ jobs:
       - name: Check explicit Engineering factory selection without IDE access
         shell: powershell
         run: powershell.exe -NoProfile -File scripts/Test-EngineeringFactory.ps1
+      - name: Check owned engineering dialog placement in standalone Windows processes
+        shell: powershell
+        run: powershell.exe -NoProfile -File scripts/Test-EngineeringDialogPlacement.ps1
       - name: Install locked operator dependencies
         run: npm ci --no-audit --no-fund
       - name: Install pinned actual upstream runtime (no private MCP checkouts)

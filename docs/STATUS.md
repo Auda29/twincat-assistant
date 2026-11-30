@@ -1,5 +1,20 @@
 # Implementation status
 
+## Unreleased native fix, 2026-11-30
+
+Engineering consent, edit/rollback diffs, object creation, build approval,
+manual Debug consent and creation recovery now resolve a native owner from the
+bound IDE before display. Dialogs appear on that owner's monitor and remain
+inside its working area. Missing or foreign-process owners refuse approval.
+This replaces ownerless `CenterScreen` windows and message boxes.
+
+Both Release host builds, 1,343 native regressions, 123 WPF/WebView2 startup
+checks and three backend startup checks pass. The standalone
+placement fixture passes 102 checks in x86 and 102 in x64 across two monitors.
+The published Beta 12 installer is unchanged. Installed-IDE acceptance of this
+fix takes priority over new features. See
+[dialog placement and verification](ENGINEERING_DIALOG_PLACEMENT.md).
+
 ## Current release, 2026-11-27
 
 **Beta 12 published.** Application `0.2.0-beta.12` / native `0.2.0.18` is

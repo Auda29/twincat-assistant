@@ -1,6 +1,7 @@
 # Implementation Roadmap
 
-Release status reconciled: **2026-11-27**. Older implementation/milestone snapshots retain
+Release status reconciled: **2026-11-27**; immediate priority updated **2026-11-30**.
+Older implementation/milestone snapshots retain
 their dates. [Status](STATUS.md) records evidence; this document defines work order
 and exit gates. [MVP](MVP.md) describes the eventual product, not current prototype
 permissions. No delivery dates or effort estimates are committed.
@@ -8,6 +9,15 @@ permissions. No delivery dates or effort estimates are committed.
 The [solution startup investigation](SOLUTION_STARTUP_INVESTIGATION.md) remains
 open. Host acceptance must include cold startup with restored PLC editors and the
 Assistant window. The observed toolbox wait has not been attributed to Assistant.
+
+## Immediate priority before new features
+
+Verify the [engineering dialog placement fix](ENGINEERING_DIALOG_PLACEMENT.md)
+in the installed IDE before starting new features. The source fix binds consent
+and diff dialogs to the correct IDE instance and monitor; standalone tests pass
+on both available displays in x86 and x64. The published Beta 12 installer is
+unchanged. Installed acceptance must cover moving the IDE between monitors,
+with separate checks for mixed scaling and a floating Assistant pane.
 
 ## Current release and remaining work
 

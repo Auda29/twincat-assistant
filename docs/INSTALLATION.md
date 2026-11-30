@@ -113,6 +113,18 @@ instead of overwriting it. An installed knowledge server alone supplies no corpu
 
 ## Real-process integration tests
 
+On Windows, check engineering dialog ownership and placement independently of
+the IDE and model provider:
+
+```powershell
+powershell.exe -NoProfile -File scripts/Test-EngineeringDialogPlacement.ps1 `
+  -DotNetRoot 'C:\path\to\pinned-dotnet'
+```
+
+The fixture runs both architectures across the available monitors. See
+[dialog placement verification](ENGINEERING_DIALOG_PLACEMENT.md) for its scope
+and remaining installed-host acceptance.
+
 ```sh
 TC_KNOWLEDGE_CHECKOUT="$(pwd)/local-data/upstream/knowledge" TC_ENGINEERING_CHECKOUT="$(pwd)/local-data/upstream/engineering" node --test --test-concurrency=1 tests/integration/upstream.test.mjs
 ```

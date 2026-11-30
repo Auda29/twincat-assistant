@@ -113,10 +113,10 @@ namespace TwinCatAssistant.Native
                 && part == octet.ToString(CultureInfo.InvariantCulture));
         }
 
-        private static DebugGrant ConfirmDebugGrant(DebugLogin login)
+        private DebugGrant ConfirmDebugGrant(DebugLogin login)
         {
             var dialog = new Window { Title = HostText.Get("EngineeringDebugEnable"), Width = 480,
-                SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterScreen, ResizeMode = ResizeMode.NoResize };
+                SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize };
             var body = new StackPanel { Margin = new Thickness(16) };
             body.Children.Add(new TextBlock { Text = HostText.Format("EngineeringDebugConsent", Path.GetFileName(login.ProjectFile), login.AmsNetId),
                 TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) });
@@ -148,7 +148,7 @@ namespace TwinCatAssistant.Native
             evidence.Checked += (sender, args) => update();
             evidence.Unchecked += (sender, args) => update();
             allow.Click += (sender, args) => { if (selected != null) dialog.DialogResult = true; };
-            return dialog.ShowDialog() == true ? selected : null;
+            return ShowEngineeringDialog(dialog) ? selected : null;
         }
 
         private static DebugGrant ParseDebugGrant(DebugLogin login, string portText, string symbolsText, bool confirmed)

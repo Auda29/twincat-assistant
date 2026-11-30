@@ -315,7 +315,7 @@ namespace TwinCatAssistant.Native
             Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
             if (_disposed) return;
             var dialog = new Window { Title = HostText.Get("EngineeringSourceCreateRecover"), Width = 580,
-                SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterScreen };
+                SizeToContent = SizeToContent.Height };
             var panel = new StackPanel { Margin = new Thickness(12) };
             dialog.Content = panel;
             panel.Children.Add(new ScrollViewer { MaxHeight = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -327,7 +327,7 @@ namespace TwinCatAssistant.Native
             var acknowledge = Button(HostText.Get("EngineeringSourceCreateInspected"), () => dialog.DialogResult = true);
             buttons.Children.Add(acknowledge);
 
-            var confirmed = dialog.ShowDialog() == true;
+            var confirmed = ShowEngineeringDialog(dialog);
             if (_disposed || !EngineeringSourceGuard.AcknowledgeSourceCreation(creation, confirmed)) return;
             _sourceStatus.Text = HostText.Format("EngineeringSourceCreateAcknowledged", new object[] { creation.OperationId.ToString("D") });
             UpdateSourceButtons();
@@ -411,15 +411,15 @@ namespace TwinCatAssistant.Native
                     DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out started) || started != binding.IdeStartedUtc) throw new InvalidOperationException();
             return envelope;
         }
-        private static bool ConfirmSource(SourcePreview p, bool rollback, Func<Task<bool>> verifyView = null)
+        private bool ConfirmSource(SourcePreview p, bool rollback, Func<Task<bool>> verifyView = null)
         {
-            var window = new Window { Title = HostText.Get(rollback ? "EngineeringSourceRollback" : "EngineeringSourceApply"), Width = 780, Height = 650, WindowStartupLocation = WindowStartupLocation.CenterScreen };
+            var window = new Window { Title = HostText.Get(rollback ? "EngineeringSourceRollback" : "EngineeringSourceApply"), Width = 780, Height = 650 };
             var panel = new DockPanel { Margin = new Thickness(12) }; window.Content = panel;
             var label = new TextBlock { Text = HostText.Format("EngineeringSourceConfirm", new object[] { p.ObjectId, p.Section, p.Revision }) + "\n" + HostText.Get(p.Source == AutomationSource ? "EngineeringSourceAutomationConfirm" : "EngineeringSourceBufferConfirm"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) }; DockPanel.SetDock(label, Dock.Top); panel.Children.Add(label);
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right }; DockPanel.SetDock(buttons, Dock.Bottom); panel.Children.Add(buttons);
             var cancel = new Button { Content = HostText.Get("EngineeringSourceCancel"), Margin = new Thickness(4), MinWidth = 100, IsCancel = true }; var approve = new Button { Content = HostText.Get("EngineeringSourceConfirmButton"), Margin = new Thickness(4), MinWidth = 100 }; BindEngineeringConfirmation(window, approve, verifyView); buttons.Children.Add(cancel); buttons.Children.Add(approve);
             panel.Children.Add(SourceDiffView.Build(p.Before, p.After, rollback));
-            return window.ShowDialog() == true;
+            return ShowEngineeringDialog(window);
         }
     }
 }

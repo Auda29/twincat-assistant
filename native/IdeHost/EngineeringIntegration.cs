@@ -246,7 +246,7 @@ namespace TwinCatAssistant.Native
             var platform = _engineeringPlatform;
             if (string.IsNullOrWhiteSpace(configuration) || string.IsNullOrWhiteSpace(platform)) return;
             var confirmation = HostText.Format("EngineeringConfirm", new object[] { binding.SolutionFile, binding.ProjectFile, configuration, platform });
-            if (MessageBox.Show(confirmation, HostText.Get("EngineeringBuild"), MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+            if (!ConfirmEngineeringConsent(confirmation, HostText.Get("EngineeringBuild"))) return;
             // A modal dialog can pump IDE events. Never use a context from before it.
             if (_disposed || session != _engineering || !binding.Same(session.Binding) || _engineeringProjectSuspended
                 || !_engineeringPlcBuildVerified || _engineeringBusy || _engineeringUncertain || _sourceBusy

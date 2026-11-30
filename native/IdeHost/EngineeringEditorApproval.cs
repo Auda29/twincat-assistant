@@ -119,7 +119,7 @@ namespace TwinCatAssistant.Native
                 if (kind == "build.start")
                 {
                     var text = HostText.Format("EngineeringConfirm", new object[] { pending.Binding.SolutionFile, target, configuration, platform });
-                    confirmed = ConfirmEditorBuild(text, verifyView);
+                    confirmed = ConfirmEngineeringConsent(text, HostText.Get("EngineeringBuild"), verifyView);
                 }
                 else if (kind == "source.create") confirmed = ConfirmSourceCreate(target, pending.Creation, verifyView);
                 else confirmed = ConfirmSource(source, kind == "source.rollback", verifyView);
@@ -196,10 +196,9 @@ namespace TwinCatAssistant.Native
                     && part.IndexOfAny(new[] { '\\', '/', ':', '|' }) < 0 && !part.Any(char.IsControl));
         }
 
-        private static bool ConfirmSourceCreate(string target, Dictionary<string, object> creation, Func<Task<bool>> verifyView)
+        private bool ConfirmSourceCreate(string target, Dictionary<string, object> creation, Func<Task<bool>> verifyView)
         {
-            var window = new Window { Title = HostText.Get("EngineeringSourceCreateTitle"), Width = 780, Height = 650,
-                WindowStartupLocation = WindowStartupLocation.CenterScreen };
+            var window = new Window { Title = HostText.Get("EngineeringSourceCreateTitle"), Width = 780, Height = 650 };
             var panel = new DockPanel { Margin = new Thickness(12) };
             window.Content = panel;
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
@@ -230,23 +229,22 @@ namespace TwinCatAssistant.Native
                     FontFamily = new System.Windows.Media.FontFamily("Consolas"), TextWrapping = TextWrapping.NoWrap,
                     VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto });
             }
-            return window.ShowDialog() == true;
+            return ShowEngineeringDialog(window);
         }
 
-        private static bool ConfirmEditorBuild(string text, Func<Task<bool>> verifyView)
+        private bool ConfirmEngineeringConsent(string text, string title, Func<Task<bool>> verifyView = null)
         {
-            var window = new Window { Title = HostText.Get("EngineeringBuild"), Width = 520,
-                SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterScreen };
+            var window = new Window { Title = title, Width = 520, SizeToContent = SizeToContent.Height };
             var panel = new StackPanel { Margin = new Thickness(12) };
             window.Content = panel;
             panel.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             panel.Children.Add(buttons);
             buttons.Children.Add(new Button { Content = HostText.Get("EngineeringSourceCancel"), Margin = new Thickness(4), MinWidth = 100, IsCancel = true });
-            var approve = new Button { Content = HostText.Get("EngineeringBuild"), Margin = new Thickness(4), MinWidth = 100 };
+            var approve = new Button { Content = title, Margin = new Thickness(4), MinWidth = 100 };
             buttons.Children.Add(approve);
             BindEngineeringConfirmation(window, approve, verifyView);
-            return window.ShowDialog() == true;
+            return ShowEngineeringDialog(window);
         }
 
         private static void BindEngineeringConfirmation(Window window, Button approve, Func<Task<bool>> verifyView)

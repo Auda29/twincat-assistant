@@ -192,12 +192,17 @@ try{
   Invoke-Private 'RenderProjectContext' @($otherProject,$null)
   Check ((Field '_bannerText').Text -ceq $recoveryText -and (Field '_bannerAction').Content -ceq $recoveryLabel -and (Field '_sourceRecoveryButton').Visibility -eq 'Visible') 'source recovery survives a project switch'
   Put '_holdingView' $true
-  # Click the real acknowledgement button inside the recovery dialog's dispatcher frame.
+  # Supply a real native parent for this standalone control, just as the IDE
+  # does in production. An unhosted control must not show unowned approvals.
+  $recoveryOwner=[Windows.Window]::new();$recoveryOwner.Width=820;$recoveryOwner.Height=550;$recoveryOwner.Opacity=0.02;$recoveryOwner.ShowActivated=$false;$recoveryOwner.ShowInTaskbar=$false;$recoveryOwner.Content=$control
+  $window=$recoveryOwner
+  $recoveryOwner.Show()
   $acknowledge=[Windows.Threading.Dispatcher]::CurrentDispatcher.BeginInvoke([Action]{
-   $dialog=@([Windows.PresentationSource]::CurrentSources | ForEach-Object {$_.RootVisual} | Where-Object {$_ -is [Windows.Window] -and $_.IsVisible})[0]
+   $dialog=@([Windows.PresentationSource]::CurrentSources | ForEach-Object {$_.RootVisual} | Where-Object {$_ -is [Windows.Window] -and $_.IsVisible -and $_.Title -ceq $recoveryLabel})[0]
    if(!$dialog){throw 'Source recovery dialog was not shown'}
    try {
     if($dialog.Title -cne $recoveryLabel){throw 'Unexpected source recovery dialog title'}
+    if([Windows.Interop.WindowInteropHelper]::new($dialog).Owner -ne [Windows.Interop.WindowInteropHelper]::new($recoveryOwner).Handle){throw 'Source recovery dialog is not owned by its host'}
     $button=$dialog.Content.Children[1].Children | Where-Object {$_.Content -ceq $acknowledgeLabel}
     if(!$button){throw 'Source recovery acknowledgement button was not shown'}
     $button.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
@@ -205,6 +210,7 @@ try{
   })
   Await (Invoke-Private 'ReconcileSourceAsync')|Out-Null
   Await $acknowledge.Task|Out-Null
+  Check $true 'actual source recovery dialog is owned by its native host window'
   Check ((Field '_holdingView') -and (Field '_toolbar').Children.Count -eq 4 -and (Field '_banner').Visibility -eq 'Visible' -and (Field '_bannerText').Text -ceq $acknowledgedText -and (Field '_bannerAction').Visibility -eq 'Collapsed' -and $null -eq (Field '_bannerCommand')) 'acknowledgement immediately replaces the recovery banner during the view hold with four toolbar children'
   Check (!$sourceGuardType.GetProperty('HasUnresolved',$flags).GetValue($sourceGuard,$null) -and (Field '_sourceRecoveryButton').Visibility -eq 'Collapsed') 'acknowledgement clears the source guard and hides diagnostic recovery'
  } finally {
@@ -299,7 +305,8 @@ try{
  Put '_chatBindings' $binding
  $connectionInfo=Get-Content (Join-Path $FixtureDirectory 'connection.json') -Raw -Encoding UTF8|ConvertFrom-Json
  $origin=$connectionInfo.origin;Put '_origin' ([Uri]$origin)
- $window=New-Object Windows.Window;$window.Width=820;$window.Height=550;$window.Opacity=0.02;$window.ShowActivated=$false;$window.ShowInTaskbar=$false;$window.Content=$control;$window.Show()
+ # Keep the recovery fixture's HWND: reparenting WebView2 after its first load
+ # would invalidate its native controller before startup acceptance.
  $browser=Field '_browser'
  $webType=[Microsoft.Web.WebView2.Core.CoreWebView2Environment]
  $environment=Await ($webType::CreateAsync($null,(Join-Path (Split-Path $profileInfo.ConfigurationPath -Parent) ('WebView2/'+$PID)),$null))
