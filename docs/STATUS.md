@@ -79,7 +79,7 @@ profile permissions. See [Roadmap](ROADMAP.md) for exit gates.
 
 The entries below describe their original versions and test conditions. In
 particular, references to inactive source tools, unimplemented builds or
-unpublished installers describe the versions listed below. The current release summary
+unpublished installers apply to their original releases. The Beta 13 summary
 above and [profile guide](EDITOR_PROFILE.md) define the active scope.
 
 **Beta 11.** Application `0.2.0-beta.11` / native `0.2.0.17`.

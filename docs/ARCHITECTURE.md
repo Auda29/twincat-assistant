@@ -47,7 +47,7 @@ Tool discovery alone is not evidence that content was received. See
 ## Eligibility and remaining acceptance
 
 The installation target is TwinCAT 3.1.4024.78 / TcXaeShell 15 x86 on Windows x64.
-TwinCAT 4026 and Shell64 are not enabled. An isolated live run on a synthetic
+TwinCAT 4026 and Shell64 are not enabled. An isolated Beta 12 run on a synthetic
 standard PLC project verified clean/unsaved project detection and a selective
 build with 0 errors and 0 warnings. Full installed-host workflows, diagnostic
 navigation, real-corpus typed extraction quality and performance remain open.

@@ -1,6 +1,6 @@
 # Engineering dialog ownership and monitor placement
 
-## Unreleased fix, 2026-11-30
+## Fix included in Beta 13, 2026-11-30
 
 Beta 12's engineering windows used `CenterScreen` without a native owner. Its
 Editor activation and legacy build confirmation also used ownerless message
@@ -57,7 +57,6 @@ Both Release host builds passed, together with **1,343 native regressions** and
 actual creation recovery dialog's owner through the compiled host; its three
 backend startup checks passed as well.
 
-The published Beta 12 installer is unchanged. Acceptance of the Editor consent
-and diff flow in the installed IDE remains a separate check before new feature
-work. It must include moving the IDE between monitors and, where available,
+Acceptance of the Editor consent and diff flow in the installed IDE remains
+a separate check. It must include moving the IDE between monitors and, where available,
 different display scales and a floating Assistant pane.

@@ -36,6 +36,16 @@ Host and chat support German and English with a shared, saved language choice.
 The chat includes model selection, streamed responses, tool activity, code
 blocks and attachments. Model requests go to the provider you configure.
 
+## New in Beta 13
+
+Engineering MCP **0.6.0** adds saved hardware topology, I/O links and PLC tasks.
+Project chats in Analysis connect to read-only live IDE tools automatically
+when the bound IDE session is available. All three profiles can read live
+source and take snapshots of the IDE Error List and Output pane. Engineering
+approvals and source diffs open on the owning TwinCAT IDE monitor.
+
+[Beta 13 release notes and verification](docs/releases/native-v0.2.0-beta.13.md)
+
 ## New in Beta 12
 
 Engineering MCP **0.5.13** adds Debug condition waits and bounded symbol watches.

@@ -17,6 +17,8 @@
 - The native host allows only the operations assigned to the active profile.
   Switching profiles or chats, changing projects, and suspending the
   project context revoke the active broker before the next binding.
+- Engineering approval dialogs and source diffs open on the owning TwinCAT IDE
+  monitor.
 
 ## Scope and pinned inputs
 
@@ -31,12 +33,15 @@ The [Engineering lock](../../upstream/engineering-lock.json) records the
 published receipt, archives and four catalogs. Analysis exposes 6 tools,
 Build 11, Editor 16 and Debug 20.
 
-Verification passed 231 Node tests, 1,523 native regressions, 122
-WPF/WebView2 checks and three backend startup checks. The four packaged
-brokers passed catalog and bound-operation checks. The pinned Core test
-verified that Analysis → Editor → Debug → Analysis leaves exactly the
-selected broker registered. The x86 and amd64 Release DLLs both embed
-adapter SHA-256 `f9b70e296952b5156c4793bf204f16cf085a3e822000d031d40a77b1cbdbf19b`.
+After integrating the monitor placement fix, verification passed 231 Node tests,
+1,546 native regressions, 125 WPF/WebView2 checks and three backend startup
+checks. The standalone dialog placement fixture passed 102 checks per
+architecture (x86 and x64) across two monitors. The x86 and amd64 Release
+DLLs rebuilt with .NET SDK 8.0.425 and both embed adapter SHA-256 `f9b70e296952b5156c4793bf204f16cf085a3e822000d031d40a77b1cbdbf19b`.
+
+Earlier Beta 13 package verification passed catalog and bound-operation checks
+for all four brokers. The pinned Core test verified that Analysis → Editor →
+Debug → Analysis leaves exactly the selected broker registered.
 
 ## Isolated live verification
 
