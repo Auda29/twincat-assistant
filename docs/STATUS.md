@@ -1,5 +1,15 @@
 # Implementation status
 
+## Beta 14
+
+Application `0.2.0-beta.14` / native `0.2.0.20` uses Engineering MCP 0.7.0
+for saved semantic cross-references and one-hop call hierarchy across all
+three chat profiles. The tools report coverage and disclose skipped graphical
+bodies. Managed Beta 6–13 policies migrate in place. Transient TwinCAT XAE
+events preserve the selected profile while native actions wait for WebView
+permission acknowledgement. See the [Beta 14 release notes](releases/native-v0.2.0-beta.14.md)
+for verification and remaining acceptance work.
+
 ## Beta 13
 
 Application `0.2.0-beta.13` / native `0.2.0.19` adds saved hardware topology,

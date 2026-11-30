@@ -32,7 +32,7 @@ Analysis denies `*` and allows `READ_TOOLS`, `question` and the six exact action
 | Scope | Tools named in the prompt |
 | --- | --- |
 | General chat (native) | 9 `knowledge_tc_*` tools, `question`; "No PLC project is connected" |
-| Project chat | Knowledge tools, 14 static Engineering tools, six optional `engineering_analysis_*` tools, `question` |
+| Project chat | Knowledge tools, 16 static Engineering tools, six optional `engineering_analysis_*` tools, `question` |
 | Editor | Knowledge and saved-project tools, 16 `engineering_editor_*` tools for ST discovery, read, preview, approved edits and creation, journal and rollback, and separately approved PLC builds |
 | Debug | Knowledge and saved-project tools, 20 `engineering_debug_*` tools for shared IDE snapshots, read-only ADS observations and separately approved PLC builds |
 | Operator CLI with global engineering | Knowledge and operator-configured saved-file tools, `question` |
@@ -52,7 +52,14 @@ while project changes remain pending save. It directs rollback through the
 session journal, asks for a manual save when rollback reports
 `unsaved_editor_changes`, and bars retries of unknown outcomes.
 
-The managed upgrade matcher retains the exact C3 and Beta 6–12 policies and
+All three profiles use `engineering_plc_find_references` for saved semantic
+usages and `engineering_plc_get_call_hierarchy` for one-hop callers and callees.
+Task and I/O mapping evidence help trace signals across those results. The
+prompts also require disclosure of partial coverage and skipped graphical
+bodies, and distinguish exact semantic binding from qualified matches,
+ambiguity and unresolved targets such as dynamic dispatch.
+
+The managed upgrade matcher retains the exact C3 and Beta 6–13 policies and
 historical prompt variants. The Editor and Debug prompts ask the user to save
 in TwinCAT XAE if build preflight reports `unsaved_project_changes`.
 
@@ -136,17 +143,18 @@ modified". The upgrade keeps existing data:
   until this change.
 - `C0_ANALYSIS_PROMPTS` additionally freezes the exact generated C0 strings
   for all six scopes; `previousAnalysisPrompts` selects only the matching scope.
-- The upgrade accepts a configuration only if it equals the current generated
-  configuration for the same settings, except for one of these exact prompts.
-  Changed permissions, MCP servers, providers or an unknown prompt still fail
-  closed. Refused files are left in place.
+- The upgrade compares the full generated policy for the same settings against
+  the current policy and exact historical variants, including the Beta 13
+  prompts and permissions. Unknown changes to permissions, settings or prompts
+  still fail closed. Refused files are left in place.
 - The profile configuration is rewritten before launch
   (`upgradeProfileConfiguration` in `prepareLaunch`), or during the next
   `updateProfile`. This uses the existing `model-consent.lock`.
   `settings.json` is not rewritten. A current configuration is not touched.
-- The project configuration is rewritten through the existing journal.
-  Recovery also accepts the earlier prompt. `project.json`, `engineering.json`,
-  the workspace directory and the project index stay the same.
+- The project configuration is rewritten through the existing journal, which
+  also recognizes historical policies during recovery. The workspace,
+  project index and chat history are kept. A managed PLC-only
+  `engineering.json` can add the verified owning `.tsproj` when available.
 - Chats, OpenCode databases, logins and provider consent are not read or
   changed.
 

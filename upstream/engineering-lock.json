@@ -1,10 +1,10 @@
 {
   "schemaVersion": 2,
   "repository": "Auda29/twincat-mcp-mono",
-  "tag": "engineering-v0.6.0",
-  "version": "0.6.0",
-  "revision": "3bf4952cf582199c84ccd585ada8d5eff34fa211",
-  "sourceTreeSha256": "7de1b99187f0f4ae97c1796d1b0303a6d3d203dceb0919654d5013d253c1d055",
+  "tag": "engineering-v0.7.0",
+  "version": "0.7.0",
+  "revision": "45f52011c48ab571b5c527fb22df4d6273c701c7",
+  "sourceTreeSha256": "fc4b6231ee4209ddcb5788d45607efd47160ef7dcc3ee8b5069213881e6ec277",
   "moduleVersion": "1.0.0.0",
   "catalogs": {
     "analysis": {
@@ -26,16 +26,16 @@
   },
   "releaseArtifacts": [
     {
-      "name": "engineering-v0.6.0-runtime-win-x86.zip",
-      "sha256": "d0f9e27bc33d6cb609dd1a160c81b18b75e06c42d1ceda63672ff4b1f4e37132"
+      "name": "engineering-v0.7.0-runtime-win-x86.zip",
+      "sha256": "d5101a3db4bb2e10f03c92f419212d2ef1055580c9ce7e558aa09c267274a65c"
     },
     {
-      "name": "engineering-v0.6.0-sources.zip",
-      "sha256": "e145587ce70524fd952372f7b49ba0a04be1d9d7eb22b04a4a195460d1a5e2b5"
+      "name": "engineering-v0.7.0-sources.zip",
+      "sha256": "2adeed7b857381200d921b6ad38bc098033b22e3dce4936a6587086e08ac53c2"
     },
     {
-      "name": "engineering-v0.6.0-receipt.json",
-      "sha256": "8487f1f798a5760918d669b7115bf60d0944d9d2a09908178358c9ee2e946323"
+      "name": "engineering-v0.7.0-receipt.json",
+      "sha256": "e8ebb0b3805e2bf0fb271a3d2992f77aff732bff980ddacac694b4d4591af8dc"
     },
     {
       "name": "engineering-analysis-catalog.json",

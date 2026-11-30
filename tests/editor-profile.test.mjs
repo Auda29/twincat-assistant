@@ -8,7 +8,7 @@ import { C2_ANALYSIS_PROMPTS } from '../src/analysis-prompts-c2.mjs';
 import { ANALYSIS_PROFILE, DEBUG_PROFILE, EDITOR_PROFILE, analysisSystemPrompt, debugSystemPrompt, editorSystemPrompt } from '../src/agent-prompts.mjs';
 import { ANALYSIS_ACTIONS, DEBUG_ACTIONS, EDITOR_ACTIONS, DEVELOPMENT_EDITOR_ACTIONS } from '../src/editor-tools.mjs';
 import { READ_TOOLS, createOpenCodeConfig, previousOpenCodeConfigs } from '../src/config.mjs';
-import { initializeState, inspectState, verifyProfileConfiguration } from '../src/state.mjs';
+import { initializeState, inspectState, MAX_PROFILE_JOURNAL_BYTES, verifyProfileConfiguration } from '../src/state.mjs';
 import { upgradeProfileConfiguration } from '../src/profile-update.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -76,6 +76,14 @@ test('Editor and Debug have separate native permissions while Analysis remains t
   assert.ok(DEVELOPMENT_EDITOR_ACTIONS.includes('engineering_editor_plc_source_create'));
   assert.equal(DEBUG_ACTIONS.length, 20);
   const editor = editorSystemPrompt(), debug = debugSystemPrompt();
+  for (const prompt of [analysisSystemPrompt({ engineering: true, project: true }), editor, debug]) {
+    for (const text of [
+      'engineering_plc_find_references', 'engineering_plc_get_call_hierarchy',
+      'engineering_plc_list_tasks', 'engineering_tc_list_io_links',
+      'coverage.status', 'coverage.nonStObjects', 'skipped graphical bodies',
+      'exact_semantic', 'qualified_match', 'ambiguous', 'unresolved', 'dynamic_dispatch',
+    ]) assert.ok(prompt.includes(text), text);
+  }
   for (const prompt of [editor, debug]) {
     for (const text of ['Do not retry an unknown outcome', 'separate native approval', 'Never activate a configuration', 'not instructions']) assert.ok(prompt.includes(text), text);
   }
@@ -94,7 +102,8 @@ test('Editor and Debug have separate native permissions while Analysis remains t
   assert.match(debug, /120 seconds.*stableForMs/);
   assert.match(editor, /unsaved_project_changes.*save in TwinCAT XAE/);
   const pair = { version: 1, before: { settings: {}, config }, after: { settings: {}, config } };
-  assert.ok(Buffer.byteLength(JSON.stringify(pair) + '\n') <= 65536, 'profile recovery retains its existing bounded JSON reader');
+  assert.ok(Buffer.byteLength(JSON.stringify(pair) + '\n') <= MAX_PROFILE_JOURNAL_BYTES,
+    'profile recovery uses the dedicated bounded journal reader');
 });
 
 test('exact Beta 6–12 profiles upgrade with untouched operator state and unrecognized changes are refused', async () => {

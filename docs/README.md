@@ -9,9 +9,11 @@ then [Roadmap](ROADMAP.md) for remaining work and exit gates. [MVP](MVP.md)
 defines the full product requirements. Dated prototype and planning documents
 retain their historical scope; they do not override the current profile guide.
 
-## Beta 13
+## Beta 14
 
-[0.2.0 Beta 13](releases/native-v0.2.0-beta.13.md) adds read-only live IDE snapshots and saved hardware, I/O links and task inspection with Engineering MCP 0.6.0.
+[0.2.0 Beta 14](releases/native-v0.2.0-beta.14.md) adds semantic cross-references
+and one-hop call hierarchy for saved PLC projects with Engineering MCP 0.7.0.
+It also preserves the active engineering profile during transient IDE events.
 
 Engineering approvals and source diffs open on the [owning IDE monitor](ENGINEERING_DIALOG_PLACEMENT.md).
 
@@ -30,14 +32,14 @@ acceptance and real-corpus quality/performance checks remain open.
 
 ## Start here
 
-- [Install Beta 13 and review verification](releases/native-v0.2.0-beta.13.md)
+- [Install Beta 14 and review verification](releases/native-v0.2.0-beta.14.md)
 - [Profiles and native approvals](EDITOR_PROFILE.md)
 - [Project chats and attachments](CHAT_INTEGRATION.md)
 - [Set up Beckhoff documentation search](KNOWLEDGE_SETUP.md)
 - [Architecture and data boundaries](ARCHITECTURE.md)
 - [Current status](STATUS.md) and [remaining work](ROADMAP.md)
 
-The Beta 13 MCP inputs are Engineering 0.6.0 and Knowledge 0.1.2. The
+The Beta 14 MCP inputs are Engineering 0.7.0 and Knowledge 0.1.2. The
 [MCP-first integration record](MCP_P1_INTEGRATION_20261112.md) retains earlier
 private-development evidence.
 

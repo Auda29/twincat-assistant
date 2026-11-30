@@ -1,16 +1,19 @@
 # Profiles and native engineering
 
 Choose the profile in the chat composer. Analysis is the default.
-These profiles apply to TwinCAT Assistant 0.2.0 Beta 13 with Engineering MCP 0.6.0.
+These profiles apply to TwinCAT Assistant 0.2.0 Beta 14 with Engineering MCP 0.7.0.
 To use Editor or Debug, open a chat for the active PLC project in this
 Assistant window. With the PLC project selected in TwinCAT, click **+**
 in the Assistant to create a chat for that project. Selecting Editor or
 Debug activates a project-bound grant. Editor asks for native consent; Debug
 connects automatically by default as described below. Switching back to Analysis
-or changing chat, project or runtime owner, or suspending project context,
-revokes the current broker before the next binding. Analysis binds its read-only
-broker automatically when the IDE session is available. Switching profiles
-preserves the selected chat and queued follow-ups.
+or changing chat, project or runtime owner revokes the current broker.
+Closing the bound project revokes it immediately. Transient IDE attribute
+and frame events, including online-mode updates, preserve the selected profile.
+Approvals and live-buffer callbacks remain suspended during revalidation and
+until the WebView acknowledges the profile permissions. Analysis binds its
+read-only broker automatically when the IDE session is available. Switching
+profiles preserves the selected chat and queued follow-ups.
 
 | Profile | Access |
 | --- | --- |
@@ -20,6 +23,10 @@ preserves the selected chat and queued follow-ups.
 
 Use the live source tools with their returned provenance and dirty evidence. IDE Error List and Output snapshots can include other projects or earlier activity. Build-owned diagnostics and output carry the build operation ID. Saved-project tools remain available when the live Analysis broker is unavailable.
 
+All three profiles can follow semantic references and one-hop caller or callee
+edges through the saved-project server. Results report binding confidence and
+coverage, including skipped graphical bodies. See [Native MCP integration](NATIVE_MCP.md#saved-project-references).
+
 ## Editor
 
 Select **Editor** in the composer and approve the project chat. Ask the
@@ -27,7 +34,7 @@ Assistant to find a Structured Text object in the bound project or limit
 discovery to a file. Review the exact before and proposed text in the native
 side-by-side approval dialog, with additions and removals highlighted in color.
 
-Engineering MCP 0.6.0 sends tool approvals with a 90-second expiry, within
+Engineering MCP 0.7.0 sends tool approvals with a 90-second expiry, within
 the native host's 120-second ceiling. The Engineering MCP client and native
 host allow 125 seconds for a mutation. The pipe exchange allows 130 seconds.
 The broker allows 150 seconds for a child exchange and 155 seconds for MCP
@@ -115,8 +122,8 @@ single-flight toggling prevent late activation after a context switch.
 ## Acceptance still required
 
 The supported host is exactly TcXaeShell x86 / TwinCAT 3.1.4024.78.
-The [Beta 13 release notes](releases/native-v0.2.0-beta.13.md) record the
-isolated verification on a synthetic PLC project.
+The [Beta 14 release notes](releases/native-v0.2.0-beta.14.md) record the
+verification with synthetic saved projects and standalone Windows fixtures.
 End-to-end acceptance in the installed host remains open.
 
 The attached native ST buffer and Automation Interface boundaries are documented in

@@ -1,6 +1,7 @@
 import { C1_ANALYSIS_PROMPTS } from '../src/analysis-prompts-c1.mjs';
 import { C0_ANALYSIS_PROMPTS } from '../src/analysis-prompts-c0.mjs';
 import { BETA12_ANALYSIS_PROMPTS } from '../src/analysis-prompts-beta12.mjs';
+import { BETA13_ANALYSIS_PROMPTS } from '../src/analysis-prompts-beta13.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
@@ -16,6 +17,16 @@ import { prepareNativeProject } from '../src/native-mcp.mjs';
 
 const json = value => JSON.stringify(value, null, 2) + '\n';
 const settings = { provider: 'openai', sourceCodeDisclosureAccepted: true };
+const fixtureBase = resolve('tests/fixtures');
+const fixtureKnowledge = { executable: join(fixtureBase, 'knowledge.exe') };
+const fixtureEngineering = { entrypoint: join(fixtureBase, 'engineering.mjs'), config: join(fixtureBase, 'engineering.json') };
+const fixtureRuntime = { node: 'legacy-node', knowledgeClient: 'legacy-client' };
+
+function policyHash(config) {
+  const normalize = (_, value) => typeof value === 'string' && value.startsWith(fixtureBase)
+    ? value.replace(fixtureBase, '<FIXTURES>').replaceAll('\\', '/') : value;
+  return createHash('sha256').update(JSON.stringify(config, normalize)).digest('hex');
+}
 
 test('an exact earlier profile configuration is upgraded before launch; settings and chats stay unchanged', async () => {
   const parent = await mkdtemp(join(tmpdir(), 'tc-prompt-profile-'));
@@ -69,6 +80,38 @@ test('only the exact earlier profile configuration is accepted; other changes st
       await writeFile(paths.configPath, json(config));
       await assert.rejects(inspectState(root), /policy mismatch/);
       await assert.rejects(upgradeProfileConfiguration(root), /policy mismatch/);
+    }
+  } finally { await rm(parent, { recursive: true, force: true }); }
+});
+
+test('managed Beta 6–13 global policies upgrade to Beta 14 with the same settings', async t => {
+  const capturedBeta13 = previousOpenCodeConfigs({ knowledge: fixtureKnowledge, engineering: fixtureEngineering }, fixtureRuntime)
+    .find(config => config.agents[ANALYSIS_PROFILE].system === BETA13_ANALYSIS_PROMPTS.profile[3]);
+  assert.equal(policyHash(capturedBeta13), 'ba3738356f2275434c4fed0f5225f261ba1d4fdc45477dd2e36871da064fb310');
+
+  const parent = await mkdtemp(join(tmpdir(), 'tc-global-migration-'));
+  try {
+    const scoped = {
+      knowledge: { executable: join(parent, 'knowledge.exe') },
+      engineering: { entrypoint: join(parent, 'engineering.mjs'), config: join(parent, 'engineering.json') },
+    };
+    await writeFile(scoped.knowledge.executable, '');
+    await writeFile(scoped.engineering.entrypoint, '');
+    await writeFile(scoped.engineering.config, json({
+      readOnly: true, engineering: { enabled: true, backend: 'configuredProjectFiles' },
+    }));
+    const [, beta6, beta9, beta10, beta11, beta12, beta13] = previousOpenCodeConfigs(scoped);
+    for (const [release, previous] of Object.entries({ beta6, 'Beta 7–9': beta9, beta10, beta11, beta12, beta13 })) {
+      await t.test(release, async () => {
+        const root = join(parent, release);
+        const paths = await initializeState(root, scoped);
+        await writeFile(paths.configPath, json(previous));
+        const before = await readFile(paths.settingsPath);
+        assert.equal((await inspectState(root)).configurationCurrent, false);
+        assert.equal(await upgradeProfileConfiguration(root), true);
+        assert.deepEqual(JSON.parse(await readFile(paths.configPath)), createOpenCodeConfig(scoped));
+        assert.deepEqual(await readFile(paths.settingsPath), before);
+      });
     }
   } finally { await rm(parent, { recursive: true, force: true }); }
 });
@@ -147,61 +190,58 @@ test('an unknown project prompt or widened project policy is still refused', asy
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 
-test('the exact Beta 6–12 project policy and PLC-only Engineering config migrate in place to the owning TwinCAT project', async () => {
-  const f = await project();
-  try {
-    const { workspace } = f.first;
-    const config = join(workspace, 'opencode.json');
-    const engineeringConfig = join(workspace, 'engineering.json');
-    const receipt = await readFile(join(workspace, 'project.json'));
-    const savedOnly = JSON.parse(await readFile(engineeringConfig));
-    const twincatProject = join(f.root, 'TwinCAT.tsproj');
-    await writeFile(twincatProject, '<Project/>');
-    const policy = (knowledge, engineering, runtime = {}) => {
-      const old = previousPolicyConfig({ knowledge, engineering }, runtime, BETA12_ANALYSIS_PROMPTS.project[1], { typedKnowledge: true });
-      return { mcp: old.mcp, agents: old.agents };
-    };
-    // All seven release tags generated the same project policy for this scope.
-    const base = resolve('tests/fixtures');
-    const normalize = (_, value) => typeof value === 'string' && value.startsWith(base)
-      ? value.replace(base, '<FIXTURES>').replaceAll('\\', '/') : value;
-    const captured = policy({ executable: join(base, 'knowledge.exe') },
-      { entrypoint: join(base, 'engineering.mjs'), config: join(base, 'engineering.json') },
-      { node: 'legacy-node', knowledgeClient: 'legacy-client' });
-    assert.equal(createHash('sha256').update(JSON.stringify(captured, normalize)).digest('hex'),
-      'eef23523a202f89ca45ca74131309f664031f2649f44a8cbf65219a84da34d7f');
-    const { settings: selected, project: exactPlc } = JSON.parse(receipt);
-    const old = policy(selected.knowledge, { ...selected.engineering, config: engineeringConfig });
-    await writeFile(config, json(old));
-    await writeFile(join(workspace, 'chat-sentinel'), 'kept');
-    const modified = structuredClone(savedOnly);
-    modified.writeAllowlist.push('foreign');
-    await writeFile(engineeringConfig, json(modified));
-    const request = { ...f.request, twincatProject };
-    await assert.rejects(prepareNativeProject(request), /workspace modified/);
-    assert.deepEqual(JSON.parse(await readFile(engineeringConfig)), modified);
-    assert.deepEqual(JSON.parse(await readFile(config)), old);
-    await writeFile(engineeringConfig, json(savedOnly));
-    const foreign = join(f.root, '..', 'foreign-' + f.root.split(/[\\/]/).at(-1) + '.tsproj');
-    await writeFile(foreign, '<Project/>');
-    try { await assert.rejects(prepareNativeProject({ ...request, twincatProject: foreign }), /inside the solution directory/); }
-    finally { await rm(foreign); }
-    const link = join(f.root, 'redirect');
-    await symlink(f.root, link, process.platform === 'win32' ? 'junction' : 'dir');
-    await assert.rejects(prepareNativeProject({ ...request, twincatProject: join(link, 'TwinCAT.tsproj') }), /regular owning/);
-    assert.equal((await prepareNativeProject(request)).workspace, workspace);
-    const updated = JSON.parse(await readFile(engineeringConfig));
-    assert.deepEqual(updated.engineering.projectFiles, [
-      { path: process.platform === 'win32' ? twincatProject.toLowerCase() : twincatProject, type: 'sysManager' },
-      { path: exactPlc, type: 'plc' },
-    ]);
-    assert.equal(JSON.parse(await readFile(config)).agents[ANALYSIS_PROFILE].system,
-      analysisSystemPrompt({ knowledge: true, engineering: true, project: true }));
-    assert.deepEqual(await readFile(join(workspace, 'project.json')), receipt);
-    assert.equal(await readFile(join(workspace, 'chat-sentinel'), 'utf8'), 'kept');
-    assert.equal((await prepareNativeProject(request)).workspace, workspace);
-  } finally { await rm(f.root, { recursive: true, force: true }); }
-});
+for (const [release, prompts, options, digest] of [
+  ['Beta 6–12', BETA12_ANALYSIS_PROMPTS, { typedKnowledge: true }, 'eef23523a202f89ca45ca74131309f664031f2649f44a8cbf65219a84da34d7f'],
+  ['Beta 13', BETA13_ANALYSIS_PROMPTS, { beta13: true }, 'b5f04937c1ebbdb9091dea5bd80acf582c39c85946dc096332545d9e8754bba3'],
+]) {
+  test(`the exact ${release} project policy and PLC-only Engineering config migrate in place to Beta 14`, async () => {
+    const f = await project();
+    try {
+      const { workspace } = f.first;
+      const config = join(workspace, 'opencode.json');
+      const engineeringConfig = join(workspace, 'engineering.json');
+      const receipt = await readFile(join(workspace, 'project.json'));
+      const savedOnly = JSON.parse(await readFile(engineeringConfig));
+      const twincatProject = join(f.root, 'TwinCAT.tsproj');
+      await writeFile(twincatProject, '<Project/>');
+      const policy = (knowledge, engineering, runtime = {}) => {
+        const old = previousPolicyConfig({ knowledge, engineering }, runtime, prompts.project[1], options);
+        return { mcp: old.mcp, agents: old.agents };
+      };
+      assert.equal(policyHash(policy(fixtureKnowledge, fixtureEngineering, fixtureRuntime)), digest);
+      const { settings: selected, project: exactPlc } = JSON.parse(receipt);
+      const old = policy(selected.knowledge, { ...selected.engineering, config: engineeringConfig });
+      await writeFile(config, json(old));
+      await writeFile(join(workspace, 'chat-sentinel'), 'kept');
+      const modified = structuredClone(savedOnly);
+      modified.writeAllowlist.push('foreign');
+      await writeFile(engineeringConfig, json(modified));
+      const request = { ...f.request, twincatProject };
+      await assert.rejects(prepareNativeProject(request), /workspace modified/);
+      assert.deepEqual(JSON.parse(await readFile(engineeringConfig)), modified);
+      assert.deepEqual(JSON.parse(await readFile(config)), old);
+      await writeFile(engineeringConfig, json(savedOnly));
+      const foreign = join(f.root, '..', 'foreign-' + f.root.split(/[\\/]/).at(-1) + '.tsproj');
+      await writeFile(foreign, '<Project/>');
+      try { await assert.rejects(prepareNativeProject({ ...request, twincatProject: foreign }), /inside the solution directory/); }
+      finally { await rm(foreign); }
+      const link = join(f.root, 'redirect');
+      await symlink(f.root, link, process.platform === 'win32' ? 'junction' : 'dir');
+      await assert.rejects(prepareNativeProject({ ...request, twincatProject: join(link, 'TwinCAT.tsproj') }), /regular owning/);
+      assert.equal((await prepareNativeProject(request)).workspace, workspace);
+      const updated = JSON.parse(await readFile(engineeringConfig));
+      assert.deepEqual(updated.engineering.projectFiles, [
+        { path: process.platform === 'win32' ? twincatProject.toLowerCase() : twincatProject, type: 'sysManager' },
+        { path: exactPlc, type: 'plc' },
+      ]);
+      assert.equal(JSON.parse(await readFile(config)).agents[ANALYSIS_PROFILE].system,
+        analysisSystemPrompt({ knowledge: true, engineering: true, project: true }));
+      assert.deepEqual(await readFile(join(workspace, 'project.json')), receipt);
+      assert.equal(await readFile(join(workspace, 'chat-sentinel'), 'utf8'), 'kept');
+      assert.equal((await prepareNativeProject(request)).workspace, workspace);
+    } finally { await rm(f.root, { recursive: true, force: true }); }
+  });
+}
 
 test('exact C0 general policy upgrades to C1 with settings and history preserved',async()=>{
  const root=await mkdtemp(join(tmpdir(),'tc-c0-profile-'));try{

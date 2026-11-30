@@ -6,6 +6,7 @@ import { readJsonFile, inspectState } from './state.mjs';
 import { createOpenCodeConfig, previousPolicyConfig, validateSettings } from './config.mjs';
 import { ANALYSIS_PROFILE, previousAnalysisPrompts, analysisSystemPrompt } from './agent-prompts.mjs';
 import { BETA12_ANALYSIS_PROMPTS } from './analysis-prompts-beta12.mjs';
+import { BETA13_ANALYSIS_PROMPTS } from './analysis-prompts-beta13.mjs';
 import { C2_ANALYSIS_PROMPTS } from './analysis-prompts-c2.mjs';
 import { atomicJson, updateProfile } from './profile-update.mjs';
 import { effectiveKnowledge } from './knowledge-paths.mjs';
@@ -107,6 +108,7 @@ export function previousProjectPolicies(settings, runtime) {
     ...previousAnalysisPrompts({ knowledge: Boolean(settings.knowledge), engineering: true, project: true }, { includeBeta12: false })
       .map(system => previousPolicyConfig(settings, runtime, system)),
     ...typedPrompts.map(system => previousPolicyConfig(settings, runtime, system, { typedKnowledge: true })),
+    previousPolicyConfig(settings, runtime, BETA13_ANALYSIS_PROMPTS.project[index], { beta13: true }),
   ].map(({ mcp, agents }) => ({ mcp, agents }));
 }
 

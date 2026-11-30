@@ -6,7 +6,7 @@ import test from 'node:test';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { initializeState, inspectState, MAX_SETTINGS_BYTES } from '../src/state.mjs';
+import { initializeState, inspectState, MAX_PROFILE_JOURNAL_BYTES } from '../src/state.mjs';
 import { createOpenCodeConfig, previousOpenCodeConfigs } from '../src/config.mjs';
 import { atomicJson, updateProfile } from '../src/profile-update.mjs';
 const json = value => JSON.stringify(value, null, 2) + '\n';
@@ -18,7 +18,7 @@ for (const phase of ['journal', 'config', 'settings']) test('profile recovery af
     const paths = await initializeState(root, before);
     const sentinel = join(paths.data, 'chat-login-binding'); await writeFile(sentinel, 'keep');
     const journal = {version:1,before:{settings:before,config:createOpenCodeConfig(before)},after:{settings:after,config:createOpenCodeConfig(after)}};
-    await atomicJson(join(root, '.profile-update.json'), journal, {compact:true,maxBytes:MAX_SETTINGS_BYTES});
+    await atomicJson(join(root, '.profile-update.json'), journal, {compact:true,maxBytes:MAX_PROFILE_JOURNAL_BYTES});
     if (phase !== 'journal') await writeFile(paths.configPath, json(createOpenCodeConfig(after)));
     if (phase === 'settings') await writeFile(paths.settingsPath, json(after));
     assert.deepEqual((await inspectState(root)).settings, after);
@@ -73,7 +73,7 @@ test('a killed profile writer leaves a lock; coordinated lock removal allows val
     const paths=await initializeState(root,before);
     await writeFile(join(paths.data,'chat-sentinel'),'kept');
     const journal={version:1,before:{settings:before,config:createOpenCodeConfig(before)},after:{settings:after,config:createOpenCodeConfig(after)}};
-    const code=`import {open} from 'node:fs/promises'; import {atomicJson} from ${JSON.stringify(pathToFileURL(join(process.cwd(),'src/profile-update.mjs')).href)}; const [root,config]=process.argv.slice(1); let journal=''; for await(const chunk of process.stdin) journal+=chunk; await open(root+'/model-consent.lock','wx'); await atomicJson(root+'/.profile-update.json',JSON.parse(journal),{compact:true,maxBytes:${MAX_SETTINGS_BYTES}}); await atomicJson(config,JSON.parse(journal).after.config); process.stdout.write('ready\\n'); setInterval(()=>{},1000);`;
+    const code=`import {open} from 'node:fs/promises'; import {atomicJson} from ${JSON.stringify(pathToFileURL(join(process.cwd(),'src/profile-update.mjs')).href)}; const [root,config]=process.argv.slice(1); let journal=''; for await(const chunk of process.stdin) journal+=chunk; await open(root+'/model-consent.lock','wx'); await atomicJson(root+'/.profile-update.json',JSON.parse(journal),{compact:true,maxBytes:${MAX_PROFILE_JOURNAL_BYTES}}); await atomicJson(config,JSON.parse(journal).after.config); process.stdout.write('ready\\n'); setInterval(()=>{},1000);`;
     child=spawn(process.execPath,['--input-type=module','-e',code,root,paths.configPath],{windowsHide:true,stdio:['pipe','pipe','pipe']});
     child.stdin.end(JSON.stringify(journal));
     await Promise.race([once(child.stdout,'data'),once(child,'exit').then(()=>{throw new Error('Writer exited before crash boundary')}),new Promise((_,reject)=>{const timer=setTimeout(()=>reject(new Error('Writer boundary timeout')),15000); timer.unref();})]);
@@ -83,7 +83,14 @@ test('a killed profile writer leaves a lock; coordinated lock removal allows val
     await rm(join(root,'model-consent.lock'));
     assert.deepEqual((await inspectState(root)).settings,after);
     assert.equal(await readFile(join(paths.data,'chat-sentinel'),'utf8'),'kept');
-  } finally { if(child) { const exited=once(child,'exit'); child.kill(); await exited; } await rm(parent,{recursive:true,force:true}); }
+  } finally {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, 'exit');
+      child.kill();
+      await exited;
+    }
+    await rm(parent,{recursive:true,force:true});
+  }
 });
 
 for (const endpoint of ['before','after']) for (const fault of ['writable','implicit-backend','missing-config']) {

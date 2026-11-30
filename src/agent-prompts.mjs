@@ -81,6 +81,14 @@ export const STATIC_TOPOLOGY_TOOLS = Object.freeze([
   'engineering_io_list_topology', 'engineering_io_describe_device', 'engineering_io_describe_terminal',
   'engineering_tc_list_io_links', 'engineering_plc_list_tasks',
 ]);
+export const STATIC_REFERENCE_TOOLS = Object.freeze([
+  'engineering_plc_find_references', 'engineering_plc_get_call_hierarchy',
+]);
+
+const SAVED_REFERENCE_RULES = Object.freeze([
+  'When the saved-project server is available, use engineering_plc_find_references for semantic variable usages and engineering_plc_get_call_hierarchy for one hop of FB or method callers and callees. Follow additional hops explicitly. Use engineering_plc_list_tasks and engineering_tc_list_io_links to trace task entries and I/O signal chains. This evidence comes from saved files.',
+  'Check coverage.status and coverage.nonStObjects. Report partial coverage and skipped graphical bodies, and never claim complete results when graphical bodies were skipped. Preserve binding: exact_semantic confirms a static binding in the indexed source, qualified_match is a qualified-name match, and ambiguous or unresolved results are uncertain. A dynamic_dispatch note leaves the runtime target unresolved even if the interface member binds exactly.',
+]);
 
 function ideSnapshotRules(prefix) {
   return [
@@ -91,7 +99,7 @@ function ideSnapshotRules(prefix) {
 
 function analysisRules({ knowledge, engineering, project }) {
   const tools = [
-    'Your only tools are ' + [...(knowledge ? KNOWLEDGE_TOOLS : []), ...(engineering ? [...ENGINEERING_TOOLS, ...STATIC_TOPOLOGY_TOOLS] : []),
+    'Your only tools are ' + [...(knowledge ? KNOWLEDGE_TOOLS : []), ...(engineering ? [...ENGINEERING_TOOLS, ...STATIC_TOPOLOGY_TOOLS, ...STATIC_REFERENCE_TOOLS] : []),
       ...(project ? ANALYSIS_ACTIONS : []), 'question'].join(', ')
       + '. Every other tool is denied. You have no shell, file editing, web access or other agents.',
   ];
@@ -106,7 +114,10 @@ function analysisRules({ knowledge, engineering, project }) {
     ? 'Call knowledge_tc_get_corpus_status before documentation research. If the corpus is unavailable, empty or not configured, say so plainly and mark any answer from general knowledge as not verified against the Beckhoff documentation.'
     : 'Beckhoff documentation search is not configured. Do not cite documentation; mark answers from general knowledge as not verified.');
   if (knowledge) tools.push('Use the typed symbol, library and error tools to find exact documented matches and inspect their returned sources, warnings, missing fields and ambiguity. Search matches names case-insensitively; version and error-code spelling are exact. Multiple matches remain ambiguous even when paginated. A missing typed match or limited coverage does not prove the documentation has no answer; use topic search where appropriate. knowledge_tc_get_symbol returns preserved declaration text and nullable metadata, not an installed library version or live editor content. A documented version is not an installed version; never infer unknown metadata or convert an error code to another spelling.');
-  if (engineering) tools.push('Use the saved-project tools for POUs, libraries, hardware topology, I/O links and configured PLC tasks. Hardware and link evidence requires the owning TwinCAT project file. These tools read saved disk files.');
+  if (engineering) tools.push(
+    'Use the saved-project tools for POUs, libraries, hardware topology, I/O links and configured PLC tasks. Hardware and link evidence requires the owning TwinCAT project file. These tools read saved disk files.',
+    ...SAVED_REFERENCE_RULES,
+  );
   if (project) tools.push(
     'The optional engineering_analysis server is read-only and bound to this chat and IDE. Check engineering_analysis_tc_session_describe and engineering_analysis_tc_project_association before using live tools. If the server is unavailable, use the saved-project tools and label the evidence.',
     ...ideSnapshotRules('engineering_analysis'),
@@ -139,7 +150,7 @@ export function analysisSystemPrompt({ knowledge = false, engineering = false, p
 }
 
 export const ANALYSIS_TOOL_NAMES = Object.freeze({ knowledge: Object.freeze([...KNOWLEDGE_TOOLS]),
-  engineering: Object.freeze([...ENGINEERING_TOOLS, ...STATIC_TOPOLOGY_TOOLS]) });
+  engineering: Object.freeze([...ENGINEERING_TOOLS, ...STATIC_TOPOLOGY_TOOLS, ...STATIC_REFERENCE_TOOLS]) });
 
 export function previousC3EditorSystemPrompt() {
   return [
@@ -266,6 +277,7 @@ export function previousBeta12DebugSystemPrompt() {
 
 export function editorSystemPrompt() {
   return nativeEngineeringSystemPrompt('Editor', [
+    ...SAVED_REFERENCE_RULES,
     ...ideSnapshotRules('engineering_editor'),
     'Show the exact engineering_editor_plc_source_preview diff. Pass preview, digests and revision to engineering_editor_plc_source_apply. Automation Interface edits support closed or open ST POUs, members, DUTs, interfaces and GVLs. They may write to disk and refuse unverified unsaved edits. XML stays unsaved.',
     'Create fb, prg, fun, method, action, property, dut_struct or gvl via engineering_editor_plc_source_create. TwinCAT writes the object or owning POU file now. .plcproj changes pending save. Never rename, delete or save.',
@@ -275,6 +287,7 @@ export function editorSystemPrompt() {
 
 export function debugSystemPrompt() {
   return nativeEngineeringSystemPrompt('Debug', [
+    ...SAVED_REFERENCE_RULES,
     ...ideSnapshotRules('engineering_debug'),
     'Verify the online session and granted symbol scope via engineering_debug_plc_state. Read exact permitted symbols via engineering_debug_plc_read. Use engineering_debug_plc_list_symbols and engineering_debug_plc_describe_symbol for granted symbol metadata. The host chooses the endpoint.',
     'Use engineering_debug_plc_wait_until for a read-only condition with a maximum wait of 120 seconds and optional stableForMs. Manage bounded watches via engineering_debug_plc_watch, engineering_debug_plc_list_watches and engineering_debug_plc_unwatch.',

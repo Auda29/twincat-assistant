@@ -58,7 +58,7 @@ export async function verifyRollbackTarget(target, installation) {
  // Pin the reviewed generator that reconstructs the C0 policy. The native
  // profile generator is for the current version, not the downgrade target.
  const factory=await source(applicationRoot,'config');
- if(hash(factory)!=='caff53d96a5e5270a3b372082c17bfec60be087b35a78299e9579b5652149704') throw new Error('Unreviewed configuration generator');
+ if(hash(factory)!=='cc5d5092b6a5aa3e40ebe907603708eb005b6f8692e2acd1d84815adc007c8b9') throw new Error('Unreviewed configuration generator');
  return {current:applicationRoot,target};
 }
 function settingsAt(settings, root) {

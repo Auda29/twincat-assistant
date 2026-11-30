@@ -1,6 +1,6 @@
 # Native MCP integration
 
-Beta 13 uses published Knowledge 0.1.2 and Engineering 0.6.0, pinned in [knowledge-lock.json](../upstream/knowledge-lock.json) and [engineering-lock.json](../upstream/engineering-lock.json). Analysis reads documentation and saved project files. For a selected project chat it registers the read-only `engineering_analysis` server when the IDE session is available. The temporary `engineering_editor` server adds native source operations. The temporary `engineering_debug` server adds configurable read-only ADS sampling, condition waits and watches for the connected PLC target. Both profiles require separate native approval for each build. See [release notes](releases/native-v0.2.0-beta.13.md) and [Profiles and native engineering](EDITOR_PROFILE.md).
+Beta 14 uses published Knowledge 0.1.2 and Engineering 0.7.0, pinned in [knowledge-lock.json](../upstream/knowledge-lock.json) and [engineering-lock.json](../upstream/engineering-lock.json). Analysis reads documentation and saved project files. For a selected project chat it registers the read-only `engineering_analysis` server when the IDE session is available. The temporary `engineering_editor` server adds native source operations. The temporary `engineering_debug` server adds configurable read-only ADS sampling, condition waits and watches for the connected PLC target. Both profiles require separate native approval for each build. See [release notes](releases/native-v0.2.0-beta.14.md) and [Profiles and native engineering](EDITOR_PROFILE.md).
 
 Native 0.1.9 adds [automatic documentation setup](KNOWLEDGE_SETUP.md). Users can
 prepare installed Beckhoff help from **Wissenssuche einrichten**; a manual TOML
@@ -15,6 +15,24 @@ verified. Both MCP paths are configured without a Knowledge TOML; actual server
 calls using those paths pass with a synthetic project and no model request.
 Installed IDE startup and project-context acceptance remain open. See the
 [source-only release notes](releases/native-v0.1.8.md).
+
+## Saved-project references
+
+Analysis, Editor and Debug can use `engineering_plc_find_references` and
+`engineering_plc_get_call_hierarchy` on the static `engineering` server.
+Find variable usages or inspect one hop of callers or callees for a POU or
+member. Configured task calls can appear as `task_entry` edges from `.TcTTO`
+files. The reference tool can also report `io_mapping` usages when the owning
+TwinCAT project supplies link evidence.
+
+Check `coverage.status` and `coverage.nonStObjects` before interpreting an
+empty or partial result. Graphical FBD, LD, CFC and SFC bodies are skipped.
+Treat `exact_semantic` as a confirmed static binding in the indexed source and
+preserve the qualifier on `qualified_match`. An `ambiguous` or `unresolved`
+binding remains uncertain. For interface calls, `dynamic_dispatch` is an
+unresolved reason about the runtime target, even when the interface member
+itself binds exactly. Pagination cursors are authenticated and scoped to the
+saved snapshot and query.
 
 ## Setup
 
