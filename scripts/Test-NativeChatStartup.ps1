@@ -675,14 +675,19 @@ createInterface({ input: process.stdin }).on('line', line => {
    Check (!$verification.IsCompleted -and (Field '_activeEngineeringProfile') -ceq $profile -and [object]::ReferenceEquals((Field '_editorTransport'),$transport) -and [object]::ReferenceEquals((Field '_editorRevocation'),$editorControl)) "$profile survives ten transient notifications without control churn"
    Invoke-Private 'RenderEngineeringProject' @($project,$false)|Out-Null
    (Field '_engineeringRefreshDelay').Stop()
+   Check (!(Field '_engineeringProjectSuspended') -and (Field '_engineeringWebViewSuspended') -and !(Invoke-Private 'EngineeringOpenSourceIsCurrent' @($fixtureBinding,$epoch))) "$profile keeps both live source callbacks closed while WebView permission is pending after native resume"
    $approval.Invoke($fixtureSession,$approvalArgs)|Out-Null
    Check ((Await $verification) -and (Invoke-Private 'EngineeringOpenSourceIsCurrent' @($fixtureBinding,$epoch))) "$profile resumes WebView verification, new approvals and buffer eligibility"
    if($profile -eq 'debug'){
+    $createRequest=$sessionType.GetMethod('CreateRequest',$flags)
+    $debugContext=$createRequest.Invoke($fixtureSession,@('debug.context',[Guid]::NewGuid(),@{}))
+    $beforeSuspend=(Await (Invoke-Private 'DispatchEditorEngineeringAsync' @($fixtureSession,'debug',$debugContext,$token,$generation)))|ConvertFrom-Json
+    $grantId=$beforeSuspend.result.grantId
+    Check ($beforeSuspend.status -ceq 'succeeded' -and $beforeSuspend.result.loggedIn -and $grantId) 'Debug context returns the original grant before suspension'
     Invoke-Private 'RenderEngineeringProject' @($null,$true)|Out-Null
     Await (Invoke-Private 'PermitCurrentChatAsync')|Out-Null
     $suspendedView=Await (Invoke-Private 'ReadChatSelectionAsync' @($false))
     Check ($suspendedView.activeEngineeringProfile -ceq 'twincat-readonly' -and (Field '_activeEngineeringProfile') -ceq 'debug') 'suspended WebView permission masks the retained Debug profile'
-    $createRequest=$sessionType.GetMethod('CreateRequest',$flags)
     $debugContext=$createRequest.Invoke($fixtureSession,@('debug.context',[Guid]::NewGuid(),@{}))
     Invoke-Private 'RenderEngineeringProject' @($project,$false)|Out-Null
     (Field '_engineeringRefreshDelay').Stop()
@@ -690,10 +695,10 @@ createInterface({ input: process.stdin }).on('line', line => {
     $watch=Invoke-Private 'DispatchEditorEngineeringAsync' @($fixtureSession,'debug',$debugContext,$token,$generation)
     Check (!(Field '_engineeringProjectSuspended') -and !(Invoke-Private 'EditorProfileIsCurrent') -and !$watch.IsCompleted) 'Debug context grants no access after native resume while WebView permission is pending'
     $watchResult=(Await $watch)|ConvertFrom-Json
-    Check ($watchResult.status -ceq 'succeeded' -and $watchResult.result.loggedIn -and $watchResult.result.grantId -and (Field '_editorGeneration') -eq $generation) 'Debug context waits for WebView permission and retains the same grant'
+    Check ($watchResult.status -ceq 'succeeded' -and $watchResult.result.loggedIn -and $watchResult.result.grantId -ceq $grantId -and (Field '_editorGeneration') -eq $generation) 'Debug context waits for WebView permission and returns the pre-suspension grant'
     $debugContext=$createRequest.Invoke($fixtureSession,@('debug.context',[Guid]::NewGuid(),@{}))
     $subsequent=(Await (Invoke-Private 'DispatchEditorEngineeringAsync' @($fixtureSession,'debug',$debugContext,$token,$generation)))|ConvertFrom-Json
-    Check ($subsequent.status -ceq 'succeeded' -and $subsequent.result.grantId -ceq $watchResult.result.grantId) 'subsequent Debug context polls succeed with the original grant'
+    Check ($subsequent.status -ceq 'succeeded' -and $subsequent.result.grantId -ceq $grantId) 'subsequent Debug context polls succeed with the original grant'
    }
    Invoke-Private 'RenderEngineeringProject' @($null,$true)|Out-Null
    $stalled=Invoke-Private 'VerifyEngineeringEditorViewAsync' @($generation,$token,$true)

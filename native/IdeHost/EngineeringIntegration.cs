@@ -196,7 +196,7 @@ namespace TwinCatAssistant.Native
 
         private bool EngineeringOpenSourceIsCurrent(EngineeringBinding binding, long epoch)
         {
-            return !_disposed && !_engineeringProjectSuspended && epoch == _engineeringEpoch
+            return !_disposed && !EngineeringEditorSuspended && epoch == _engineeringEpoch
                 && EngineeringProfileOperations.AllowsOpenSourceRead(_activeEngineeringProfile, _engineeringEditorEnabled)
                 && binding.Same(_engineering?.Binding);
         }
