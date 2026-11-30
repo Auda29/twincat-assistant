@@ -167,7 +167,7 @@ namespace TwinCatAssistant.Native
             ErrorHandler.ThrowOnFailure(frame.GetProperty((int)__VSFPROPID.VSFPROPID_pszMkDocument, out moniker));
             if (!(moniker is string path) || string.IsNullOrWhiteSpace(path))
                 throw new InvalidOperationException("The active document frame has no exact document identity.");
-            return _reader.Capture(path);
+            return _reader.Capture(path, Project);
         }
 
         public int OnElementValueChanged(uint elementid, object oldValue, object newValue)

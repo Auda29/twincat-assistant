@@ -7,21 +7,21 @@ namespace TwinCatAssistant.Native
     // Portable contracts shared by the actual host and regression runner.
     public sealed class ActiveEditorIdentity : IEquatable<ActiveEditorIdentity>
     {
-        public int IdeProcessId { get; }
-        public string SolutionFile { get; }
-        public string ProjectFile { get; }
+        public int IdeProcessId => ProjectIdentity.IdeProcessId;
+        public string SolutionFile => ProjectIdentity.SolutionFile;
+        public string ProjectFile => ProjectIdentity.ProjectFile;
         public string DocumentMoniker { get; }
         public string TreePath { get; }
-        public NativeProjectIdentity ProjectIdentity { get { return new NativeProjectIdentity(IdeProcessId, SolutionFile, ProjectFile); } }
+        public NativeProjectIdentity ProjectIdentity { get; }
 
         public ActiveEditorIdentity(int pid, string solution, string project, string moniker, string treePath)
+            : this(new NativeProjectIdentity(pid, solution, project), moniker, treePath) { }
+
+        public ActiveEditorIdentity(NativeProjectIdentity project, string moniker, string treePath)
         {
-            if (pid <= 0 || string.IsNullOrWhiteSpace(solution) || string.IsNullOrWhiteSpace(project)
-                || string.IsNullOrWhiteSpace(moniker) || string.IsNullOrWhiteSpace(treePath))
+            if (project == null || string.IsNullOrWhiteSpace(moniker) || string.IsNullOrWhiteSpace(treePath))
                 throw new ArgumentException("An exact IDE, solution, project, document and tree identity is required.");
-            IdeProcessId = pid;
-            SolutionFile = solution;
-            ProjectFile = project;
+            ProjectIdentity = project;
             DocumentMoniker = moniker;
             TreePath = treePath;
         }

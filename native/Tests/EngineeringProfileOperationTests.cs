@@ -20,6 +20,10 @@ internal static class EngineeringProfileOperationTests
         {
             if (EngineeringProfileOperations.ChatProfile(profile) != chat) throw new InvalidOperationException(profile);
             checks++;
+            if (EngineeringProfileOperations.AllowsOpenSourceRead(profile, enabled: true) != (chat != null)
+                || EngineeringProfileOperations.AllowsOpenSourceRead(profile, enabled: false))
+                throw new InvalidOperationException(profile + " unexpectedly authorized open PLC text buffers or attached ST editors");
+            checks += 2;
             foreach (var operation in operations)
             {
                 if (EngineeringProfileOperations.Allows(profile, operation) != allowed.Contains(operation)
@@ -29,6 +33,39 @@ internal static class EngineeringProfileOperationTests
             }
         }
         Console.WriteLine($"PASS Engineering profile dispatch and approval allowlists ({checks} checks)");
+        return checks;
+    }
+
+    internal static async Task<int> RunRevocationAsync()
+    {
+        var checks = 0;
+        foreach (var profile in new[] { "analysis", "editor", "debug" })
+        {
+            foreach (var acknowledged in new[] { false, true })
+            {
+                var stopped = false;
+                var reply = new TaskCompletionSource<bool>();
+                var attempts = 0;
+                var revocation = EngineeringEditorRevocation.RevokeAsync(profile, (_, id, status, _) =>
+                {
+                    if (!Guid.TryParse(id, out _) || status != "editor-revoked") throw new InvalidOperationException("Invalid revoke command");
+                    attempts++;
+                    return reply.Task;
+                }, () =>
+                {
+                    stopped = true;
+                    return Task.CompletedTask;
+                });
+                if (stopped || attempts != 1) throw new InvalidOperationException(profile + " did not wait for the revoke result");
+                // The control API returns false when the pipe is broken or the response times out.
+                reply.SetResult(acknowledged);
+                await revocation;
+                if (stopped != (!acknowledged && profile != "analysis"))
+                    throw new InvalidOperationException(profile + " had an unexpected chat runtime shutdown after revocation");
+                checks += 2;
+            }
+        }
+        Console.WriteLine($"PASS Engineering revocation keeps Analysis chat alive and stops privileged runtimes on control failure ({checks} checks)");
         return checks;
     }
 }

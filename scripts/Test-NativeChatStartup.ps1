@@ -153,6 +153,19 @@ try{
   Check ($largeLeft.VerticalOffset -eq 38 -and $largeRight.VerticalOffset -eq 38 -and $rowPaint.Children[0].Brush.Color.ToString() -eq '#FFFDECEF' -and $rowPaint.Children[1].Geometry.Bounds.Top -eq 38) 'large source diff navigation keeps alternating row colors and offsets aligned'
  } finally { $diffWindow.Close() }
  Make-Control
+ $projectType=$assembly.GetType('TwinCatAssistant.Native.NativeProjectIdentity')
+ $editorType=$assembly.GetType('TwinCatAssistant.Native.ActiveEditorIdentity')
+ $capturedProject=[Activator]::CreateInstance($projectType,@([int]$PID,'C:\Synthetic\Fixture.sln','C:\Synthetic\Fixture.plcproj','C:\Synthetic\Fixture.tsproj'))
+ $editorSnapshot=[Activator]::CreateInstance($assembly.GetType('TwinCatAssistant.Native.ActiveEditorSnapshot'))
+ $editorSnapshot.ObjectName='MAIN';$editorSnapshot.Declaration='PROGRAM MAIN';$editorSnapshot.Implementation='bRun := TRUE;'
+ $editorSnapshot.Identity=[Activator]::CreateInstance($editorType,@($capturedProject,'MAIN.TcPOU','TIPC^PLC^MAIN'))
+ Invoke-Private 'RenderProjectContext' @($capturedProject,$null)
+ Invoke-Private 'RenderContext' @($editorSnapshot,$null)
+ Check ((Field '_chatProject').TwinCatProjectFile -ceq $capturedProject.TwinCatProjectFile) 'rendering the ST editor snapshot carries its owning TwinCAT project into chat'
+ $editorSnapshot.Identity=[Activator]::CreateInstance($editorType,@([int]$PID,$capturedProject.SolutionFile,$capturedProject.ProjectFile,'MAIN.TcPOU','TIPC^PLC^MAIN'))
+ Invoke-Private 'RenderContext' @($editorSnapshot,$null)
+ Check ([object]::ReferenceEquals((Field '_chatProject'),$capturedProject)) 'a same-project ST snapshot without owner metadata keeps the captured chat project'
+ Invoke-Private 'RenderProjectContext' @($null,$null)
  $chatNavigationUrl=$control.GetType().GetMethod('ChatNavigationUrl',[Reflection.BindingFlags]'Static,NonPublic')
  $testOrigin=[Uri]'http://127.0.0.1:3123/'
  Put '_origin' $testOrigin

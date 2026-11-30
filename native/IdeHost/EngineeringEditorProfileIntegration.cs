@@ -19,6 +19,7 @@ namespace TwinCatAssistant.Native
         private long _editorGeneration, _editorSelectionEpoch, _editorDocumentGeneration;
         private string _editorDocument;
         private NativeChatSession _editorOwner;
+        private string _editorOwnerProfile;
         private Task _editorRevocation = Task.CompletedTask;
         private bool _editorToggleRequested;
         private DateTime _analysisRetryUtc;
@@ -190,6 +191,8 @@ namespace TwinCatAssistant.Native
             _engineeringEditorChanging = true;
             var generation = ++_editorGeneration;
             _editorChat = chat; _editorWorkspace = workspace; _editorBinding = binding.SessionId; _editorOwner = runtime;
+            // Revocation can run while the broker is still binding.
+            _editorOwnerProfile = profile;
             _editorSelectionEpoch = selectedEpoch; _editorDocument = selectedDocument; _editorDocumentGeneration = selectedDocumentGeneration;
             var submitted = false;
             EngineeringHostTransport transport = null;
@@ -232,7 +235,7 @@ namespace TwinCatAssistant.Native
             }
             catch
             {
-                RevokeEngineeringEditor();
+                if (generation == _editorGeneration) RevokeEngineeringEditor();
                 if (submitted) await _editorRevocation;
                 if (analysis) _analysisRetryUtc = DateTime.UtcNow.AddSeconds(10);
                 else if (!_disposed)
@@ -256,6 +259,7 @@ namespace TwinCatAssistant.Native
             ++_editorGeneration;
             var wasActive = _engineeringEditorEnabled || _editorTransport != null || _editorOwner != null;
             var runtime = _editorOwner; _editorOwner = null;
+            var profile = _editorOwnerProfile; _editorOwnerProfile = null;
             _engineeringEditorEnabled = false;
             _activeEngineeringProfile = null;
             _debugGrant = null;
@@ -268,7 +272,7 @@ namespace TwinCatAssistant.Native
                 EngineeringEditorModeChanged?.Invoke();
                 _ = PublishEngineeringEditorRevocationAsync(chat, document);
                 if (runtime?.IsRunning == true)
-                    _editorRevocation = RevokeEditorRuntimeAsync(runtime);
+                    _editorRevocation = EngineeringEditorRevocation.RevokeAsync(profile, runtime.EditorControlAsync, runtime.StopAsync);
             }
         }
         private void CheckEngineeringEditorContext()
@@ -281,13 +285,6 @@ namespace TwinCatAssistant.Native
             if (_engineeringProjectSuspended) { RevokeEngineeringEditor(); return; }
             if (_engineeringEditorChanging && !_engineeringEditorEnabled) return;
             if (!EditorProfileIsCurrent()) RevokeEngineeringEditor();
-        }
-        private static async Task RevokeEditorRuntimeAsync(NativeChatSession runtime)
-        {
-            if (runtime?.IsRunning != true) return;
-            var id = Guid.NewGuid().ToString("D");
-            if (!await runtime.EditorControlAsync(new { kind = "editor.revoke", requestId = id }, id, "editor-revoked", CancellationToken.None))
-                await runtime.StopAsync(); // Only the runtime this pane owns; its job reaps the broker.
         }
         private async Task<bool> FinishChatProfileRequestAsync(ChatSelection selection, string profile = null)
         {

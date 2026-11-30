@@ -390,8 +390,9 @@ namespace TwinCatAssistant.Native
                 _chatActive = snapshot;
                 if (snapshot?.Identity != null)
                 {
-                    CloseProjectChatsOnChange(snapshot.Identity.ProjectIdentity);
-                    _chatProject = snapshot.Identity.ProjectIdentity;
+                    var project = snapshot.Identity.ProjectIdentity.WithKnownTwinCatProject(_chatProject);
+                    CloseProjectChatsOnChange(project);
+                    _chatProject = project;
                 }
 
                 if (_disposed)

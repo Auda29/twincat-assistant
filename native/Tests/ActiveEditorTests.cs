@@ -1,8 +1,57 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
 using System.Xml;
 using TwinCatAssistant.Native;
 
 internal static class ActiveEditorTests
 {
+    internal static async Task<int> RunWorkspaceAsync()
+    {
+        var repo = new DirectoryInfo(AppContext.BaseDirectory);
+        while (repo != null && !File.Exists(Path.Combine(repo.FullName, "src", "native-mcp.mjs"))) repo = repo.Parent;
+        if (repo == null) throw new InvalidOperationException("The native workspace regression requires the repository checkout.");
+        var fixturePath = Directory.CreateDirectory(Path.Combine(repo.FullName, "local-data",
+            "tc-editor-workspace-" + Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            var solution = Path.Combine(fixturePath, "Fixture.sln");
+            var plc = Path.Combine(fixturePath, "Fixture.plcproj");
+            var twinCat = Path.Combine(fixturePath, "Fixture.tsproj");
+            var captured = new NativeProjectIdentity(42, solution, plc, twinCat);
+            var editor = new ActiveEditorIdentity(captured, "MAIN.TcPOU", "TIPC^PLC^MAIN");
+            var publication = new ActiveEditorPublication();
+            if (!publication.TryPublish(publication.Generation, new ActiveEditorSnapshot { Identity = editor }, editor)
+                || publication.Current.Identity.ProjectIdentity.TwinCatProjectFile != twinCat)
+                throw new InvalidOperationException("The published ST snapshot lost the captured TwinCAT project.");
+
+            // RenderContext keeps the captured owner even if a same-project
+            // snapshot has no owner metadata.
+            var withoutOwner = new ActiveEditorIdentity(42, solution, plc, "MAIN.TcPOU", "TIPC^PLC^MAIN");
+            var rendered = withoutOwner.ProjectIdentity.WithKnownTwinCatProject(publication.Current.Identity.ProjectIdentity);
+            var foreign = new NativeProjectIdentity(42, solution, Path.Combine(fixturePath, "Other.plcproj"));
+            if (!ReferenceEquals(rendered, captured) || foreign.WithKnownTwinCatProject(captured).TwinCatProjectFile != null)
+                throw new InvalidOperationException("Snapshot rendering must retain the known owner for the same PLC only.");
+
+            var start = new ProcessStartInfo("node") {
+                WorkingDirectory = repo.FullName, UseShellExecute = false,
+                RedirectStandardInput = true, StandardInputEncoding = new UTF8Encoding(false), RedirectStandardError = true
+            };
+            start.ArgumentList.Add(Path.Combine(repo.FullName, "native", "Tests", "active-editor-workspace.mjs"));
+            using var child = Process.Start(start) ?? throw new InvalidOperationException("Could not start the workspace regression.");
+            await child.StandardInput.WriteAsync(JsonSerializer.Serialize(new { solution, project = plc, twincatProject = rendered.TwinCatProjectFile }));
+            child.StandardInput.Close();
+            var error = child.StandardError.ReadToEndAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            try { await child.WaitForExitAsync(timeout.Token); }
+            catch (OperationCanceledException) { child.Kill(); await child.WaitForExitAsync(); throw; }
+            if (child.ExitCode != 0) throw new InvalidOperationException("Preparing the migrated workspace after an ST snapshot failed: " + await error);
+            Console.WriteLine("PASS project capture and ST snapshot rendering retain ownership and reopen the migrated two-file workspace");
+            return 3;
+        }
+        finally { Directory.Delete(fixturePath, recursive: true); }
+    }
+
     internal static int Run()
     {
         var count = 0;

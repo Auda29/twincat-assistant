@@ -45,6 +45,11 @@ namespace TwinCatAssistant.Native
             }
         }
 
+        internal static bool AllowsOpenSourceRead(string profile, bool enabled)
+        {
+            return enabled && Allows(profile, "source.read");
+        }
+
         internal static bool AllowsApproval(string profile, string operation)
         {
             if (operation == "build.start") return profile == "editor" || profile == "debug";

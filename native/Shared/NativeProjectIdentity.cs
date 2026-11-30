@@ -17,6 +17,11 @@ namespace TwinCatAssistant.Native
                 throw new ArgumentException("An exact IDE, solution and PLC project are required.");
             IdeProcessId = processId; SolutionFile = solution; ProjectFile = project; TwinCatProjectFile = twinCatProject;
         }
+        internal NativeProjectIdentity WithKnownTwinCatProject(NativeProjectIdentity known)
+        {
+            return string.IsNullOrEmpty(TwinCatProjectFile) && Equals(known) && !string.IsNullOrEmpty(known.TwinCatProjectFile)
+                ? known : this;
+        }
         public bool Equals(NativeProjectIdentity other)
         {
             return other != null && IdeProcessId == other.IdeProcessId

@@ -42,6 +42,14 @@ namespace TwinCatAssistant.Native
 #if HOST_X86 || HOST_AMD64
             Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
 #endif
+            return Capture(expectedMoniker, null);
+        }
+
+        internal NativeActiveDocument Capture(string expectedMoniker, NativeProjectIdentity capturedProject)
+        {
+#if HOST_X86 || HOST_AMD64
+            Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
+#endif
             var solution = _dte.Solution.FullName;
             if (string.IsNullOrWhiteSpace(solution)) throw new InvalidOperationException("This IDE has no open solution.");
             var document = _dte.ActiveDocument;
@@ -53,7 +61,8 @@ namespace TwinCatAssistant.Native
                 throw new InvalidOperationException("The active document frame and TwinCAT document do not match.");
             var projectItem = document.ProjectItem;
             var item = projectItem?.Object as ITcSmTreeItem;
-            var project = projectItem?.ContainingProject?.FullName;
+            var containingProject = ContainingProject(projectItem);
+            var project = containingProject?.FullName;
             if (item == null || string.IsNullOrEmpty(project))
                 throw new InvalidOperationException("The active editor has no exact TwinCAT object binding.");
             var owner = OwnerOf(item);
@@ -76,8 +85,11 @@ namespace TwinCatAssistant.Native
             var implementation = item as ITcPlcImplementation;
             if (kind != "Property" && (implementation == null || implementation.Language != IECLANGUAGETYPES.IECLANGUAGE_ST))
                 throw new InvalidOperationException("The active implementation is not readable Structured Text.");
+            var identity = new NativeProjectIdentity(_pid, solution, project);
+            identity = identity.Equals(capturedProject) ? capturedProject
+                : ProjectIdentity(solution, project, OwningTwinCatProject(containingProject, solution));
             return new NativeActiveDocument {
-                Identity = new ActiveEditorIdentity(_pid, solution, project, moniker, item.PathName),
+                Identity = new ActiveEditorIdentity(identity, moniker, item.PathName),
                 Document = document, Item = item, Owner = owner, Members = members
             };
         }

@@ -152,15 +152,15 @@ namespace TwinCatAssistant.Native
                     var binding = new EngineeringBinding(Guid.NewGuid(), process.Id, process.StartTime.ToUniversalTime(),
                         Path.GetFullPath(project.SolutionFile), Path.GetFullPath(project.ProjectFile), epoch.ToString(CultureInfo.InvariantCulture));
                     var editor = new EngineeringEditorAccess(_engineeringRdt, _engineeringSelection, _boundDte, binding,
-                        () => !_disposed && epoch == _engineeringEpoch
-                            && _activeEngineeringProfile == "editor" && _engineeringEditorEnabled
+                        () => !_disposed && !_engineeringProjectSuspended && epoch == _engineeringEpoch
+                            && EngineeringProfileOperations.AllowsOpenSourceRead(_activeEngineeringProfile, _engineeringEditorEnabled)
                             && _engineering != null && binding.Same(_engineering.Binding), _engineeringGetService);
                     var navigation = new EngineeringDiagnosticNavigation(_boundDte, binding,
                         () => !_disposed && !_engineeringProjectSuspended && epoch == _engineeringEpoch
                             && _engineering != null && binding.Same(_engineering.Binding), ConsumeEngineeringNavigationClick);
                     var sections = new EngineeringSectionEditorAccess(_engineeringRdt, _engineeringSelection, _boundDte, binding,
                         () => !_disposed && !_engineeringProjectSuspended && epoch == _engineeringEpoch
-                            && _activeEngineeringProfile == "editor" && _engineeringEditorEnabled
+                            && EngineeringProfileOperations.AllowsOpenSourceRead(_activeEngineeringProfile, _engineeringEditorEnabled)
                             && _engineering != null && binding.Same(_engineering.Binding), _engineeringGetService);
                     _engineeringSections = sections;
                     _engineering = new EngineeringProviderSession(assembly, _boundDte, _engineeringDirty, binding,

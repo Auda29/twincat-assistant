@@ -22,6 +22,7 @@ foreach (var (name, evidence, expected) in cases)
     Console.WriteLine("PASS " + name);
 }
 var activeCases = ActiveEditorTests.Run();
+var workspaceCases = await ActiveEditorTests.RunWorkspaceAsync();
 var chatCases = ChatConnectionTests.Run();
 var bindingCases = ChatBindingTests.Run();
 var viewStateCases = ProjectChatViewStateTests.Run();
@@ -31,5 +32,6 @@ var engineeringCases = EngineeringAuthorizationTests.Run();
 var diffCases = SourceDiffTests.Run();
 var profileCases = ChatProfileRequestTests.Run();
 var profileOperationCases = EngineeringProfileOperationTests.Run();
+var revocationCases = await EngineeringProfileOperationTests.RunRevocationAsync();
 var dirtyStateCases = OperatingSystem.IsWindows() ? EngineeringDirtyStateProbe.Run() : 0;
-Console.WriteLine($"{cases.Length + activeCases + chatCases + bindingCases + viewStateCases + hostCases + languageCases + engineeringCases + diffCases + profileCases + profileOperationCases + dirtyStateCases} native policy/context/chat regressions passed (not live IDE/editor acceptance).");
+Console.WriteLine($"{cases.Length + activeCases + workspaceCases + chatCases + bindingCases + viewStateCases + hostCases + languageCases + engineeringCases + diffCases + profileCases + profileOperationCases + revocationCases + dirtyStateCases} native policy/context/chat regressions passed (not live IDE/editor acceptance).");
