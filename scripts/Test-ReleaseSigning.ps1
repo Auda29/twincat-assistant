@@ -39,6 +39,43 @@ function Write-FixtureManifest([string]$Package) {
     } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $Package 'application-manifest.json') -Encoding UTF8
 }
 
+function Test-InstallerCleanupFailure([string]$PackageDirectory) {
+    $cleanupOutput = Join-Path $work 'cleanup failure output'
+    $fixtureLock = @{ Path = $null; Handle = $null }
+    $priorTemp = $env:TMP
+
+    function New-Item {
+        param([string]$ItemType, [string]$Path)
+
+        $item = Microsoft.PowerShell.Management\New-Item @PSBoundParameters
+        if ($item.Name -cmatch '^tc-installer-build-[a-f0-9]{32}$') {
+            # Allow the payload archive to read the marker while blocking its deletion.
+            $fixtureLock.Path = Join-Path $item.FullName 'cleanup.lock'
+            [IO.File]::WriteAllText($fixtureLock.Path, 'Installer cleanup fixture')
+            $fixtureLock.Handle = [IO.File]::Open($fixtureLock.Path, 'Open', 'Read', 'Read')
+        }
+        $item
+    }
+
+    try {
+        $env:TMP = $work
+        try {
+            $null = & "$PSScriptRoot/Build-WindowsInstaller.ps1" -PackageDirectory $PackageDirectory -OutputDirectory $cleanupOutput
+            throw 'Installer build succeeded with a locked staging file.'
+        } catch {
+            if ($_.Exception -isnot [IO.IOException] -or ($_.Exception.HResult -band 0xffff) -ne 32 -or
+                $_.TargetObject.FullName -ne $fixtureLock.Path) { throw }
+        }
+        if (@(Get-ChildItem -LiteralPath $cleanupOutput -Force).Count) {
+            throw 'Installer cleanup failure left a final installer or pending file in the output directory.'
+        }
+    } finally {
+        $env:TMP = $priorTemp
+        if ($fixtureLock.Handle) { $fixtureLock.Handle.Dispose() }
+    }
+    Write-Host 'PASS locked staging file fails installer cleanup without leaving output files.'
+}
+
 function Test-TimestampBinding($Certificate) {
     Add-Type -AssemblyName System.Security
     $content = [Security.Cryptography.Pkcs.ContentInfo]::new([Text.Encoding]::ASCII.GetBytes('Timestamp binding fixture'))
@@ -274,6 +311,7 @@ try {
     $vsix = Join-Path $package 'host/x86/extension.vsixmanifest'
     Copy-Item -LiteralPath (Join-Path $repo 'native/IdeHost/X86/source.extension.vsixmanifest') -Destination $vsix
     Write-FixtureManifest $package
+    Test-InstallerCleanupFailure $package
     $output = Join-Path $work 'installer output'
     Refuses { & "$PSScriptRoot/Build-WindowsInstaller.ps1" -PackageDirectory $package -OutputDirectory $output -RequireSigning } 'signing mode is None'
     if (@(Get-ChildItem -LiteralPath $output -Force).Count) { throw 'Required signing failure left a release file.' }

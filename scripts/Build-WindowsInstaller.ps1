@@ -23,6 +23,7 @@ $output = Join-Path $OutputDirectory "TwinCAT-Assistant-$($m.version)-$($m.archi
 if (Test-Path -LiteralPath $output) { throw 'Refusing to overwrite installer.' }
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('tc-installer-build-' + [guid]::NewGuid().ToString('N'))
 $zip = $null
+$pendingOutput = $null
 try {
  New-Item -ItemType Directory -Path $temp | Out-Null
  $stagedPackage = Join-Path $temp 'package'
@@ -52,6 +53,19 @@ try {
  & $compiler /nologo /target:winexe "/win32icon:$PSScriptRoot/installer/assets/setup.ico" "/win32manifest:$PSScriptRoot/installer/Bootstrap.manifest" "/out:$stagedOutput" "/resource:$zip,payload.zip" "/resource:$info,setup-info.json" "/resource:$PSScriptRoot/installer/assets/setup.ico,setup.ico" /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll (Join-Path $PSScriptRoot 'installer/Bootstrap.cs') $assemblyInfo
  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $stagedOutput)) { throw 'Installer compilation failed.' }
  $null = & "$PSScriptRoot/Sign-ReleaseArtifact.ps1" @signing -Path $stagedOutput
- [IO.File]::Move($stagedOutput, $output)
+ $pendingOutput = Join-Path $OutputDirectory ('.' + [IO.Path]::GetFileName($output) + '.' + [guid]::NewGuid().ToString('N') + '.tmp')
+ [IO.File]::Move($stagedOutput, $pendingOutput)
+ Remove-Item -LiteralPath $zip -Force
+ $zip = $null
+ Remove-Item -LiteralPath $temp -Recurse -Force
+ $temp = $null
+ [IO.File]::Move($pendingOutput, $output)
+ $pendingOutput = $null
  Get-Item -LiteralPath $output
-} finally { if ($zip -and (Test-Path -LiteralPath $zip)) { Remove-Item -LiteralPath $zip -Force }; if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force } }
+} finally {
+ # Attempt every remaining cleanup without replacing the build error.
+ foreach ($file in @($pendingOutput, $zip)) {
+  try { if ($file) { Remove-Item -LiteralPath $file -Force -ErrorAction Stop } } catch {}
+ }
+ try { if ($temp) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction Stop } } catch {}
+}
