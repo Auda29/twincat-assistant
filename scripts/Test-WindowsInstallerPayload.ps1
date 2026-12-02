@@ -3,6 +3,7 @@ param(
     [switch]$RequireSigned,
     [string]$ExpectedThumbprint,
     [string]$SigningConfig,
+    [string]$SignatureReportPath,
     [switch]$PassThru
 )
 $ErrorActionPreference = 'Stop'
@@ -63,20 +64,24 @@ try {
     $parameters[0] = $stream; $parameters[1] = [string]$extracted
     try { $null = $extract.Invoke($null, $parameters) } finally { $stream.Dispose() }
     . (Join-Path $PSScriptRoot 'installer/PackageContract.ps1')
-    $actual = Test-ApplicationPackage (Join-Path $extracted 'package')
+    $package = Join-Path $extracted 'package'
+    $actual = Test-ApplicationPackage $package
     if ($actual.version -cne $manifest.version -or $actual.files.Count -ne $manifest.files.Count) { throw 'Extracted package identity changed.' }
-    $binaries = @($packageBinaries | ForEach-Object { Join-Path (Join-Path $extracted 'package') $_ })
+    $binaries = @($packageBinaries | ForEach-Object { Join-Path $package $_ })
     foreach ($file in $binaries) { Assert-ReleaseVersionInfo $file }
+    $providers = @(Get-PackagedEngineeringProviders $package)
     if ($RequireSigned) {
         $stagedScripts = @($installerScripts | ForEach-Object { Join-Path $extracted $_ })
-        $provider = Join-Path (Join-Path $extracted 'package') $engineeringProvider
-        $signedPaths = $binaries + $stagedScripts
-        if (Test-Path -LiteralPath $provider -PathType Leaf) { $signedPaths += $provider }
+        $signedPaths = $binaries + $stagedScripts + $providers
         $signatures += & "$PSScriptRoot/Sign-ReleaseArtifact.ps1" @verify -Path $signedPaths
     }
+    Assert-IdenticalEngineeringProviders $providers
     Write-Host "Installer payload verified: version $($manifest.version), $($manifest.files.Count) application files, all sizes and SHA256 hashes match. Actual EXE extraction and extracted manifest verification passed. Installer Main/Run was not executed."
 } finally {
     if ([IO.Path]::GetFullPath((Split-Path $extracted -Parent)) -cne $tempParent -or (Split-Path $extracted -Leaf) -cnotmatch '^tc-installer-extraction-[a-f0-9]{32}$') { throw 'Unexpected extraction cleanup path.' }
     if (Test-Path -LiteralPath $extracted) { Remove-Item -LiteralPath $extracted -Recurse -Force }
+}
+if ($SignatureReportPath) {
+    ConvertTo-Json -InputObject $signatures -Depth 4 -Compress | Set-Content -LiteralPath $SignatureReportPath -Encoding UTF8
 }
 if ($PassThru) { $signatures }

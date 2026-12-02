@@ -11,6 +11,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. "$PSScriptRoot/ReleaseSigningConfig.ps1"
+. "$PSScriptRoot/ReleaseTimestamp.ps1"
 
 function Find-SignTool {
     if ($config['SignToolPath']) {
@@ -77,22 +79,6 @@ function Read-EmbeddedSignature([string]$File) {
     } finally { $reader.Dispose() }
 }
 
-function Read-DerValue([byte[]]$Data, [ref]$Offset, [int]$Tag, [int]$Limit) {
-    $start = [int]$Offset.Value
-    if ($start + 2 -gt $Limit -or $Data[$start] -ne $Tag) { throw 'Malformed Authenticode digest data.' }
-    $length = [long]$Data[$start + 1]
-    $start += 2
-    if ($length -ge 128) {
-        $lengthBytes = $length -band 127
-        if ($lengthBytes -notin 1..4 -or $start + $lengthBytes -gt $Limit) { throw 'Malformed Authenticode digest length.' }
-        $length = 0
-        for ($i = 0; $i -lt $lengthBytes; $i++) { $length = ($length -shl 8) + $Data[$start++] }
-    }
-    if ($start + $length -gt $Limit) { throw 'Truncated Authenticode digest data.' }
-    $Offset.Value = [int]($start + $length)
-    @{ Start=$start; End=$Offset.Value; Length=[int]$length }
-}
-
 function Assert-Sha256FileDigest($ContentInfo) {
     if ($ContentInfo.ContentType.Value -ne '1.3.6.1.4.1.311.2.1.4') { throw 'Expected Authenticode indirect data.' }
     $data = $ContentInfo.Content
@@ -142,33 +128,16 @@ function Assert-Signature([string]$File) {
     if (@($attributes | Where-Object { $_.Oid.Value -eq '1.3.6.1.4.1.311.2.4.1' }).Count) {
         throw "Nested Authenticode signatures are unsupported: $File"
     }
-    if (!$signature.TimeStamperCertificate -or
-        @($attributes | Where-Object { $_.Oid.Value -eq '1.3.6.1.4.1.311.3.3.1' }).Count -ne 1) {
-        throw "RFC 3161 timestamp required: $File"
-    }
+    Assert-Rfc3161Timestamp $cms.SignerInfos[0] $signature.TimeStamperCertificate $File
     if ($signTool -and !$AllowUntrustedRootForTests) {
         Invoke-SigningTool $signTool @('verify','/pa','/tw',$File)
     }
     $signature
 }
 
-$config = @{}
 $configuredPath = if ($PSBoundParameters.ContainsKey('SigningConfig')) { $SigningConfig } else { $env:TWINCAT_ASSISTANT_SIGNING_CONFIG }
-if ($configuredPath) {
-    try {
-        $rawConfig = Get-Content -LiteralPath $configuredPath -Raw
-        $parsed = $rawConfig | ConvertFrom-Json
-    }
-    catch { throw 'Signing configuration could not be read as JSON.' }
-    if ($parsed -isnot [pscustomobject] -or $rawConfig -notmatch '^\s*\{') { throw 'Signing configuration must be a JSON object.' }
-    foreach ($property in $parsed.PSObject.Properties) { $config[$property.Name] = $property.Value }
-    if ($config.ContainsKey('AllowUntrustedRootForTests')) { throw 'Test-only signature settings are forbidden in signing configuration.' }
-    if ($config['Mode'] -isnot [string] -or $config['Mode'] -notin @('None','CertStore','AzureArtifactSigning','ExternalCommand')) { throw 'Unknown signing configuration mode.' }
-    if ($Mode -and $Mode -ine $config['Mode']) { throw 'Explicit signing mode differs from the configuration.' }
-    $Mode = $config['Mode']
-}
-if (!$Mode) { $Mode = 'None' }
-$Mode = @('None','CertStore','AzureArtifactSigning','ExternalCommand') | Where-Object { $_ -ieq $Mode }
+$config = Read-ReleaseSigningConfig $configuredPath $Mode
+$Mode = $config['Mode']
 if ($Mode -eq 'None' -and $RequireSigning) { throw 'Signing is required but the signing mode is None.' }
 if (!$ExpectedThumbprint) { $ExpectedThumbprint = $config['ExpectedThumbprint'] }
 if (!$ExpectedThumbprint -and $Mode -eq 'CertStore') { $ExpectedThumbprint = $config['CertificateThumbprint'] }
@@ -202,15 +171,24 @@ if (!$VerifyOnly) {
             $options = @('sign','/fd','SHA256','/tr',$config['TimestampUrl'],'/td','SHA256')
             if ($Mode -eq 'CertStore') {
                 if ($config['CertificateThumbprint'] -isnot [string] -or $config['CertificateThumbprint'] -notmatch '^[a-fA-F0-9]{40}$') { throw 'A certificate store thumbprint is required.' }
+                $options += @('/sha1',$config['CertificateThumbprint'])
                 if ($config['StoreName']) { $options += @('/s',$config['StoreName']) }
                 if ($config['MachineStore'] -is [bool] -and $config['MachineStore']) { $options += '/sm' }
                 elseif ($config.ContainsKey('MachineStore') -and $config['MachineStore'] -isnot [bool]) { throw 'MachineStore must be a JSON boolean.' }
             } else {
+                foreach ($name in @('DlibPath','MetadataPath')) {
+                    if ($config[$name] -isnot [string] -or [string]::IsNullOrWhiteSpace($config[$name])) {
+                        throw "AzureArtifactSigning $name must be a non-empty string."
+                    }
+                }
                 $options += @('/dlib', (Get-Item -LiteralPath $config['DlibPath']).FullName, '/dmdf', (Get-Item -LiteralPath $config['MetadataPath']).FullName)
             }
             foreach ($file in $files) { Invoke-SigningTool $signTool ($options + $file) }
         }
         'ExternalCommand' {
+            if ($config['Command'] -isnot [string] -or [string]::IsNullOrWhiteSpace($config['Command'])) {
+                throw 'ExternalCommand Command must be a non-empty string.'
+            }
             $command = Get-Command $config['Command'] -CommandType Application,ExternalScript
             $arguments = @()
             if ($config.ContainsKey('Arguments')) {

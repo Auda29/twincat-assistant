@@ -84,9 +84,14 @@ try {
  Step 'packaged runtime and both MCPs' { node scripts/test-built-application.mjs $app }
  Step 'installer' { & scripts/Build-WindowsInstaller.ps1 @signingOptions -PackageDirectory $app -OutputDirectory $output }
  $exe=Get-ChildItem -LiteralPath $output -Filter '*.exe'|Select-Object -First 1
- $verifyOptions = @{InstallerPath=$exe.FullName;RequireSigned=$nativeSigning.enabled;PassThru=$true}
- if ($signingOptions.SigningConfig) { $verifyOptions.SigningConfig = $signingOptions.SigningConfig }
- $payloadSignatures = @(Step 'actual EXE extraction' { & scripts/Test-WindowsInstallerPayload.ps1 @verifyOptions })
+ $signatureReport = [IO.Path]::GetTempFileName()
+ try {
+  $verifyArguments = @('-InstallerPath',$exe.FullName,'-SignatureReportPath',$signatureReport)
+  if ($nativeSigning.enabled) { $verifyArguments += '-RequireSigned' }
+  if ($signingOptions.SigningConfig) { $verifyArguments += @('-SigningConfig',$signingOptions.SigningConfig) }
+  Step 'actual EXE extraction' { & powershell.exe -NoProfile -NonInteractive -File scripts/Test-WindowsInstallerPayload.ps1 @verifyArguments }
+  $payloadSignatures = Get-Content -LiteralPath $signatureReport -Raw | ConvertFrom-Json
+ } finally { Remove-Item -LiteralPath $signatureReport -Force }
  $signing = @{
   enabled=$nativeSigning.enabled;mode=$nativeSigning.mode
   signerSubject=$null;signerThumbprint=$null;timestampAuthority=$null;signedArtifactsCount=0
@@ -95,7 +100,7 @@ try {
   foreach ($property in @('signerSubject','signerThumbprint','timestampAuthority')) {
    $signing[$property] = ((@($nativeSigning) + $payloadSignatures) | ForEach-Object { $_.$property } | Sort-Object -Unique) -join '; '
   }
-  $signing.signedArtifactsCount = @($payloadSignatures | ForEach-Object { $_.signedFiles }).Count + ($builtIdeHosts.Count - 1) * $ideHostBinaries.Count
+  $signing.signedArtifactsCount = @($payloadSignatures | ForEach-Object { $_.signedFiles }).Count
  }
  $source=(& git rev-parse HEAD).Trim()
  if((& git status --porcelain --untracked-files=no)){throw 'Tracked source changed during release build'}

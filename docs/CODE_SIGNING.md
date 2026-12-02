@@ -16,6 +16,9 @@ builder defaults to unsigned `None` mode for local builds.
 The hook requires a trusted embedded Authenticode signature with a SHA-256
 file digest, SHA-256 signer digest and a valid RFC 3161 timestamp. It also
 runs SignTool verification when the Windows SDK tool is available.
+The timestamp token must use a SHA-256, SHA-384 or SHA-512 message imprint
+that matches the primary signature. Legacy Authenticode countersignatures
+cause verification to fail.
 `ExpectedThumbprint` pins a certificate and `ExpectedSubject` pins the exact
 certificate subject. Use a subject for providers with short-lived rotating
 certificates. CertStore defaults to pinning the selected certificate.
@@ -42,7 +45,13 @@ authority, and the number of signed artifacts.
    - `NativeProfile.ps1`
    - `Get-AssistantHostInventory.ps1`
 
-2. **After linking.** Sign `TwinCAT-Assistant-<version>-x64-setup.exe` after
+2. **Before compiling setup.** When signing is enabled, verify the signatures
+   of the staged application binaries. Packages that include Engineering must
+   contain byte-identical copies of `TwinCatMcp.Engineering.Host.dll` in
+   `runtime/mcp/engineering/native/host` and `host/x86`. Both copies count toward
+   the signed artifact total.
+
+3. **After linking.** Sign `TwinCAT-Assistant-<version>-x64-setup.exe` after
    the compiler embeds the payload ZIP. Reopen the finished EXE to verify
    the payload, PE metadata and required signatures. Generate `SHA256.txt`
    from the final EXE and release provenance.
@@ -60,6 +69,10 @@ the installer.
 ~~~powershell
 .\scripts\Test-WindowsInstallerPayload.ps1 -InstallerPath $setup -RequireSigned
 ~~~
+
+Pass `-SignatureReportPath` to save a JSON summary of the verified signatures.
+The release builder runs the verifier in a separate PowerShell process so it
+can read and checksum setup after the verifier has released the file.
 
 ## Provider configuration
 

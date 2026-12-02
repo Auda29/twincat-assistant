@@ -8,8 +8,11 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/installer/HostTransaction.ps1"
 . "$PSScriptRoot/ReleaseArtifactInventory.ps1"
+. "$PSScriptRoot/ReleaseSigningConfig.ps1"
 $signing = @{RequireSigning=$RequireSigning}
-if ($SigningConfig) { $signing.SigningConfig = $SigningConfig }
+if ($PSBoundParameters.ContainsKey('SigningConfig')) { $signing.SigningConfig = $SigningConfig }
+$configuredPath = if ($signing.ContainsKey('SigningConfig')) { $SigningConfig } else { $env:TWINCAT_ASSISTANT_SIGNING_CONFIG }
+$config = Read-ReleaseSigningConfig $configuredPath
 $m = Test-ApplicationPackage $PackageDirectory
 $null = Assert-HostPayload $PackageDirectory
 if (-not [IO.Path]::IsPathRooted($OutputDirectory)) { throw 'OutputDirectory must be absolute.' }
@@ -22,8 +25,15 @@ $temp = Join-Path ([IO.Path]::GetTempPath()) ('tc-installer-build-' + [guid]::Ne
 $zip = $null
 try {
  New-Item -ItemType Directory -Path $temp | Out-Null
- Copy-Item -LiteralPath $PackageDirectory -Destination (Join-Path $temp 'package') -Recurse
- $null = Test-ApplicationPackage (Join-Path $temp 'package')
+ $stagedPackage = Join-Path $temp 'package'
+ Copy-Item -LiteralPath $PackageDirectory -Destination $stagedPackage -Recurse
+ $null = Test-ApplicationPackage $stagedPackage
+ $providers = @(Get-PackagedEngineeringProviders $stagedPackage)
+ if ($RequireSigning -or $config['Mode'] -ne 'None') {
+  $binaries = @($packageBinaries | ForEach-Object { Join-Path $stagedPackage $_ }) + $providers
+  $null = & "$PSScriptRoot/Sign-ReleaseArtifact.ps1" @signing -Path $binaries -VerifyOnly
+ }
+ Assert-IdenticalEngineeringProviders $providers
  foreach ($name in $installerScripts) {
   $source = if ($name -eq 'Get-AssistantHostInventory.ps1') { $name } else { "installer/$name" }
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot $source) -Destination $temp
