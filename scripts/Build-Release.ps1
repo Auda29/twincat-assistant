@@ -1,9 +1,17 @@
-param([Parameter(Mandatory)][string]$DotNetRoot,[string]$BuildDirectory)
+param(
+ [Parameter(Mandatory)][string]$DotNetRoot,
+ [string]$BuildDirectory,
+ [string]$SigningConfig,
+ [switch]$RequireSigning
+)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 Push-Location $root
 $previousDotNetRoot=$env:DOTNET_ROOT
 try {
+ . "$PSScriptRoot/ReleaseArtifactInventory.ps1"
+ $signingOptions = @{RequireSigning=$RequireSigning}
+ if ($SigningConfig) { $signingOptions.SigningConfig = (Resolve-Path -LiteralPath $SigningConfig).Path }
  if($env:TWINCAT_ASSISTANT_TEST_CONFIG){throw 'Release builds refuse inherited host-test overrides'}
  $lock=Get-Content upstream/knowledge-lock.json -Raw|ConvertFrom-Json
  if($lock.developmentOnly){throw 'Knowledge pin is a private development candidate. Public release requires a reviewed upstream release/artifact pin; use the explicit candidate input builder for development.'}
@@ -29,7 +37,15 @@ try {
  Step 'build tools' { npm ci --prefix tools --no-audit --no-fund }
  Step 'reference runtime dependencies' { npm ci --prefix upstream --no-audit --no-fund }
  Step 'source runtime' { node scripts/build-source-runtime.mjs }
- Step 'native build' { & scripts/Build-Native.ps1 -DotNetRoot $DotNetRoot -Architecture X86 }
+ $architecture = 'X86'
+ Step 'native build' { & scripts/Build-Native.ps1 -DotNetRoot $DotNetRoot -Architecture $architecture }
+ $nativeFiles = @($windowsHostBinaries | ForEach-Object { Join-Path $root "native/WindowsHost/bin/Release/net8.0-windows/$_" })
+ $builtIdeHosts = if ($architecture -eq 'Both') { @('X86','Amd64') } else { @($architecture) }
+ foreach ($hostArchitecture in $builtIdeHosts) {
+  $nativeFiles += @($ideHostBinaries | ForEach-Object { Join-Path $root "native/IdeHost/$hostArchitecture/bin/Release/net472/$_" })
+ }
+ $nativeSigning = & scripts/Sign-ReleaseArtifact.ps1 @signingOptions -Path $nativeFiles
+ if ($nativeSigning.enabled) { $taskCompletedSteps.Add('native Authenticode signing') }
  Step 'operator regression suite' { node --test --test-concurrency=1 tests/*.test.mjs }
  Step 'native chat startup' { node scripts/test-native-chat-startup.mjs }
  Step 'installer recovery and data preservation' { & powershell.exe -NoProfile -File scripts/Test-InstallerFixture.ps1 }
@@ -58,7 +74,7 @@ try {
  $license=(Resolve-Path ('upstream/permissions/knowledge-'+$lock.version+'.txt')).Path
  $licenseSha=(Get-FileHash -LiteralPath $license -Algorithm SHA256).Hash.ToLowerInvariant()
  $env:DOTNET_ROOT=[IO.Path]::GetFullPath($DotNetRoot)
- Step 'reproducible MCP and license inputs' { & scripts/Build-ApplicationInputs.ps1 -Component All -EngineeringCheckout $engineering -EngineeringArtifacts $engineeringArtifacts -KnowledgeArtifacts $knowledge -KnowledgeLicense $license -KnowledgeLicenseSha256 $licenseSha -OutputRoot $inputRoot }
+ Step 'reproducible MCP and license inputs' { & scripts/Build-ApplicationInputs.ps1 @signingOptions -Component All -EngineeringCheckout $engineering -EngineeringArtifacts $engineeringArtifacts -KnowledgeArtifacts $knowledge -KnowledgeLicense $license -KnowledgeLicenseSha256 $licenseSha -OutputRoot $inputRoot }
  Step 'Engineering owned child' { & powershell.exe -NoProfile -File scripts/Test-EngineeringMcpChild.ps1 -EngineeringInput (Join-Path $inputRoot 'engineering') }
  Step 'Engineering profile brokers' { node scripts/test-packaged-profile-brokers.mjs (Join-Path $inputRoot 'engineering') $engineeringArtifacts }
  $env:TC_KNOWLEDGE_INPUT=(Resolve-Path (Join-Path $inputRoot 'knowledge')).Path
@@ -66,14 +82,26 @@ try {
  $app=Join-Path $BuildDirectory 'release-application'
  Step 'application package' { node scripts/build-application-package.mjs $app $inputRoot }
  Step 'packaged runtime and both MCPs' { node scripts/test-built-application.mjs $app }
- Step 'installer' { & scripts/Build-WindowsInstaller.ps1 -PackageDirectory $app -OutputDirectory $output }
+ Step 'installer' { & scripts/Build-WindowsInstaller.ps1 @signingOptions -PackageDirectory $app -OutputDirectory $output }
  $exe=Get-ChildItem -LiteralPath $output -Filter '*.exe'|Select-Object -First 1
- Step 'actual EXE extraction' { & powershell.exe -NoProfile -File scripts/Test-WindowsInstallerPayload.ps1 -InstallerPath $exe.FullName }
+ $verifyOptions = @{InstallerPath=$exe.FullName;RequireSigned=$nativeSigning.enabled;PassThru=$true}
+ if ($signingOptions.SigningConfig) { $verifyOptions.SigningConfig = $signingOptions.SigningConfig }
+ $payloadSignatures = @(Step 'actual EXE extraction' { & scripts/Test-WindowsInstallerPayload.ps1 @verifyOptions })
+ $signing = @{
+  enabled=$nativeSigning.enabled;mode=$nativeSigning.mode
+  signerSubject=$null;signerThumbprint=$null;timestampAuthority=$null;signedArtifactsCount=0
+ }
+ if ($nativeSigning.enabled) {
+  foreach ($property in @('signerSubject','signerThumbprint','timestampAuthority')) {
+   $signing[$property] = ((@($nativeSigning) + $payloadSignatures) | ForEach-Object { $_.$property } | Sort-Object -Unique) -join '; '
+  }
+  $signing.signedArtifactsCount = @($payloadSignatures | ForEach-Object { $_.signedFiles }).Count + ($builtIdeHosts.Count - 1) * $ideHostBinaries.Count
+ }
  $source=(& git rev-parse HEAD).Trim()
  if((& git status --porcelain --untracked-files=no)){throw 'Tracked source changed during release build'}
  $provenance=Join-Path $output 'BUILD_PROVENANCE.json'
  $taskBuildKind=if($env:GITHUB_RUN_ID){'trusted-windows-source-build'}else{'local-windows-source-build'}
- @{version=$version;sourceCommit=$source;runId=$env:GITHUB_RUN_ID;buildKind=$taskBuildKind;checks=@($taskCompletedSteps);manifestSha256=(Get-FileHash (Join-Path $app 'application-manifest.json')).Hash.ToLowerInvariant();realHostInstallation=$false;realProviderLogin=$false}|ConvertTo-Json -Depth 4|Set-Content -LiteralPath $provenance -Encoding UTF8
+ @{version=$version;sourceCommit=$source;runId=$env:GITHUB_RUN_ID;buildKind=$taskBuildKind;checks=@($taskCompletedSteps);manifestSha256=(Get-FileHash (Join-Path $app 'application-manifest.json')).Hash.ToLowerInvariant();realHostInstallation=$false;realProviderLogin=$false;signing=$signing}|ConvertTo-Json -Depth 4|Set-Content -LiteralPath $provenance -Encoding UTF8
  @($exe.FullName,$provenance)|ForEach-Object{(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant()+'  '+[IO.Path]::GetFileName($_)}|Set-Content (Join-Path $output 'SHA256.txt') -Encoding ASCII
  Write-Host "Release candidate: $output"
 }finally{$env:DOTNET_ROOT=$previousDotNetRoot;Pop-Location}

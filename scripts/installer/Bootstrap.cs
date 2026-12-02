@@ -7,12 +7,40 @@ using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
 
 class Bootstrap {
  [DllImport("kernel32.dll")] static extern bool AttachConsole(int processId);
+ [StructLayout(LayoutKind.Sequential)]
+ struct SecurityAttributes {
+  internal int Length;
+  internal IntPtr Descriptor;
+  internal int InheritHandle;
+ }
+ [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+ static extern bool CreateDirectory(string path, ref SecurityAttributes attributes);
+ internal static void CreatePrivateExtractionDirectory(string path) {
+  NoRedirects(Path.GetDirectoryName(path));
+  var acl = new DirectorySecurity();
+  acl.SetAccessRuleProtection(true, false);
+  using (var identity = WindowsIdentity.GetCurrent()) {
+   foreach (var sid in new[] { new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+    new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), identity.User }) {
+    acl.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
+     InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+   }
+  }
+  byte[] descriptor = acl.GetSecurityDescriptorBinaryForm();
+  var pinned = GCHandle.Alloc(descriptor, GCHandleType.Pinned);
+  try {
+   var attributes = new SecurityAttributes { Length = Marshal.SizeOf(typeof(SecurityAttributes)), Descriptor = pinned.AddrOfPinnedObject() };
+   if (!CreateDirectory(path, ref attributes)) throw new Win32Exception(Marshal.GetLastWin32Error());
+  } finally { pinned.Free(); }
+ }
  internal static string Quote(string s) {
   var b = new StringBuilder("\""); int slash = 0;
   foreach (char c in s) { if (c == '\\') { slash++; continue; } if (c == '"') { b.Append('\\', slash * 2 + 1); b.Append(c); } else { b.Append('\\', slash); b.Append(c); } slash = 0; }
@@ -99,8 +127,11 @@ class Bootstrap {
  // Wizard and command line share the existing package/host transaction.
  internal static int Run(string[] args, Action<string> report) {
   string dir = Path.Combine(Path.GetTempPath(), "twincat-installer-" + Guid.NewGuid().ToString("N"));
+  bool created = false;
   try {
    report("Anwendungspaket wird entpackt. Das kann einige Minuten dauern ...");
+   CreatePrivateExtractionDirectory(dir);
+   created = true;
    using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip")) ExtractPayload(input, dir);
    report("Voraussetzungen und Paket werden geprueft ...");
    var arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + Quote(Path.Combine(dir, "Invoke-Installer.ps1"));
@@ -115,7 +146,7 @@ class Bootstrap {
     p.Start(); p.BeginOutputReadLine(); p.BeginErrorReadLine(); p.WaitForExit(); return p.ExitCode;
    }
   } catch (Exception e) { report(e.Message); return 1; }
-  finally { try { Directory.Delete(dir, true); } catch { report("Temporaeres Verzeichnis konnte nicht entfernt werden: " + dir); } }
+  finally { if (created) { try { Directory.Delete(dir, true); } catch { report("Temporaeres Verzeichnis konnte nicht entfernt werden: " + dir); } } }
  }
  [STAThread]
  static int Main(string[] args) {

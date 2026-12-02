@@ -1,0 +1,167 @@
+# Windows release code signing
+
+Run the release builder with Windows PowerShell 5.1. Store the signing JSON
+outside the repository and pass its path with `-SigningConfig` or
+`TWINCAT_ASSISTANT_SIGNING_CONFIG`. The explicit path takes precedence. Keep
+private keys, tokens and certificate identifiers in the signing environment.
+Use `-RequireSigning` for a signed release. Without a configuration, the
+builder defaults to unsigned `None` mode for local builds.
+
+~~~powershell
+.\scripts\Build-Release.ps1 -DotNetRoot 'C:\SDKs\dotnet8' `
+  -BuildDirectory 'D:\Builds\TwinCATAssistant' `
+  -SigningConfig 'C:\ReleaseConfig\signing.json' -RequireSigning
+~~~
+
+The hook requires a trusted embedded Authenticode signature with a SHA-256
+file digest, SHA-256 signer digest and a valid RFC 3161 timestamp. It also
+runs SignTool verification when the Windows SDK tool is available.
+`ExpectedThumbprint` pins a certificate and `ExpectedSubject` pins the exact
+certificate subject. Use a subject for providers with short-lived rotating
+certificates. CertStore defaults to pinning the selected certificate.
+`BUILD_PROVENANCE.json` records the signing mode, verified signer and timestamp
+authority, and the number of signed artifacts.
+
+## Signing order and inventory
+
+1. **Before packaging.** Sign `WindowsHost.exe`, `WindowsHost.dll`,
+   `TwinCatAssistant.IdeHost.dll` and `en/TwinCatAssistant.IdeHost.resources.dll`
+   for the built host architecture. The release builder uses x86 for the IDE
+   host. Sign `twincat-knowledge.exe` before its version and server probes and
+   the Knowledge input manifest. Sign the locally built
+   `TwinCatMcp.Engineering.Host.dll` before writing its local SHA-256 receipt and
+   Engineering input manifest. Sign the eight staged installer scripts before
+   creating the ZIP that the bootstrap embeds.
+
+   - `Invoke-Installer.ps1`
+   - `HostTransaction.ps1`
+   - `Inspect-HostInterop.ps1`
+   - `PackageContract.ps1`
+   - `RuntimePrerequisites.ps1`
+   - `PolicyRollback.ps1`
+   - `NativeProfile.ps1`
+   - `Get-AssistantHostInventory.ps1`
+
+2. **After linking.** Sign `TwinCAT-Assistant-<version>-x64-setup.exe` after
+   the compiler embeds the payload ZIP. Reopen the finished EXE to verify
+   the payload, PE metadata and required signatures. Generate `SHA256.txt`
+   from the final EXE and release provenance.
+
+Authenticode changes the file bytes. Signing after a manifest or receipt
+has recorded a file invalidates its SHA-256 entry. The upstream Engineering ZIP
+and its receipt, Node.js (`node.exe`), Python (`python.exe` and its modules),
+OpenCode (`opencode.exe`), WebView2 libraries, and other redistributed
+dependencies retain their upstream bytes. The TwinCAT interop DLL comes from
+the target machine. Installer script signatures are written to staging copies.
+
+To recheck published bytes locally, run the payload verifier without invoking
+the installer.
+
+~~~powershell
+.\scripts\Test-WindowsInstallerPayload.ps1 -InstallerPath $setup -RequireSigned
+~~~
+
+## Provider configuration
+
+### Corporate AD CS
+
+Enroll a code-signing certificate with an available private key. Use a
+certificate chain trusted on the build and target machines and an RFC 3161
+timestamp service. Set `MachineStore` to `true` for the local machine store,
+with key access for the build account. Omit it or use `false` for the current
+user store.
+
+~~~json
+{
+  "Mode": "CertStore",
+  "CertificateThumbprint": "<40 hexadecimal digits>",
+  "StoreName": "My",
+  "MachineStore": true,
+  "TimestampUrl": "https://timestamp.example.invalid"
+}
+~~~
+
+[Microsoft SignTool reference](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)
+
+### Certum SimplySign
+
+Install SimplySign Desktop, sign in under the build account and select the
+certificate it exposes in the current user's store. Use a runner session that
+can satisfy the provider's authentication and key access requirements.
+
+~~~json
+{
+  "Mode": "CertStore",
+  "CertificateThumbprint": "<40 hexadecimal digits>",
+  "StoreName": "My",
+  "MachineStore": false,
+  "TimestampUrl": "http://time.certum.pl"
+}
+~~~
+
+[Certum SignTool guide](https://files.certum.eu/documents/manual_en/Signing_with_the_use_of_jarsigner_tool_and_signtool.pdf)
+
+### Azure Artifact Signing
+
+Install compatible x64 SignTool and Artifact Signing client tools. Supply Azure
+credentials through the runner's Azure identity and grant it access to the
+certificate profile. The metadata JSON supplied to the plugin contains
+`Endpoint`, `CodeSigningAccountName` and `CertificateProfileName`.
+
+~~~json
+{
+  "Mode": "AzureArtifactSigning",
+  "SignToolPath": "C:\\SigningTools\\x64\\signtool.exe",
+  "DlibPath": "C:\\SigningTools\\x64\\Azure.CodeSigning.Dlib.dll",
+  "MetadataPath": "C:\\ReleaseConfig\\azure-metadata.json",
+  "TimestampUrl": "http://timestamp.acs.microsoft.com",
+  "ExpectedSubject": "<exact signing certificate subject>"
+}
+~~~
+
+[Microsoft Artifact Signing integrations](https://learn.microsoft.com/en-us/azure/trusted-signing/how-to-signing-integrations)
+
+### SignPath Foundation on GitHub Actions
+
+Configure SignPath for the trusted GitHub workflow and for the exact PE and
+PowerShell artifact formats in the two passes. Provide a runner-side wrapper
+that submits each staged batch with the approved project, artifact configuration
+and signing policy. Pass GitHub run and commit information through the provider's
+trusted-build integration. Supply the API token and any required client
+certificate through protected runner credentials. The wrapper must wait for
+completion, restore the signed files to the same paths and return success only
+when all of them are present. `Arguments` are fixed positional values followed
+by the batch's absolute file paths. The hook accepts a `.ps1` wrapper or an
+`.exe` and verifies the returned files.
+
+~~~json
+{
+  "Mode": "ExternalCommand",
+  "Command": "C:\\ReleaseConfig\\Invoke-SignPath.ps1",
+  "Arguments": ["<project slug>", "<policy slug>", "<artifact configuration slug>"],
+  "ExpectedSubject": "<exact signing certificate subject>"
+}
+~~~
+
+Set `TWINCAT_ASSISTANT_SIGNING_CONFIG` in the protected GitHub build job and
+run the release command with `-RequireSigning`. For a GitHub artifact-based
+workflow, use the SignPath submit action on each signing boundary and resume
+the build with its signed output before computing the dependent hashes.
+Configure request timeouts and approvals with those boundaries in mind.
+
+[SignPath GitHub action](https://github.com/SignPath/github-action-submit-signing-request)
+and [SignPath signing requests](https://docs.signpath.io/powershell/Submit-SigningRequest)
+
+## Windows PowerShell execution policy
+
+The bootstrap retains its existing process-local `-ExecutionPolicy Bypass`
+when it starts Windows PowerShell 5.1 with `-NonInteractive`. A valid
+Authenticode chain can still trigger a publisher trust prompt under
+`AllSigned`. A non-interactive process cannot answer it and may exit before
+installer scripts report progress. Test the actual downloaded setup, the
+extracted scripts and the separate interop inspector under `AllSigned` and
+`RemoteSigned`, including publisher trust and standard-user and elevated
+execution, before changing the launch option. Group Policy continues to
+take precedence over the process preference.
+
+[Windows PowerShell 5.1 execution policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-5.1)

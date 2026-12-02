@@ -23,6 +23,15 @@ const pyHash = '4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3
 const sha = b => createHash('sha256').update(b).digest('hex');
 const exists = p => lstat(p).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; });
 const run = (exe, args, cwd, env, capture = false) => execFileSync(exe, args, { cwd, env, encoding: 'utf8', windowsHide: true, stdio: capture ? ['ignore','pipe','pipe'] : 'inherit', timeout: 600000 });
+function signArtifact(path) {
+  const config = values['signing-config'] ?? process.env.TWINCAT_ASSISTANT_SIGNING_CONFIG;
+  if (!config && !values['require-signing']) return;
+  const args = ['-NoProfile', '-NonInteractive', '-File', join(root, 'scripts/Sign-ReleaseArtifact.ps1'), '-Path', path];
+  if (config) args.push('-SigningConfig', resolve(config));
+  if (values['require-signing']) args.push('-RequireSigning');
+  // Signing providers use the build account's certificate store or CI credentials.
+  run('powershell.exe', args, root, process.env);
+}
 async function file(src, dst) { const s = await lstat(src); if (!s.isFile() || s.isSymbolicLink()) throw new Error('Required regular file: ' + src); await mkdir(dirname(dst), {recursive:true}); await cp(src,dst,{force:false,errorOnExist:true}); }
 async function tree(src, dst, { workspaceLinks = false } = {}) {
   const s=await lstat(src); if(!s.isDirectory() || s.isSymbolicLink()) throw new Error('Redirected input directory: '+src);
@@ -167,6 +176,7 @@ async function engineering(checkout, artifacts) {
     if(run(dotnet,['--version'],source,dotnetEnv,true).trim()!=='8.0.425') throw new Error('Engineering provider requires .NET SDK 8.0.425');
     run(dotnet,['build','native/Engineering.Host/TwinCatMcp.Engineering.Host.csproj','--configuration','Release','--nologo','-p:RestoreIgnoreFailedSources=true'],source,dotnetEnv);
     const dll=join(source,'native/Engineering.Host/bin/Release/net472/TwinCatMcp.Engineering.Host.dll');
+    signArtifact(dll);
     const moduleIdentity=run('powershell.exe',['-NoProfile','-NonInteractive','-Command',
       '$a=[Reflection.AssemblyName]::GetAssemblyName($env:TC_ENGINEERING_MODULE); $a.Name + "|" + $a.Version.ToString()'],source,{...env,TC_ENGINEERING_MODULE:dll},true).trim();
     if(moduleIdentity!=='TwinCatMcp.Engineering.Host|'+lock.moduleVersion) throw new Error('Engineering provider module identity mismatch');
@@ -275,7 +285,10 @@ async function knowledge(artifacts, license, licenseSha, probeOnly=false) {
     if(!probeOnly) await file(license,join(payload,'LICENSE'));
     await writeFile(join(payload,'build-provenance.json'),JSON.stringify({schemaVersion:1,revision:lock.revision,version:lock.version,developmentOnly:lock.developmentOnly===true,python:lock.python,pythonEmbedSha256:pyHash,artifacts:lock.artifacts,licenseSha256:probeOnly?null:licenseSha},null,2)+'\n');
     const csc=join(process.env.SystemRoot,'Microsoft.NET/Framework/v4.0.30319/csc.exe');
-    run(csc,['/nologo','/target:exe','/out:'+join(payload,'twincat-knowledge.exe'),join(root,'scripts/KnowledgeLauncher.cs')],scratch,env);
+    const launcher=join(payload,'twincat-knowledge.exe'), assemblyInfo=join(scratch,'AssemblyInfo.cs');
+    run('powershell.exe',['-NoProfile','-NonInteractive','-File',join(root,'scripts/Write-ReleaseAssemblyInfo.ps1'),'-Kind','Knowledge','-Version',lock.version,'-Path',assemblyInfo],scratch,env);
+    run(csc,['/nologo','/target:exe','/out:'+launcher,join(root,'scripts/KnowledgeLauncher.cs'),assemblyInfo],scratch,env);
+    signArtifact(launcher);
     const moved=join(scratch,'relocated'); await rename(payload,moved);
     await createManifest(moved,{version:lock.version,architecture:process.arch});
     const version=run(join(moved,'twincat-knowledge.exe'),['--version'],scratch,env,true).trim();
@@ -327,7 +340,7 @@ async function licenses() {
     console.log('Sourced exact Node and locked WebView2 licenses.');
   } finally { await rm(scratch,{recursive:true,force:true}); }
 }
-const {values}=parseArgs({options:{component:{type:'string'},engineering:{type:'string'},'engineering-artifacts':{type:'string'},'knowledge-artifacts':{type:'string'},'knowledge-license':{type:'string'},'knowledge-license-sha256':{type:'string'},'output-root':{type:'string'}},strict:true});
+const {values}=parseArgs({options:{component:{type:'string'},engineering:{type:'string'},'engineering-artifacts':{type:'string'},'knowledge-artifacts':{type:'string'},'knowledge-license':{type:'string'},'knowledge-license-sha256':{type:'string'},'output-root':{type:'string'},'signing-config':{type:'string'},'require-signing':{type:'boolean'}},strict:true});
 try {
   if(process.platform!=='win32' || process.arch!=='x64' || Number(process.versions.node.split('.')[0])<22) throw new Error('Build inputs with Windows x64 Node 22+');
   if(values['output-root']) { if(!isAbsolute(values['output-root']) || resolve(values['output-root'])!==values['output-root']) throw new Error('OutputRoot must be absolute and normalized'); inputRoot=values['output-root']; }

@@ -1,7 +1,20 @@
-param([Parameter(Mandatory)][string]$InstallerPath)
+param(
+    [Parameter(Mandatory)][string]$InstallerPath,
+    [switch]$RequireSigned,
+    [string]$ExpectedThumbprint,
+    [string]$SigningConfig,
+    [switch]$PassThru
+)
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/ReleaseArtifactInventory.ps1"
 Add-Type -AssemblyName System.IO.Compression
 $installer = (Resolve-Path -LiteralPath $InstallerPath).Path
+Assert-ReleaseVersionInfo $installer
+$verify = @{ VerifyOnly=$true }
+if ($SigningConfig) { $verify.SigningConfig = $SigningConfig }
+if ($ExpectedThumbprint) { $verify.ExpectedThumbprint = $ExpectedThumbprint; $RequireSigned = $true }
+$signatures = @()
+if ($RequireSigned) { $signatures += & "$PSScriptRoot/Sign-ReleaseArtifact.ps1" @verify -Path $installer }
 # Inspect resources and invoke only the extraction helper in a fresh temp root.
 # Never invoke Main/Run, run the installer transaction or inspect a host.
 $assembly = [Reflection.Assembly]::LoadFile($installer)
@@ -36,11 +49,9 @@ try {
     }
     $packaged = @($entries.Keys | Where-Object { $_.StartsWith('package/') })
     if ($packaged.Count -ne $expectedCount) { throw 'Embedded application contains unlisted files.' }
-    foreach ($name in @('Invoke-Installer.ps1','HostTransaction.ps1','PackageContract.ps1','RuntimePrerequisites.ps1','Get-AssistantHostInventory.ps1','host-targets.json')) {
+    foreach ($name in ($installerScripts + 'host-targets.json')) {
         if (-not $entries.ContainsKey($name)) { throw "Missing installer support file: $name" }
     }
-    if (@($manifest.files | Where-Object path -CEQ 'src/rollback-policy.mjs').Count -and -not $entries.ContainsKey('PolicyRollback.ps1')) { throw 'Policy-capable package requires its installer rollback coordinator.' }
-    if (@($manifest.files | Where-Object path -CEQ 'src/rollback-policy.mjs').Count -and -not $entries.ContainsKey('NativeProfile.ps1')) { throw 'Policy-capable package requires native profile isolation preflight.' }
 } finally { $archive.Dispose(); $stream.Dispose() }
 $extract = $assembly.GetType('Bootstrap').GetMethod('ExtractPayload', [Reflection.BindingFlags]'Static,NonPublic')
 if (-not $extract) { throw 'Installer extraction helper is missing.' }
@@ -54,8 +65,18 @@ try {
     . (Join-Path $PSScriptRoot 'installer/PackageContract.ps1')
     $actual = Test-ApplicationPackage (Join-Path $extracted 'package')
     if ($actual.version -cne $manifest.version -or $actual.files.Count -ne $manifest.files.Count) { throw 'Extracted package identity changed.' }
+    $binaries = @($packageBinaries | ForEach-Object { Join-Path (Join-Path $extracted 'package') $_ })
+    foreach ($file in $binaries) { Assert-ReleaseVersionInfo $file }
+    if ($RequireSigned) {
+        $stagedScripts = @($installerScripts | ForEach-Object { Join-Path $extracted $_ })
+        $provider = Join-Path (Join-Path $extracted 'package') $engineeringProvider
+        $signedPaths = $binaries + $stagedScripts
+        if (Test-Path -LiteralPath $provider -PathType Leaf) { $signedPaths += $provider }
+        $signatures += & "$PSScriptRoot/Sign-ReleaseArtifact.ps1" @verify -Path $signedPaths
+    }
     Write-Host "Installer payload verified: version $($manifest.version), $($manifest.files.Count) application files, all sizes and SHA256 hashes match. Actual EXE extraction and extracted manifest verification passed. Installer Main/Run was not executed."
 } finally {
     if ([IO.Path]::GetFullPath((Split-Path $extracted -Parent)) -cne $tempParent -or (Split-Path $extracted -Leaf) -cnotmatch '^tc-installer-extraction-[a-f0-9]{32}$') { throw 'Unexpected extraction cleanup path.' }
     if (Test-Path -LiteralPath $extracted) { Remove-Item -LiteralPath $extracted -Recurse -Force }
 }
+if ($PassThru) { $signatures }

@@ -7,6 +7,14 @@
     <Version>0.2.0-beta.14</Version>
     <AssemblyVersion>0.2.0.20</AssemblyVersion>
     <FileVersion>0.2.0.20</FileVersion>
+    <Product>TwinCAT Assistant</Product>
+    <Company>Auda29</Company>
+    <Description>TwinCAT Assistant TwinCAT XAE IDE Host</Description>
+    <Satellite_ProductName>$(Product)</Satellite_ProductName>
+    <Satellite_CompanyName>$(Company)</Satellite_CompanyName>
+    <Satellite_Title>$(Description) resources</Satellite_Title>
+    <Satellite_Description>$(Description)</Satellite_Description>
+    <Satellite_FileVersion>$(FileVersion)</Satellite_FileVersion>
     <AssemblyName>TwinCatAssistant.IdeHost</AssemblyName>
     <RootNamespace>TwinCatAssistant.Native</RootNamespace>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>

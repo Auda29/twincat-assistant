@@ -2,6 +2,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/PackageContract.ps1"
 . "$PSScriptRoot/PolicyRollback.ps1"
+$script:interopInspector = Join-Path $PSScriptRoot 'Inspect-HostInterop.ps1'
 function Assert-NoLinks([string]$path) {
     $item = Get-Item -LiteralPath $path -Force
     while ($item) { if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse point refused: $($item.FullName)" }; $item = if ($item -is [IO.FileInfo]) { $item.Directory } else { $item.Parent } }
@@ -26,17 +27,21 @@ function Assert-Interop([string]$hostDll, [string]$interop) {
     $local = [Reflection.AssemblyName]::GetAssemblyName($interop)
     # Isolate metadata inspection so neither the source file nor an assembly identity
     # stays loaded in the installer process across upgrades.
-    $encodedPath = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($hostDll))
-    $script = '$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(''' + $encodedPath + ''')); $a=[Reflection.Assembly]::ReflectionOnlyLoad([IO.File]::ReadAllBytes($p)); $r=@($a.GetReferencedAssemblies() | Where-Object {$_.Name -eq ''TCatSysManagerLib''}); if ($r.Count -ne 1) { exit 2 }; [Console]::Out.Write($r[0].FullName)'
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
+    Assert-NoLinks $hostDll
+    Assert-NoLinks $interopInspector
+    $hostDll = (Get-Item -LiteralPath $hostDll).FullName
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $info.Arguments = "-NoProfile -EncodedCommand $encoded"
+    $info.Arguments = '-NoProfile -NonInteractive -File "{0}" -HostDll "{1}" -ReferenceName TCatSysManagerLib' -f $interopInspector, $hostDll
     $info.UseShellExecute = $false; $info.CreateNoWindow = $true; $info.RedirectStandardOutput = $true; $info.RedirectStandardError = $true
     $info.EnvironmentVariables.Remove('PSModulePath')
     $process = [Diagnostics.Process]::Start($info)
-    $required = $process.StandardOutput.ReadToEnd(); $errors = $process.StandardError.ReadToEnd(); $process.WaitForExit()
-    if ($process.ExitCode -ne 0 -or $required -cne $local.FullName) { throw 'Installed TwinCAT interop assembly identity does not match the host build.' }
+    try {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0 -or $stdout.GetAwaiter().GetResult() -cne $local.FullName) { throw 'Installed TwinCAT interop assembly identity does not match the host build.' }
+    } finally { $process.Dispose() }
 }
 function Get-TreeDigest([string]$path) {
     $files = @(Get-ChildItem -LiteralPath $path -Force -File -Recurse | Sort-Object FullName)

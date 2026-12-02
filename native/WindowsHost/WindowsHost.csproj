@@ -5,6 +5,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Product>TwinCAT Assistant</Product>
+    <Company>Auda29</Company>
+    <Description>TwinCAT Assistant Windows Process Helper</Description>
+    <AssemblyTitle>TwinCAT Assistant Windows Process Helper</AssemblyTitle>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
 </Project>

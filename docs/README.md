@@ -37,6 +37,7 @@ acceptance and real-corpus quality/performance checks remain open.
 - [Project chats and attachments](CHAT_INTEGRATION.md)
 - [Set up Beckhoff documentation search](KNOWLEDGE_SETUP.md)
 - [Architecture and data boundaries](ARCHITECTURE.md)
+- [Windows release code signing](CODE_SIGNING.md)
 - [Current status](STATUS.md) and [remaining work](ROADMAP.md)
 
 The Beta 14 MCP inputs are Engineering 0.7.0 and Knowledge 0.1.2. The

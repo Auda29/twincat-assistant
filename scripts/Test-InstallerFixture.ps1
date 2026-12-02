@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/installer/HostTransaction.ps1"
+. "$PSScriptRoot/ReleaseArtifactInventory.ps1"
 $root = Join-Path ([IO.Path]::GetTempPath()) ('tc-registration-test-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $root | Out-Null
 try {
@@ -65,7 +66,22 @@ try {
  Copy-Item $interop (Join-Path $p1 'host/x86/TCatSysManagerLib.dll')
  $failed=$false; try { Assert-HostPayload $p1 | Out-Null } catch { $failed=$true }; if (-not $failed) { throw 'Bundled interop accepted.' }
  Remove-Item (Join-Path $p1 'host/x86/TCatSysManagerLib.dll')
- $out=Join-Path $root 'out'; & "$PSScriptRoot/Build-WindowsInstaller.ps1" -PackageDirectory $p1 -OutputDirectory $out | Out-Null
- if (-not (Test-Path (Join-Path $out 'TwinCAT-Assistant-1.0.0-x64-setup.exe'))) { throw 'Executable not built.' }
+ $out=Join-Path $root 'out'
+ $priorSigningConfig = $env:TWINCAT_ASSISTANT_SIGNING_CONFIG
+ try {
+  $env:TWINCAT_ASSISTANT_SIGNING_CONFIG = $null
+  $setup = & "$PSScriptRoot/Build-WindowsInstaller.ps1" -PackageDirectory $p1 -OutputDirectory $out
+ } finally { $env:TWINCAT_ASSISTANT_SIGNING_CONFIG = $priorSigningConfig }
+ if ($setup.Name -cne 'TwinCAT-Assistant-1.0.0-x64-setup.exe') { throw 'Expected fixture executable was not built.' }
+ Assert-ReleaseVersionInfo $setup.FullName
+ $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($setup.FullName))
+ $stream = $assembly.GetManifestResourceStream('payload.zip')
+ $archive = [IO.Compression.ZipArchive]::new($stream, [IO.Compression.ZipArchiveMode]::Read)
+ try {
+  foreach ($name in $installerScripts) {
+   if (!$archive.GetEntry($name)) { throw "Missing fixture installer script: $name" }
+  }
+  if ($archive.GetEntry('AssemblyInfo.cs')) { throw 'Build-only assembly information was packaged.' }
+ } finally { $archive.Dispose(); $stream.Dispose() }
  Write-Host 'Synthetic registration, update, rollback, recovery, interop, preservation and executable build passed.'
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }
