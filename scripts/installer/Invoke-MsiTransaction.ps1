@@ -7,7 +7,7 @@ param(
     [ValidatePattern('^\{[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}\z')][string]$UninstallStageKey,
     [Parameter(ParameterSetName='Explicit')][string]$FixtureStageBase
 )
-$env:PSModulePath = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\Modules'
+$env:PSModulePath = [IO.Path]::Combine([Environment]::SystemDirectory, 'WindowsPowerShell\v1.0\Modules')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . "$PSScriptRoot/MsiPayload.ps1"

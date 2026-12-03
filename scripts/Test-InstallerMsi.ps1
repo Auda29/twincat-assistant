@@ -131,7 +131,16 @@ exit 0
 
     $env:TMP = $work
     $env:LOCALAPPDATA = $null
-    $env:PSModulePath = Join-Path $work 'untrusted modules'
+    $modulePath = Join-Path $work 'untrusted modules'
+    $poisonModule = Join-Path $modulePath 'Microsoft.PowerShell.Management'
+    $null = [IO.Directory]::CreateDirectory($poisonModule)
+    $poisonMarker = Join-Path $work 'untrusted module loaded'
+    @'
+[IO.File]::WriteAllText([IO.Path]::Combine($env:TMP, 'untrusted module loaded'), $PSScriptRoot)
+function Join-Path { throw 'Join-Path resolved from an untrusted module.' }
+Export-ModuleMember -Function Join-Path
+'@ | Set-Content -LiteralPath (Join-Path $poisonModule 'Microsoft.PowerShell.Management.psm1') -Encoding UTF8
+    $env:PSModulePath = $modulePath
     $root = Join-Path $work 'Application (fixture)'
     $null = [IO.Directory]::CreateDirectory($root)
     $sentinel = Join-Path $root 'host-sentinel'
@@ -141,6 +150,7 @@ exit 0
     $launch = @('-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-File')
     New-FixtureZip @('package/upstream/node_modules/@clack/', 'package\host\x86\', 'package/forward.txt', 'package\backslash.txt')
     $result = & $powershell @launch $wrapper -Action Install -InstallRoot $root -HostId $hostChoice | ConvertFrom-Json
+    if ([IO.File]::Exists($poisonMarker)) { throw 'The wrapper loaded a module from the inherited PSModulePath.' }
     if ($LASTEXITCODE -ne 37 -or !$result -or $result.action -cne 'Install' -or
         $result.root -cne $root -or $result.hostId -cne $hostChoice -or
         $result.localAppData -cne [Environment]::GetFolderPath('LocalApplicationData') -or
@@ -219,6 +229,7 @@ exit 0
     if (Get-ChildItem -LiteralPath $work -Directory -Filter 'tc-msi-extraction-*') {
         throw 'Rejected extraction left a temporary directory.'
     }
+    if ([IO.File]::Exists($poisonMarker)) { throw 'The wrapper loaded a module from the inherited PSModulePath.' }
     Write-Host 'PASS RemoteSigned child processes, trusted modules, isolated extraction, exit status, traversal refusal, staged uninstall and rollback cleanup.'
 } finally {
     $env:PSModulePath = $priorModulePath

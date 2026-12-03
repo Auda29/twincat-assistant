@@ -166,6 +166,9 @@ try {
     $expectedActions = @{
         SetINSTALLROOT = @(51, 'INSTALLROOT', '[SAVEDINSTALLROOT]')
         SetHOSTID = @(51, 'HOSTID', '[SAVEDHOSTID]')
+        SetRepairInstallRootWithSlash = @(51, 'RepairInstallRootWithSlash', '[INSTALLROOT]\')
+        RejectRepairInstallRoot = @(19, '', 'Repair cannot change INSTALLROOT. Use the existing installation directory.')
+        RejectRepairHostId = @(19, '', 'Repair cannot change HOSTID. Use the existing host selection.')
         InstallHost = @(3073, $util, 'WixQuietExec')
         StageUninstallHost = @(3073, $util, 'WixQuietExec')
         UninstallHost = @(3073, $util, 'WixQuietExec')
@@ -204,6 +207,19 @@ try {
             $previous = [int]$row[2]
         }
     }
+    $repairConditions = @{
+        SetRepairInstallRootWithSlash = 'Installed AND NOT REMOVE AND INSTALLROOT'
+        RejectRepairInstallRoot = 'Installed AND NOT REMOVE AND INSTALLROOT AND (NOT SAVEDINSTALLROOT OR (INSTALLROOT ~<> SAVEDINSTALLROOT AND RepairInstallRootWithSlash ~<> SAVEDINSTALLROOT))'
+        RejectRepairHostId = 'Installed AND NOT REMOVE AND HOSTID AND (NOT SAVEDHOSTID OR HOSTID <> SAVEDHOSTID)'
+    }
+    foreach ($action in $repairConditions.Keys) {
+        if (!$execute[$action] -or $execute[$action][1] -cne $repairConditions[$action] -or $ui.ContainsKey($action)) {
+            throw "Unexpected MSI repair selection condition: $action"
+        }
+    }
+    Assert-MsiOrder @('AppSearch','SetRepairInstallRootWithSlash','RejectRepairInstallRoot','SetINSTALLROOT',
+        'CostFinalize','WriteRegistryValues')
+    Assert-MsiOrder @('AppSearch','RejectRepairHostId','SetHOSTID','CostFinalize','WriteRegistryValues')
     $installCondition = 'NOT Installed AND NOT REINSTALL AND NOT REMOVE'
     $uninstallCondition = 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
     foreach ($name in @('InstallHost','StageUninstallHost','CleanupUninstallStageRollback','UninstallHost')) {

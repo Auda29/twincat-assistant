@@ -25,6 +25,13 @@
     <SetProperty Id="INSTALLROOT" Value="[SAVEDINSTALLROOT]" Before="CostFinalize" Condition="SAVEDINSTALLROOT AND NOT INSTALLROOT" />
     <SetProperty Id="HOSTID" Value="[SAVEDHOSTID]" Before="CostFinalize" Condition="SAVEDHOSTID AND NOT HOSTID" />
 
+    <!-- The saved directory includes the trailing backslash added by CostFinalize.
+         Check the incoming selection before costing fills in an omitted directory. -->
+    <SetProperty Id="RepairInstallRootWithSlash" Value="[INSTALLROOT]\" Sequence="execute" Before="RejectRepairInstallRoot"
+                 Condition="Installed AND NOT REMOVE AND INSTALLROOT" />
+    <CustomAction Id="RejectRepairInstallRoot" Error="Repair cannot change INSTALLROOT. Use the existing installation directory." />
+    <CustomAction Id="RejectRepairHostId" Error="Repair cannot change HOSTID. Use the existing host selection." />
+
     <StandardDirectory Id="ProgramFiles64Folder">
       <!-- UI/property only. HostTransaction owns everything under this path. -->
       <Directory Id="INSTALLROOT" Name="TwinCatAssistant" />
@@ -92,6 +99,10 @@
     <CustomAction Id="CleanupUninstallStageRollback" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
                   Execute="rollback" Impersonate="no" Return="ignore" />
     <InstallExecuteSequence>
+      <Custom Action="RejectRepairInstallRoot" Before="SetINSTALLROOT"
+              Condition="Installed AND NOT REMOVE AND INSTALLROOT AND (NOT SAVEDINSTALLROOT OR (INSTALLROOT ~&lt;&gt; SAVEDINSTALLROOT AND RepairInstallRootWithSlash ~&lt;&gt; SAVEDINSTALLROOT))" />
+      <Custom Action="RejectRepairHostId" Before="SetHOSTID"
+              Condition="Installed AND NOT REMOVE AND HOSTID AND (NOT SAVEDHOSTID OR HOSTID &lt;&gt; SAVEDHOSTID)" />
       <Custom Action="InstallHost" Before="InstallFinalize" Condition='NOT Installed AND NOT REINSTALL AND NOT REMOVE' />
       <Custom Action="CleanupUninstallStageRollback" Before="StageUninstallHost" Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
       <Custom Action="StageUninstallHost" Before="RemoveRegistryValues" Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />

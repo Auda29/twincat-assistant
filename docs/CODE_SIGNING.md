@@ -184,9 +184,11 @@ extracted scripts and the separate interop inspector under `AllSigned` and
 execution, before changing the launch option. Group Policy continues to
 take precedence over the process preference.
 
-The MSI uses the active Windows PowerShell execution policy in the SYSTEM
-context. Its non-interactive process requires a policy that permits its scripts
-and, under `AllSigned`, a publisher trusted in that context.
+The MSI launches Windows PowerShell under Local System (`SYSTEM`) with
+`-ExecutionPolicy RemoteSigned`. Group Policy (`MachinePolicy`) takes
+precedence over that process setting. If Group Policy requires `AllSigned`,
+the non-interactive process needs script signatures from a publisher trusted
+under `SYSTEM`.
 
 [Windows PowerShell 5.1 execution policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-5.1)
 
