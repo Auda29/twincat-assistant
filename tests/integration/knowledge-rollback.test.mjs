@@ -119,6 +119,16 @@ test('Beta 6–14 profiles and project workspaces follow a launcher/Python round
           assert.deepEqual(await run(current, inspect), {
             configurationCurrent: true, executable: join(current,EMBEDDED_PYTHON),
           });
+          let offline;
+          if (beta === 14) {
+            const files = ['Offline.sln', 'Offline.plcproj', 'Offline.tsproj'].map(file => join(installation, 'offline', file));
+            for (const file of files) await write(file, 'synthetic');
+            const { workspace } = await run(current, prepare, ...files);
+            assert.notEqual(workspace, before.workspace);
+            const engineering = join(workspace, 'engineering.json');
+            offline = { files, workspace, engineering, policy: await readFile(engineering, 'utf8') };
+            await rm(files[2]);
+          }
           await run(current, `
             const { holdPolicyRollback } = await source('rollback-policy');
             await holdPolicyRollback({ state, target: args[0], installation: args[1] }, () => console.log('{}'));
@@ -128,6 +138,16 @@ test('Beta 6–14 profiles and project workspaces follow a launcher/Python round
           assert.deepEqual(await run(old, inspect), {
             configurationCurrent: true, executable: join(old,LEGACY_KNOWLEDGE),
           });
+          if (offline) {
+            assert.equal(await readFile(offline.engineering, 'utf8'), offline.policy);
+            const receipt = JSON.parse(await readFile(join(offline.workspace, 'project.json'), 'utf8'));
+            const config = JSON.parse(await readFile(join(offline.workspace, 'opencode.json'), 'utf8'));
+            assert.equal(receipt.settings.knowledge.executable, join(old, LEGACY_KNOWLEDGE));
+            assert.deepEqual(config.mcp.servers.knowledge.command, [
+              join(old, 'runtime/node/node.exe'), join(old, 'src/knowledge-client.mjs'), receipt.settings.knowledge.bridge,
+            ]);
+            await assert.rejects(run(old, prepare, ...offline.files), /ENOENT/);
+          }
           const oldProjectArgs = beta >= 13 ? [solution, project, owningProject] : [solution, project];
           assert.equal((await run(old, prepare, ...oldProjectArgs)).workspace, before.workspace);
 

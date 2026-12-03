@@ -32,7 +32,7 @@ export function inventoriedKnowledgeEntry(manifest) {
 
 export function validateKnowledgeExecutable(executable) {
   const name = basename(executable).split(':')[0].replace(/[ .]+$/u, '');
-  if (!/^python(?:w|\d+(?:\.\d+)*)?(?:\.exe)?$/i.test(name)) return;
+  if (!/^(?:pythonw?|pyw?)(?:\d+(?:\.\d+)*)?t?(?:\.exe)?$/i.test(name)) return;
   const root = managedKnowledgeRoot(executable);
   const current = resolve(applicationRoot);
   const versions = dirname(dirname(current));

@@ -45,6 +45,21 @@ function Get-MmLiveSearchRoots($Inventory,[string]$LocalAppData) {
  }
  return @($roots.ToArray() | Sort-Object -Unique)
 }
+function Get-MmProcessFacts($Processes) {
+ # Conservative: relevant runtimes with unreadable details prevent maintenance.
+ $names=@('TcXaeShell.exe','TcXaeShell64.exe','devenv.exe','node.exe','opencode.exe','WindowsHost.exe','twincat-knowledge.exe','dotnet.exe')
+ $active=$false; $unknown=$false
+ foreach($process in $Processes) {
+  $isPython=$process.Name -ieq 'python.exe'
+  if(-not $isPython -and $process.Name -notin $names){continue}
+  $pathProperty=$process.PSObject.Properties['ExecutablePath']
+  $path=if($null -ne $pathProperty){$pathProperty.Value}
+  if([string]::IsNullOrWhiteSpace($path)){$unknown=$true;continue}
+  if($isPython -and $path -notmatch '\\runtime\\mcp\\knowledge\\python\\python\.exe$'){continue}
+  if(-not $process.CommandLine){$unknown=$true}else{$active=$true}
+ }
+ return [pscustomobject]@{activeProcesses=$active;unknownProcesses=$unknown}
+}
 function Get-MmLiveFacts {
  if(-not [Environment]::Is64BitProcess -or [Environment]::OSVersion.Platform -ne 'Win32NT'){throw 'Real maintenance requires 64-bit Windows PowerShell.'}
  $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -68,20 +83,9 @@ function Get-MmLiveFacts {
  foreach($payload in @($hostFacts[0].assistantPayloads)) {
   if([Environment]::ExpandEnvironmentVariables([string]$payload.directory) -ine $extension){throw 'Another Assistant extension is discoverable; manual review required.'}
  }
- # Conservative: any generic relevant runtime is refused, even when it might
- # belong to unrelated work. Never infer quiescence from a missing command line.
- $processes=@(Get-CimInstance Win32_Process -ErrorAction Stop)
- $names=@('TcXaeShell.exe','TcXaeShell64.exe','devenv.exe','node.exe','opencode.exe','WindowsHost.exe','twincat-knowledge.exe','dotnet.exe')
- $active=$false; $unknown=$false
- foreach($process in $processes) {
-  $embeddedKnowledge = $process.Name -ieq 'python.exe' -and
-    $process.ExecutablePath -match '\\runtime\\mcp\\knowledge\\python\\python\.exe$'
-  if($process.Name -in $names -or $embeddedKnowledge) {
-   if(-not $process.ExecutablePath -or -not $process.CommandLine){$unknown=$true}else{$active=$true}
-  }
- }
+ $processFacts=Get-MmProcessFacts @(Get-CimInstance Win32_Process -ErrorAction Stop)
  $searchRoots=@(Get-MmLiveSearchRoots $inventory $local)
- return [pscustomobject]@{mode='live';operatorSid=$sid;localAppData=$local;systemDotNetRoot=(Join-Path $programs 'dotnet');hostRoot=$root;extension=$extension;marker=(Join-Path $root 'Common7\IDE\Extensions\extensions.configurationchanged');globalConfiguration=(Join-Path $local 'TwinCatAssistant\native-chat.json');searchRoots=$searchRoots;activeProcesses=$active;unknownProcesses=$unknown;webViewOverride=([bool]($env:WEBVIEW2_USER_DATA_FOLDER -or $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS))}
+ return [pscustomobject]@{mode='live';operatorSid=$sid;localAppData=$local;systemDotNetRoot=(Join-Path $programs 'dotnet');hostRoot=$root;extension=$extension;marker=(Join-Path $root 'Common7\IDE\Extensions\extensions.configurationchanged');globalConfiguration=(Join-Path $local 'TwinCatAssistant\native-chat.json');searchRoots=$searchRoots;activeProcesses=$processFacts.activeProcesses;unknownProcesses=$processFacts.unknownProcesses;webViewOverride=([bool]($env:WEBVIEW2_USER_DATA_FOLDER -or $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS))}
 }
 function Assert-MmPublicPlan([string]$PlanPath,[string]$ExpectedPlanSha256) {
  $p=Get-MmPlan $PlanPath $ExpectedPlanSha256

@@ -33,6 +33,23 @@ $domain=[AppDomain]::CreateDomain('SyntheticMaintenanceHost',$null,$setup)
 $probe=$domain.CreateInstanceFromAndUnwrap($probeDll,'MaintenanceGuardProbe')
 $shadow=$null
 try{
+    $maintenance=Import-Module (Join-Path $PSScriptRoot 'host-tests\Maintenance.psm1') -PassThru
+    $unreadablePaths=@(
+        [pscustomobject]@{Name='python.exe';CommandLine=$null}
+        [pscustomobject]@{Name='PYTHON.EXE';ExecutablePath=$null;CommandLine=$null}
+        [pscustomobject]@{Name='python.exe';ExecutablePath='';CommandLine=$null}
+        [pscustomobject]@{Name='python.exe';ExecutablePath='   ';CommandLine=$null}
+    )
+    foreach($process in $unreadablePaths){
+        $facts=& $maintenance {param($p) Get-MmProcessFacts @($p)} $process
+        Assert ($facts.unknownProcesses -and -not $facts.activeProcesses) 'Python with unreadable executable path prevents quiescence'
+    }
+    $unrelated=[pscustomobject]@{Name='python.exe';ExecutablePath=(Join-Path $run 'unrelated\python.exe');CommandLine=$null}
+    $facts=& $maintenance {param($p) Get-MmProcessFacts @($p)} $unrelated
+    Assert (-not $facts.unknownProcesses -and -not $facts.activeProcesses) 'Identifiable unrelated Python is excluded'
+    $embedded=[pscustomobject]@{Name='python.exe';ExecutablePath=(Join-Path $package 'runtime\mcp\knowledge\python\python.exe');CommandLine='python.exe -I -B -m twincat_knowledge'}
+    $facts=& $maintenance {param($p) Get-MmProcessFacts @($p)} $embedded
+    Assert ($facts.activeProcesses -and -not $facts.unknownProcesses) 'Identifiable embedded Knowledge Python prevents quiescence'
     $names=@('runtime/node/node.exe','runtime/mcp/default-settings.json','runtime/mcp/knowledge/python/python.exe','runtime/mcp/knowledge/site-packages/twincat_knowledge/__main__.py','runtime/mcp/engineering/packages/mcp/dist/index.js','src/native-chat.mjs','src/native-mcp.mjs','src/native-knowledge.mjs','src/native-chat-model.mjs','src/package-runtime.json','src/package-integrity.mjs','scripts/application-manifest.mjs','native/WindowsHost/bin/Release/net8.0-windows/WindowsHost.exe')
     $entries=foreach($name in $names){$file=Join-Path $package $name;New-Item -ItemType Directory -Force (Split-Path $file -Parent)|Out-Null;[IO.File]::WriteAllText($file,'synthetic metadata fixture; never execute');@{path=$name;size=(Get-Item -LiteralPath $file).Length;sha256=(Hash $file)}}
     Write-Json (Join-Path $package 'application-manifest.json') @{schemaVersion=1;version='maintenance-fixture';platform='win32';architecture='ia32';files=@($entries)}

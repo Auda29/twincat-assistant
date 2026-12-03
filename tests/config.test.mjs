@@ -41,8 +41,9 @@ test('operator Knowledge settings accept a single console executable and reject 
   for (const executableArgs of [['-c', 'print(1)'], ['-I', '-B', '-m', 'twincat_knowledge']]) {
     assert.throws(() => createOpenCodeConfig({ knowledge: { executable, executableArgs } }), /unknown settings key/);
   }
-  for (const path of ['python.exe', 'runtime/mcp/knowledge/python/python.exe']) {
-    assert.throws(() => createOpenCodeConfig({ knowledge: { executable: resolve(path) } }), /only supported for packaged Knowledge/);
+  for (const path of ['python.exe', 'runtime/mcp/knowledge/python/python.exe', 'py', 'pyw', 'py3', 'py3.13',
+    'py.exe', 'pyw.exe', 'py3.13.exe', 'python3.13t.exe', 'PYTHONW3.13T.EXE']) {
+    assert.throws(() => createOpenCodeConfig({ knowledge: { executable: resolve(path) } }), /only supported for packaged Knowledge/, path);
   }
 });
 

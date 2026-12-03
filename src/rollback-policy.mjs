@@ -8,7 +8,7 @@ import { applicationRoot, requirePackage, verifyPackageIfPresent } from './packa
 import { readJsonFile, statePaths, inspectState } from './state.mjs';
 import { createOpenCodeConfig, previousOpenCodeConfigs, previousPolicyConfig, validateSettings } from './config.mjs';
 import { ANALYSIS_PROFILE, analysisSystemPrompt } from './agent-prompts.mjs';
-import { previousProjectPolicies, savedEngineeringConfig, verifiedTwinCatProject } from './native-mcp.mjs';
+import { owningTwinCatProjectPath, previousProjectPolicies, savedEngineeringConfig, verifiedTwinCatProject } from './native-mcp.mjs';
 import { C0_ANALYSIS_PROMPTS } from './analysis-prompts-c0.mjs';
 import { atomicJson, recoverProfileLocked, withProfileLock, writeProfilePair } from './profile-update.mjs';
 import { projectKey, withProjectLock, updateProjectConfiguration } from './project-workspace.mjs';
@@ -138,9 +138,11 @@ async function projectPlan(parent, entry, packages) {
  if(!same(engineering,plcOnly)) {
   if (packages.policy.c0) throw new Error('Project saved-file boundary modified');
   const owning = engineering?.engineering?.projectFiles?.[0]?.path;
-  const twincatProject = await verifiedTwinCatProject(owning, receipt.solution);
-  if (!same(engineering,savedEngineeringConfig({project:receipt.project,twincatProject}))) throw new Error('Project saved-file boundary modified');
   downgradeEngineering = !packages.policy.owningProject;
+  const twincatProject = downgradeEngineering
+   ? await verifiedTwinCatProject(owning, receipt.solution)
+   : owningTwinCatProjectPath(owning, receipt.solution);
+  if (!same(engineering,savedEngineeringConfig({project:receipt.project,twincatProject}))) throw new Error('Project saved-file boundary modified');
  }
  const full=value=>({...value,engineering:{...value.engineering,config:engineeringConfig}});
  const actual=await readJsonFile(join(workspace,'opencode.json'));

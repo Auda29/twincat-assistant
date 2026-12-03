@@ -82,13 +82,19 @@ async function managedJson(file, expected, previous) {
 const canonicalCase = value => process.platform === 'win32' ? value.toLowerCase() : value;
 const canonical = async value => canonicalCase(await realpath(value));
 
+export function owningTwinCatProjectPath(value, solution) {
+  const file = canonicalCase(path(value));
+  const relation = relative(dirname(solution), file);
+  if (!/\.tsproj$/i.test(file) || !relation || relation === '..' || relation.startsWith('..' + sep) || isAbsolute(relation))
+    throw new Error('A regular owning TwinCAT project inside the solution directory is required');
+  return file;
+}
+
 export async function verifiedTwinCatProject(value, solution) {
   const file = await regularFile(value);
+  const expected = owningTwinCatProjectPath(file, solution);
   const actual = await canonical(file);
-  const relation = relative(dirname(solution), actual);
-  if (!/\.tsproj$/i.test(file) || !/\.tsproj$/i.test(actual)
-      || actual !== canonicalCase(file) || !relation || relation === '..' || relation.startsWith('..' + sep) || isAbsolute(relation))
-    throw new Error('A regular owning TwinCAT project inside the solution directory is required');
+  if (actual !== expected) throw new Error('A regular owning TwinCAT project inside the solution directory is required');
   return actual;
 }
 
