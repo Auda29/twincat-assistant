@@ -84,12 +84,317 @@ function Assert-UninstallTree([IO.DirectoryInfo]$root) {
         }
     }
 }
-function Assert-UninstallRoot([string]$installRoot, [string]$hostRoot, [string[]]$stateRoots) {
+function Initialize-UninstallNative {
+    if ('TwinCatAssistant.Installer.UninstallRoot' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+namespace TwinCatAssistant.Installer
+{
+    public sealed class UninstallRoot : IDisposable
+    {
+        private const uint Read = 0x80000000, Write = 0x40000000, Delete = 0x10000, Traverse = 0x20;
+        private const uint ShareRead = 1, ShareWrite = 2, ShareDelete = 4;
+        private const uint OpenExisting = 3, CreateNew = 1;
+        private const uint BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000;
+        private const uint DirectoryAttribute = 0x10, ReparseAttribute = 0x400;
+        private const uint VolumeNameGuid = 1, FileDispositionInfo = 4;
+        private const StringComparison PathComparison = StringComparison.OrdinalIgnoreCase;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FileInformation
+        {
+            public uint Attributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME Creation, Access, Write;
+            public uint VolumeSerial, SizeHigh, SizeLow, LinkCount, IndexHigh, IndexLow;
+
+            public bool SameFile(FileInformation other)
+            {
+                return VolumeSerial == other.VolumeSerial && IndexHigh == other.IndexHigh && IndexLow == other.IndexLow;
+            }
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+        private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security,
+            uint creation, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+        private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint size, uint flags);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation information);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetFileInformationByHandle(SafeFileHandle file, uint type, ref byte information, uint size);
+
+        private static Win32Exception FileError(string path, int error)
+        {
+            return new Win32Exception(error, path + ": " + new Win32Exception(error).Message);
+        }
+
+        private static string FinalPath(SafeFileHandle handle)
+        {
+            StringBuilder buffer = new StringBuilder(512);
+            uint length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, VolumeNameGuid);
+            if (length >= buffer.Capacity)
+            {
+                buffer.EnsureCapacity(checked((int)length + 1));
+                length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, VolumeNameGuid);
+            }
+            if (length == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (length >= buffer.Capacity) throw new IOException("Volume path changed while resolving it.");
+            return buffer.ToString().TrimEnd('\\');
+        }
+
+        public static string ResolveVolumePath(string path)
+        {
+            string absolute = Path.GetFullPath(path);
+            string drive = Path.GetPathRoot(absolute);
+            string candidate = absolute.TrimEnd('\\');
+            string tail = "";
+            while (true)
+            {
+                string probe = candidate.Length < drive.Length ? drive : candidate;
+                using (SafeFileHandle handle = CreateFileW(probe, 0, ShareRead | ShareWrite | ShareDelete,
+                    IntPtr.Zero, OpenExisting, BackupSemantics, IntPtr.Zero))
+                {
+                    if (!handle.IsInvalid) return FinalPath(handle) + tail;
+                    int error = Marshal.GetLastWin32Error();
+                    if ((error != 2 && error != 3) || probe == drive) throw FileError(probe, error);
+                }
+                // A dangling junction is not a missing path component.
+                using (SafeFileHandle entry = CreateFileW(probe, 0, ShareRead | ShareWrite | ShareDelete,
+                    IntPtr.Zero, OpenExisting, BackupSemantics | OpenReparsePoint, IntPtr.Zero))
+                {
+                    if (!entry.IsInvalid) throw new IOException("Cannot resolve protected path: " + probe);
+                    int error = Marshal.GetLastWin32Error();
+                    if (error != 2 && error != 3) throw FileError(probe, error);
+                }
+                int separator = candidate.LastIndexOf('\\');
+                string name = candidate.Substring(separator + 1).TrimEnd(' ', '.');
+                if (name.Length == 0) throw new IOException("Invalid protected path: " + path);
+                tail = "\\" + name + tail;
+                candidate = candidate.Substring(0, separator);
+            }
+        }
+
+        private sealed class Entry : IDisposable
+        {
+            private readonly SafeFileHandle handle;
+            private readonly FileInformation identity;
+            public string VolumePath { get; private set; }
+            public bool IsDirectory { get { return (identity.Attributes & DirectoryAttribute) != 0; } }
+
+            private Entry(SafeFileHandle handle, string path)
+            {
+                this.handle = handle;
+                if (!GetFileInformationByHandle(handle, out identity)) throw new Win32Exception(Marshal.GetLastWin32Error());
+                if ((identity.Attributes & ReparseAttribute) != 0) throw new IOException("Reparse point refused: " + path);
+                VolumePath = FinalPath(handle);
+                if (path.StartsWith(@"\\?\Volume{", PathComparison) && !VolumePath.Equals(path, PathComparison))
+                    throw new IOException("Install root must use canonical directory names: " + path);
+            }
+
+            public static Entry Open(string path, uint access, uint share, uint creation = OpenExisting, bool optional = false)
+            {
+                SafeFileHandle handle = CreateFileW(path, access, share, IntPtr.Zero, creation,
+                    BackupSemantics | OpenReparsePoint, IntPtr.Zero);
+                try
+                {
+                    if (!handle.IsInvalid) return new Entry(handle, path);
+                    int error = Marshal.GetLastWin32Error();
+                    if (optional && error == 2) { handle.Dispose(); return null; }
+                    throw FileError(path, error);
+                }
+                catch { handle.Dispose(); throw; }
+            }
+
+            public void Verify()
+            {
+                FileInformation current;
+                if (!GetFileInformationByHandle(handle, out current)) throw new Win32Exception(Marshal.GetLastWin32Error());
+                if (!identity.SameFile(current) || (current.Attributes & ReparseAttribute) != 0 ||
+                    !VolumePath.Equals(FinalPath(handle), PathComparison))
+                    throw new IOException("Uninstall entry changed: " + VolumePath);
+            }
+
+            public bool IsSameFile(Entry other) { return identity.SameFile(other.identity); }
+
+            public string ReadText()
+            {
+                if (IsDirectory || identity.LinkCount != 1) throw new IOException("Expected a regular file: " + VolumePath);
+                using (var stream = new FileStream(new SafeFileHandle(handle.DangerousGetHandle(), false), FileAccess.Read))
+                using (var reader = new StreamReader(stream)) return reader.ReadToEnd();
+            }
+
+            public void WriteBytes(byte[] contents)
+            {
+                using (var stream = new FileStream(new SafeFileHandle(handle.DangerousGetHandle(), false), FileAccess.Write))
+                    stream.Write(contents, 0, contents.Length);
+            }
+
+            public void Remove()
+            {
+                Verify();
+                byte disposition = 1;
+                if (!SetFileInformationByHandle(handle, FileDispositionInfo, ref disposition, 1))
+                    throw FileError(VolumePath, Marshal.GetLastWin32Error());
+                Dispose();
+            }
+
+            public void Dispose() { handle.Dispose(); }
+        }
+
+        private readonly List<Entry> ancestors = new List<Entry>();
+        private readonly Dictionary<string, Entry> entries = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+        private readonly List<Entry> cleanup = new List<Entry>();
+        private Entry root, journal;
+        public string VolumePath { get { return root.VolumePath; } }
+
+        public static UninstallRoot Pin(string path)
+        {
+            var result = new UninstallRoot();
+            try
+            {
+                string drive = Path.GetPathRoot(path + "\\");
+                // Open each component from its pinned parent without FILE_SHARE_DELETE.
+                // FILE_TRAVERSE makes these handles participate in Windows share checks.
+                Entry parent = Entry.Open(drive, Traverse, ShareRead);
+                result.ancestors.Add(parent);
+                if (!parent.IsDirectory || parent.VolumePath.IndexOf('\\', 4) >= 0)
+                    throw new IOException("An absolute local install root on a physical drive is required.");
+                if (path.Length < drive.Length) throw new IOException("Refusing to uninstall from a system directory.");
+                string[] names = path.Substring(drive.Length).Split('\\');
+                for (int i = 0; i < names.Length; i++)
+                {
+                    bool last = i == names.Length - 1;
+                    parent = Entry.Open(parent.VolumePath + "\\" + names[i], last ? Delete : Traverse, ShareRead);
+                    if (last) result.root = parent;
+                    else result.ancestors.Add(parent);
+                    if (!parent.IsDirectory) throw new IOException("Install root must be a directory: " + path);
+                }
+                return result;
+            }
+            catch { result.Dispose(); throw; }
+        }
+
+        public void CaptureTree()
+        {
+            root.Verify();
+            Entry installLock = Entry.Open(VolumePath + @"\.lock", Read | Write | Delete, 0, OpenExisting, true);
+            if (installLock != null)
+            {
+                entries.Add(".lock", installLock);
+                if (installLock.IsDirectory) throw new IOException("Expected a regular file: .lock");
+            }
+            var pending = new Stack<Entry>();
+            pending.Push(root);
+            while (pending.Count != 0)
+            {
+                Entry directory = pending.Pop();
+                foreach (string path in Directory.EnumerateFileSystemEntries(directory.VolumePath))
+                {
+                    string relative = path.Substring(VolumePath.Length + 1);
+                    if (relative.Equals("transaction.pending", PathComparison))
+                        throw new IOException("Interrupted transaction requires manual recovery; see transaction.pending.");
+                    if (relative.Equals(".lock", PathComparison))
+                    {
+                        if (installLock == null) throw new IOException("Install lock appeared during preflight.");
+                        continue;
+                    }
+                    Entry entry = Entry.Open(path, Delete, ShareRead);
+                    try { entries.Add(relative, entry); }
+                    catch { entry.Dispose(); throw; }
+                    if (entry.IsDirectory) pending.Push(entry);
+                    if (!relative.Equals(".assistant-install-root", PathComparison) &&
+                        !relative.Equals("state.json", PathComparison)) cleanup.Add(entry);
+                }
+            }
+        }
+
+        public string RequireDirectory(string relative)
+        {
+            Entry directory;
+            if (!entries.TryGetValue(relative, out directory) || !directory.IsDirectory)
+                throw new IOException("Required retained directory is missing: " + relative);
+            directory.Verify();
+            return directory.VolumePath;
+        }
+
+        public string ReadMetadata(string relative)
+        {
+            Entry pinned;
+            if (!entries.TryGetValue(relative, out pinned)) return null;
+            if (pinned.IsDirectory) throw new IOException("Expected a regular file: " + relative);
+            pinned.Verify();
+            using (Entry reader = Entry.Open(pinned.VolumePath, Read, ShareRead | ShareDelete))
+            {
+                if (!pinned.IsSameFile(reader)) throw new IOException("Uninstall metadata changed: " + relative);
+                return reader.ReadText();
+            }
+        }
+
+        public static string ReadLiveMetadata(string path)
+        {
+            using (Entry reader = Entry.Open(path, Read, ShareRead)) return reader.ReadText();
+        }
+
+        public void CreateJournal(byte[] contents)
+        {
+            root.Verify();
+            journal = Entry.Open(VolumePath + @"\transaction.pending", Write | Delete, 0, CreateNew);
+            journal.WriteBytes(contents);
+        }
+
+        public void RemoveJournal() { journal.Remove(); }
+
+        public void Remove()
+        {
+            root.Verify();
+            // Parents are captured before their children. Delete each child through its original handle.
+            for (int i = cleanup.Count - 1; i >= 0; i--) cleanup[i].Remove();
+            foreach (string path in Directory.EnumerateFileSystemEntries(VolumePath))
+            {
+                string name = path.Substring(VolumePath.Length + 1);
+                if (!name.Equals("transaction.pending", PathComparison) &&
+                    !(name.Equals(".lock", PathComparison) && entries.ContainsKey(".lock")) &&
+                    !name.Equals(".assistant-install-root", PathComparison) && !name.Equals("state.json", PathComparison))
+                    throw new IOException("Install root changed during uninstall: " + path);
+            }
+            Entry installLock;
+            if (entries.TryGetValue(".lock", out installLock)) installLock.Remove();
+            entries[".assistant-install-root"].Remove();
+            entries["state.json"].Remove();
+            RemoveJournal();
+            root.Remove();
+        }
+
+        public void Dispose()
+        {
+            if (journal != null) journal.Dispose();
+            foreach (Entry entry in entries.Values) entry.Dispose();
+            if (root != null) root.Dispose();
+            for (int i = ancestors.Count - 1; i >= 0; i--) ancestors[i].Dispose();
+        }
+    }
+}
+'@
+}
+function Assert-UninstallRoot([string]$volumePath, [string]$hostRoot, [string[]]$stateRoots) {
     $comparison = [StringComparison]::OrdinalIgnoreCase
-    foreach ($path in @([IO.Path]::GetPathRoot($installRoot + '\'), $env:ProgramW6432, $env:ProgramFiles,
+    # The default application root is a child of Program Files.
+    foreach ($path in @($env:ProgramW6432, $env:ProgramFiles,
                         [Environment]::GetEnvironmentVariable('ProgramFiles(x86)'), [Environment]::GetFolderPath('ProgramFiles'),
                         [Environment]::GetFolderPath('ProgramFilesX86'))) {
-        if ($path -and [string]::Equals($installRoot, $path.TrimEnd('\'), $comparison)) { throw 'Refusing to uninstall from a system directory.' }
+        if ($path) {
+            $systemPath = [TwinCatAssistant.Installer.UninstallRoot]::ResolveVolumePath($path)
+            if ($volumePath.Equals($systemPath, $comparison) -or $systemPath.StartsWith($volumePath + '\', $comparison)) {
+                throw 'Refusing to uninstall from a system directory.'
+            }
+        }
     }
     $protected = @($hostRoot) + $stateRoots
     foreach ($local in @($env:LOCALAPPDATA, [Environment]::GetFolderPath('LocalApplicationData'))) {
@@ -97,71 +402,69 @@ function Assert-UninstallRoot([string]$installRoot, [string]$hostRoot, [string[]
     }
     foreach ($path in $protected) {
         if (-not $path) { continue }
-        $absolute = [IO.Path]::GetFullPath($path).TrimEnd('\')
-        if ([string]::Equals($installRoot, $absolute, $comparison) -or $installRoot.StartsWith($absolute + '\', $comparison) -or
-            $absolute.StartsWith($installRoot + '\', $comparison)) { throw 'Install root overlaps the host or persistent user data.' }
+        $absolute = [TwinCatAssistant.Installer.UninstallRoot]::ResolveVolumePath($path)
+        if ($volumePath.Equals($absolute, $comparison) -or $volumePath.StartsWith($absolute + '\', $comparison) -or
+            $absolute.StartsWith($volumePath + '\', $comparison)) { throw 'Install root overlaps the host or persistent user data.' }
+    }
+}
+function Assert-UninstallSelection([string]$owner, [string]$selector, [string]$targetId, [string]$version,
+                                   [string]$application, [string]$volumePath) {
+    if ($owner -cne "$targetId`n$version`n") { throw 'Extension ownership marker mismatch.' }
+    if (-not $selector) { throw 'Missing application selection for this install root.' }
+    $selection = $selector | ConvertFrom-Json
+    $comparison = [StringComparison]::OrdinalIgnoreCase
+    if (($selection.schemaVersion -isnot [int] -and $selection.schemaVersion -isnot [long]) -or $selection.schemaVersion -ne 1 -or
+        $selection.targetId -isnot [string] -or $selection.targetId -cne $targetId -or
+        $selection.version -isnot [string] -or $selection.version -cne $version -or
+        $selection.applicationRoot -isnot [string] -or -not $application.Equals($selection.applicationRoot, $comparison) -or
+        -not $volumePath.Equals([TwinCatAssistant.Installer.UninstallRoot]::ResolveVolumePath($selection.applicationRoot), $comparison)) {
+        throw 'Invalid application selection for this install root.'
     }
 }
 function Remove-HostInstallation([string]$installRoot, [string]$hostRoot, [string]$extension, [string]$marker,
                                  [string]$targetId, [string]$policyStateRoot, [string]$injectFailure) {
-    Assert-UninstallRoot $installRoot $hostRoot @($policyStateRoot)
-    Assert-HostClosed $hostRoot
-    Assert-NoLinks $installRoot
-    $root = Get-Item -LiteralPath $installRoot -Force
-    if ($root -isnot [IO.DirectoryInfo]) { throw 'Install root must be a directory.' }
-    # Require the actual directory names so short-path aliases cannot bypass the protected-root checks.
-    for ($directory = $root; $directory.Parent; $directory = $parent) {
-        $parent = $directory.Parent
-        $entries = @(Get-ChildItem -LiteralPath $parent.FullName -Filter $directory.Name -Directory -Force)
-        if ($entries.Count -ne 1 -or $entries[0].Name -ine $directory.Name) { throw 'Install root must use canonical directory names.' }
-    }
-    Assert-UninstallTree $root
-    $owned = Join-Path $installRoot '.assistant-install-root'
-    if (-not (Test-Path -LiteralPath $owned -PathType Leaf) -or [IO.File]::ReadAllText($owned) -cne 'TwinCatAssistant installation v1') {
-        throw 'Refusing unowned installation root.'
-    }
-    $journal = Join-Path $installRoot 'transaction.pending'
-    if (Test-Path -LiteralPath $journal) { throw 'Interrupted transaction requires manual recovery; see transaction.pending.' }
-    $statePath = Join-Path $installRoot 'state.json'
-    $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
-    if (-not $state -or $state.current -isnot [string] -or $state.current -cnotmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*\z' -or
-        $state.current.EndsWith('.')) { throw 'Invalid installed version.' }
-    if ($state.targetId -isnot [string] -or $state.targetId -cne $targetId -or $state.hostRoot -isnot [string] -or
-        -not [string]::Equals($state.hostRoot, $hostRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Installation belongs to another host.' }
-    if ($state.PSObject.Properties['policyStateRoot']) { Assert-UninstallRoot $installRoot $hostRoot @($state.policyStateRoot) }
-
-    $old = $null
-    # Inspect the directory entry itself, including an extension junction with a missing target.
-    $extensionName = Split-Path -Leaf $extension
-    $installed = Get-ChildItem -LiteralPath (Split-Path -Parent $extension) -Force | Where-Object { $_.Name -ieq $extensionName }
-    if ($installed) {
-        Assert-NoLinks $extension
-        if ($installed -isnot [IO.DirectoryInfo]) { throw 'Installed extension must be a directory.' }
-        Assert-UninstallTree $installed
-        $owner = Join-Path $extension '.assistant-owner'
-        $expectedOwner = $targetId + [char]10 + $state.current + [char]10
-        if (-not (Test-Path -LiteralPath $owner -PathType Leaf) -or [IO.File]::ReadAllText($owner) -cne $expectedOwner) {
-            throw 'Extension ownership marker mismatch.'
-        }
-        $selection = Get-Content -LiteralPath (Join-Path $extension 'assistant-installation.json') -Raw | ConvertFrom-Json
-        $expectedApplication = Join-Path $installRoot "versions\$($state.current)\application"
-        if ($selection.schemaVersion -ne 1 -or $selection.targetId -cne $targetId -or $selection.version -cne $state.current -or
-            $selection.applicationRoot -isnot [string] -or
-            -not [string]::Equals($selection.applicationRoot, $expectedApplication, [StringComparison]::OrdinalIgnoreCase)) { throw 'Invalid application selection for this install root.' }
-        $old = Join-Path $hostRoot ('.assistant-old-' + [guid]::NewGuid().ToString('N'))
-    }
-
-    $lockPath = Join-Path $installRoot '.lock'
-    $lock = if (Test-Path -LiteralPath $lockPath) { [IO.File]::Open($lockPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+    Initialize-UninstallNative
+    $root = [TwinCatAssistant.Installer.UninstallRoot]::Pin($installRoot)
     try {
+        Assert-UninstallRoot $root.VolumePath $hostRoot @($policyStateRoot)
+        Assert-HostClosed $hostRoot
+        $root.CaptureTree()
+        if ($root.ReadMetadata('.assistant-install-root') -cne 'TwinCatAssistant installation v1') {
+            throw 'Refusing unowned installation root.'
+        }
+        $state = $root.ReadMetadata('state.json') | ConvertFrom-Json
+        if (-not $state -or $state.current -isnot [string] -or $state.current -cnotmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*\z' -or
+            $state.current.EndsWith('.')) { throw 'Invalid installed version.' }
+        if ($state.targetId -isnot [string] -or $state.targetId -cne $targetId -or $state.hostRoot -isnot [string] -or
+            -not [string]::Equals($state.hostRoot, $hostRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Installation belongs to another host.' }
+        if ($state.PSObject.Properties['policyStateRoot']) { Assert-UninstallRoot $root.VolumePath $hostRoot @($state.policyStateRoot) }
+
+        $versionDir = "versions\$($state.current)"
+        $expectedApplication = Join-Path $installRoot "$versionDir\application"
+        $applicationVolume = $root.RequireDirectory("$versionDir\application")
+        $null = $root.RequireDirectory("$versionDir\extension")
+        Assert-UninstallSelection ($root.ReadMetadata("$versionDir\extension\.assistant-owner")) `
+            ($root.ReadMetadata("$versionDir\extension\assistant-installation.json")) $targetId $state.current $expectedApplication $applicationVolume
+
+        $old = $null
+        # Inspect the directory entry itself, including an extension junction with a missing target.
+        $extensionName = Split-Path -Leaf $extension
+        $installed = Get-ChildItem -LiteralPath (Split-Path -Parent $extension) -Force | Where-Object { $_.Name -ieq $extensionName }
+        if ($installed) {
+            Assert-NoLinks $extension
+            if ($installed -isnot [IO.DirectoryInfo]) { throw 'Installed extension must be a directory.' }
+            Assert-UninstallTree $installed
+            Assert-UninstallSelection ([TwinCatAssistant.Installer.UninstallRoot]::ReadLiveMetadata((Join-Path $extension '.assistant-owner'))) `
+                ([TwinCatAssistant.Installer.UninstallRoot]::ReadLiveMetadata((Join-Path $extension 'assistant-installation.json'))) `
+                $targetId $state.current $expectedApplication $applicationVolume
+            $old = Join-Path $hostRoot ('.assistant-old-' + [guid]::NewGuid().ToString('N'))
+        }
+
         Assert-HostClosed $hostRoot
         $markerFile = Get-Item -LiteralPath $marker -Force
         $markerTime = $markerFile.LastWriteTimeUtc
         $journalData = @{ action='Uninstall'; hostRoot=$hostRoot; extension=$extension; old=$old; marker=$marker; markerTimeUtc=$markerTime }
-        $journalBytes = [Text.Encoding]::UTF8.GetBytes(($journalData | ConvertTo-Json))
-        $journalFile = [IO.File]::Open($journal, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-        try { $journalFile.Write($journalBytes, 0, $journalBytes.Length) }
-        finally { $journalFile.Dispose() }
+        $root.CreateJournal([Text.Encoding]::UTF8.GetBytes(($journalData | ConvertTo-Json)))
         $movedOld = $false
         try {
             if ($old) { [IO.Directory]::Move($extension, $old); $movedOld = $true }
@@ -170,20 +473,13 @@ function Remove-HostInstallation([string]$installRoot, [string]$hostRoot, [strin
         } catch {
             if ($movedOld) { [IO.Directory]::Move($old, $extension) }
             if ((Get-Item -LiteralPath $marker -Force).LastWriteTimeUtc -ne $markerTime) { $markerFile.LastWriteTimeUtc = $markerTime }
-            Remove-Item -LiteralPath $journal -Force
+            $root.RemoveJournal()
             throw
         }
         # Leave the journal and ownership records available if irreversible cleanup fails.
-        # Directory.Delete does not descend into directory reparse points during recursive deletion.
         if ($old) { [IO.Directory]::Delete($old, $true) }
-        foreach ($entry in @(Get-ChildItem -LiteralPath $installRoot -Force)) {
-            if ($entry.Name -in @('.lock', '.assistant-install-root', 'state.json', 'transaction.pending')) { continue }
-            if ($entry.PSIsContainer) { [IO.Directory]::Delete($entry.FullName, $true) }
-            else { [IO.File]::Delete($entry.FullName) }
-        }
-    } finally { if ($lock) { $lock.Dispose() } }
-    foreach ($file in @($lockPath, $owned, $statePath, $journal)) { [IO.File]::Delete($file) }
-    [IO.Directory]::Delete($installRoot)
+        $root.Remove()
+    } finally { $root.Dispose() }
 }
 function Invoke-HostTransaction {
     param([ValidateSet('Install','Rollback','Uninstall')][string]$Action,[string]$InstallRoot,[string]$HostRoot,[string]$Interop,[string]$Package,[object]$Target,[string]$InjectFailure,[string]$PolicyStateRoot)

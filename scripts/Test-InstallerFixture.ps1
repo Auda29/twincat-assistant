@@ -157,6 +157,54 @@ try {
   $remove.InstallRoot = $userData
   Invoke-TestUninstall 'overlaps the host or persistent user data'
   $remove.InstallRoot = $install
+
+  $freeDrive = 90..68 | ForEach-Object { "$([char]$_):" } | Where-Object { $_ -notin [IO.Directory]::GetLogicalDrives().TrimEnd('\') } | Select-Object -First 1
+  if ($freeDrive) {
+   & subst.exe $freeDrive $root | Out-Null
+   if ($LASTEXITCODE -eq 0) {
+    try {
+     $remove.PolicyStateRoot = "$freeDrive\owned\not-yet-created"
+     Invoke-TestUninstall 'overlaps the host or persistent user data'
+     $remove.PolicyStateRoot = $policy
+     $remove.InstallRoot = "$freeDrive\local-app-data\TwinCatAssistant"
+     Invoke-TestUninstall 'physical drive is required'
+     Write-Host 'PASS: SUBST install root and aliased missing policy path refused.'
+    } finally {
+     $remove.InstallRoot = $install
+     $remove.PolicyStateRoot = $policy
+     & subst.exe $freeDrive /D | Out-Null
+     if ($LASTEXITCODE) { throw 'Failed to remove the synthetic SUBST drive.' }
+    }
+   } else { $freeDrive = $null }
+  }
+  if (-not $freeDrive) {
+   $aliasRoot = Join-Path $root 'policy-alias'
+   New-Item -ItemType Junction -Path $aliasRoot -Target $install | Out-Null
+   try {
+    $remove.PolicyStateRoot = Join-Path $aliasRoot 'not-yet-created'
+    Invoke-TestUninstall 'overlaps the host or persistent user data'
+    Write-Host 'PASS: aliased missing policy path refused through a junction (SUBST unavailable).'
+   } finally {
+    $remove.PolicyStateRoot = $policy
+    [IO.Directory]::Delete($aliasRoot)
+   }
+  }
+
+  $ancestor = Join-Path $root 'pinned-ancestor'
+  $renamedAncestor = Join-Path $root 'renamed-ancestor'
+  $nestedInstall = Join-Path $ancestor 'nested\install'
+  [IO.Directory]::CreateDirectory($nestedInstall) | Out-Null
+  $pin = [TwinCatAssistant.Installer.UninstallRoot]::Pin($nestedInstall)
+  try {
+   $renameBlocked = $false
+   try { [IO.Directory]::Move($ancestor, $renamedAncestor) }
+   catch { $renameBlocked = $true }
+   if (-not $renameBlocked -or -not (Test-Path -LiteralPath $nestedInstall -PathType Container)) {
+    throw 'Install root ancestor could be renamed during preflight.'
+   }
+  } finally { $pin.Dispose() }
+  [IO.Directory]::Move($ancestor, $renamedAncestor)
+
   Invoke-TestUninstall 'Injected failure' 'after-swap'
   if (Test-Path -LiteralPath $pending) { throw 'Recovered uninstall left a pending journal.' }
   Invoke-TestUninstall
@@ -166,9 +214,34 @@ try {
 
   Invoke-HostTransaction @args -Action Install -Package $p1 | Out-Null
   Remove-Item -LiteralPath $payload -Recurse -Force
+  $backup = Join-Path $root 'copied-install'
+  [IO.Directory]::CreateDirectory($backup) | Out-Null
+  Copy-Item -LiteralPath $owned, $statePath -Destination $backup
+  $sentinel = Join-Path $backup 'unrelated.txt'
+  [IO.File]::WriteAllText($sentinel, 'keep this backup file')
+  $sentinelHash = (Get-FileHash -LiteralPath $sentinel).Hash
+  $stamp = (Get-Item -LiteralPath $marker).LastWriteTimeUtc
+  function Assert-BackupUninstallRefused([string]$reason) {
+    $failure = $null
+    try { Invoke-HostTransaction @remove -Action Uninstall }
+    catch { $failure = $_ }
+    if (-not $failure -or $failure.Exception.Message -notlike "*$reason*") {
+     throw "Expected backup uninstall refusal '$reason', got '$failure'."
+    }
+    if ((Get-FileHash -LiteralPath $sentinel).Hash -cne $sentinelHash -or
+        (Get-Item -LiteralPath $marker).LastWriteTimeUtc -ne $stamp -or (Test-Path -LiteralPath $payload)) {
+     throw 'Refused backup uninstall modified the sentinel or host.'
+    }
+  }
+  $remove.InstallRoot = $backup
+  try {
+   Assert-BackupUninstallRefused 'Required retained directory is missing'
+   Copy-Item -LiteralPath (Join-Path $install 'versions') -Destination $backup -Recurse
+   Assert-BackupUninstallRefused 'Invalid application selection for this install root'
+  } finally { $remove.InstallRoot = $install }
   Invoke-TestUninstall
  } finally { $env:LOCALAPPDATA = $priorLocal }
- Write-Host 'PASS: uninstall after install/update and with missing extension, marker refresh, untouched user/policy data, ownership and junction refusal, and recovery after a failed swap.'
+ Write-Host 'PASS: uninstall after install/update and with missing extension, ancestor pinning, copied root refusal, marker refresh, untouched user/policy data, ownership and junction refusal, and recovery after a failed swap.'
  $badInterop=Join-Path $root 'wrong.dll'; '[assembly:System.Reflection.AssemblyVersion("2.0.0.0")] public class Wrong {}' | Set-Content $src
  & $csc /nologo /target:library "/out:$badInterop" $src
  $failed=$false; try { Assert-Interop $hostDll $badInterop } catch { $failed=$true }; if (-not $failed) { throw 'Wrong interop accepted.' }
