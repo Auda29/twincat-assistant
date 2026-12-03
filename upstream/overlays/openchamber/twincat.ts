@@ -92,10 +92,17 @@ export function twinCatActiveProfile() {
   return editorProfile && matchesProfileContext(editorProfile) ? editorProfile.profile : TWINCAT_ANALYSIS_PROFILE;
 }
 export const twinCatProfilePending = () => requestedProfile !== null;
+export const twinCatSendDeferredError = z.preprocess(
+  error => error instanceof Error ? error : undefined,
+  z.object({ code: z.enum(['twincat_chat_selection_changed', 'twincat_profile_switch_pending']) }),
+);
+type TwinCatSendDeferredError = z.infer<typeof twinCatSendDeferredError>;
+function sendDeferred(code: TwinCatSendDeferredError['code'], message: string) {
+  return Object.assign(new Error(message), { code });
+}
 export function requireTwinCatProfileSettled() {
-  if (twinCatProfilePending()) throw Object.assign(
-    new Error(useI18nStore.getState().dictionary['chat.twincat.profile.switching']),
-    { code: 'twincat_profile_switch_pending' as const },
+  if (twinCatProfilePending()) throw sendDeferred(
+    'twincat_profile_switch_pending', useI18nStore.getState().dictionary['chat.twincat.profile.switching'],
   );
 }
 export function isSelectedTwinCatChat(sessionId: string, directory?: string | null) {
@@ -107,13 +114,9 @@ export function checkTwinCatSendTarget(sessionId: string, directory?: string | n
   requireTwinCatProfileSettled();
   const selected = isSelectedTwinCatChat(sessionId, directory);
   if (requireSelectedChat && !selected) {
-    throw Object.assign(new Error('TwinCAT chat selection changed before dispatch'), { code: 'twincat_chat_selection_changed' as const });
+    throw sendDeferred('twincat_chat_selection_changed', 'TwinCAT chat selection changed before dispatch');
   }
   return selected;
-}
-export function isTwinCatSendDeferred(error: unknown) {
-  return error instanceof Error && 'code' in error
-    && (error.code === 'twincat_chat_selection_changed' || error.code === 'twincat_profile_switch_pending');
 }
 export function twinCatProfileForChat(sessionId: string, directory?: string | null) {
   return isSelectedTwinCatChat(sessionId, directory) ? twinCatActiveProfile() : TWINCAT_ANALYSIS_PROFILE;

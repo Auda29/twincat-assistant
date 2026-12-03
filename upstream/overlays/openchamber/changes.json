@@ -12294,7 +12294,7 @@
     "changes": [
       [
         "import { useSessionUIStore } from '@/sync/session-ui-store';",
-        "import { useSessionUIStore } from '@/sync/session-ui-store';\nimport { isSelectedTwinCatChat, isTwinCatSendDeferred, isTwinCatEmbedded, subscribeTwinCatEmbedding, twinCatProfilePending } from '@/lib/twincat/twincat';"
+        "import { useSessionUIStore } from '@/sync/session-ui-store';\nimport { isSelectedTwinCatChat, isTwinCatEmbedded, subscribeTwinCatEmbedding, twinCatProfilePending, twinCatSendDeferredError } from '@/lib/twincat/twincat';"
       ],
       [
         "  const queuedMessages = useMessageQueueStore((state) => state.queuedMessages);",
@@ -12314,7 +12314,7 @@
       ],
       [
         "      } catch (error) {\n        console.warn('[queue] queued auto-send failed:', error);",
-        "      } catch (error) {\n        if (isTwinCatSendDeferred(error)) {\n          sendFailuresRef.current.delete(targetKey);\n          // Selection may have returned while this attempt was still in flight.\n          setRetryTick((value) => value + 1);\n          return;\n        }\n        console.warn('[queue] queued auto-send failed:', error);"
+        "      } catch (error) {\n        if (twinCatSendDeferredError.safeParse(error).success) {\n          sendFailuresRef.current.delete(targetKey);\n          // Selection may have returned while this attempt was still in flight.\n          setRetryTick((value) => value + 1);\n          return;\n        }\n        console.warn('[queue] queued auto-send failed:', error);"
       ]
     ]
   },
