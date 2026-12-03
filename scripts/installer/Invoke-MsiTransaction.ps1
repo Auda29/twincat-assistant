@@ -146,7 +146,7 @@ if ($Action -eq 'StageUninstall') {
     exit 0
 }
 
-if ($systemAccount -or [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+if (!$systemAccount -and [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
     $env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData')
     if (!$env:LOCALAPPDATA) {
         $env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify')

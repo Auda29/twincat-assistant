@@ -13,6 +13,20 @@ try {
  'public class HostType { public InteropType Value; }' | Set-Content $src2
  & $csc /nologo /target:library "/reference:$interop" "/out:$hostDll" $src2
  if ($LASTEXITCODE) { throw 'Host fixture compile failed.' }
+ $originalInspector = $script:interopInspector
+ $script:interopInspector = Join-Path $root 'interop launch probe.ps1'
+ @'
+param([string]$HostDll, [string]$ReferenceName)
+$options = [Environment]::GetCommandLineArgs()[1..5] -join ' '
+if ($options -cne '-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File') {
+    throw "Unexpected interop launch options: $options"
+}
+$interop = [IO.Path]::Combine([IO.Path]::GetDirectoryName($HostDll), $ReferenceName + '.dll')
+[Console]::Out.Write([Reflection.AssemblyName]::GetAssemblyName($interop).FullName)
+'@ | Set-Content -LiteralPath $script:interopInspector
+ try { Assert-Interop $hostDll $interop }
+ finally { $script:interopInspector = $originalInspector }
+ Write-Host 'PASS interop inspector launched with RemoteSigned and NonInteractive.'
  $hostRoot=Join-Path $root 'fake-host'; $ext=Join-Path $hostRoot 'Common7/IDE/Extensions'
  New-Item -ItemType Directory $ext -Force | Out-Null
  $marker=Join-Path $ext 'extensions.configurationchanged'; Set-Content $marker 'keep'
@@ -43,7 +57,7 @@ try {
  [IO.File]::WriteAllText((Join-Path $install 'operator-data/binding.json'),'{"session":"synthetic","project":"PLC_A"}')
  $dataHashes=@{}
  foreach($file in Get-ChildItem (Join-Path $install 'operator-data') -File){$dataHashes[$file.Name]=(Get-FileHash $file.FullName).Hash}
- $state=Invoke-HostTransaction @args -Action Install -Package $p2 -PolicyStateRoot (Join-Path $root 'synthetic-system-profile') -MachineWide
+ $state=Invoke-HostTransaction @args -Action Install -Package $p2 -MachineWide
  if ($state.previous -ne '1.0.0') { throw 'Update failed.' }
  $upgradedState = Get-Content -LiteralPath (Join-Path $install 'state.json') -Raw | ConvertFrom-Json
  if ($upgradedState.policyUserSid -cne $operatorSid -or $upgradedState.policyStateRoot -cne $operatorStateRoot) {
@@ -144,6 +158,13 @@ try {
   Invoke-TestUninstall 'Installation belongs to another host'
   if ([IO.File]::ReadAllText($statePath) -cne $foreignStateText) { throw 'Foreign installation state was modified.' }
   [IO.File]::WriteAllText($statePath, $stateText)
+  $overlappingState = $stateText | ConvertFrom-Json
+  $overlappingState.policyStateRoot = Join-Path $install 'recorded-policy-state'
+  [IO.File]::WriteAllText($statePath, ($overlappingState | ConvertTo-Json))
+  $remove.PolicyStateRoot = $null
+  Invoke-TestUninstall 'overlaps the host or persistent user data'
+  $remove.PolicyStateRoot = $policy
+  [IO.File]::WriteAllText($statePath, $stateText)
   $owner = Join-Path $payload '.assistant-owner'
   $ownerText = [IO.File]::ReadAllText($owner)
   $foreignOwner = $ownerText.Replace('1.2.0', '1.1.0')
@@ -171,8 +192,10 @@ try {
    } finally { [IO.Directory]::Delete($junction) }
   }
   $remove.InstallRoot = $userData
+  $remove.PolicyStateRoot = $null
   Invoke-TestUninstall 'overlaps the host or persistent user data'
   $remove.InstallRoot = $install
+  $remove.PolicyStateRoot = $policy
 
   $freeDrive = 90..68 | ForEach-Object { "$([char]$_):" } | Where-Object { $_ -notin [IO.Directory]::GetLogicalDrives().TrimEnd('\') } | Select-Object -First 1
   if ($freeDrive) {
@@ -239,7 +262,7 @@ try {
   if (Test-Path -LiteralPath $pending) { throw 'Recovered uninstall left a pending journal.' }
   Invoke-TestUninstall
 
-  Invoke-HostTransaction @args -Action Install -Package $p1 -PolicyStateRoot (Join-Path $root 'synthetic-system-profile') -MachineWide | Out-Null
+  Invoke-HostTransaction @args -Action Install -Package $p1 -MachineWide | Out-Null
   $freshState = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
   if ($freshState.PSObject.Properties['policyUserSid'] -or $freshState.PSObject.Properties['policyStateRoot']) {
    throw 'Fresh machine-wide install persisted a policy rollback binding.'
@@ -250,10 +273,26 @@ try {
   if (!$failure -or $failure.Exception.Message -notlike '*Fresh machine-wide MSI installations do not record one*') {
    throw "Expected unbound machine-wide rollback refusal, got '$failure'."
   }
-  Invoke-HostTransaction @remove -Action Uninstall -MachineWide
+  $remove.PolicyStateRoot = $null
+  $restrictedAcl = [IO.Directory]::GetAccessControl($userData)
+  $denyList = [Security.AccessControl.FileSystemAccessRule]::new(
+   [Security.Principal.SecurityIdentifier]::new($operatorSid), 'ListDirectory', 'Deny')
+  $restrictedAcl.AddAccessRule($denyList)
+  try {
+   [IO.Directory]::SetAccessControl($userData, $restrictedAcl)
+   try {
+    $null = [IO.Directory]::GetFileSystemEntries($userData)
+    throw 'The fixture user data directory could be listed.'
+   } catch [UnauthorizedAccessException] {}
+   Invoke-HostTransaction @remove -Action Uninstall -MachineWide
+  } finally {
+   $restrictedAcl.RemoveAccessRuleSpecific($denyList)
+   [IO.Directory]::SetAccessControl($userData, $restrictedAcl)
+   $remove.PolicyStateRoot = $policy
+  }
   if ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $payload)) { throw 'Machine-wide uninstall left installed files.' }
   Assert-UserDataPreserved
-  Write-Host 'PASS: machine-wide upgrade preserved operator rollback and fresh machine-wide install refused policy rollback and uninstalled cleanly.'
+  Write-Host 'PASS: machine-wide upgrade preserved operator rollback and fresh machine-wide install refused policy rollback and uninstalled with an unreadable user data directory.'
 
   Invoke-HostTransaction @args -Action Install -Package $p1 | Out-Null
   Remove-Item -LiteralPath $payload -Recurse -Force

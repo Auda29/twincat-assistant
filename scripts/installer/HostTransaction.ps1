@@ -32,7 +32,7 @@ function Assert-Interop([string]$hostDll, [string]$interop) {
     $hostDll = (Get-Item -LiteralPath $hostDll).FullName
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $info.Arguments = '-NoProfile -NonInteractive -File "{0}" -HostDll "{1}" -ReferenceName TCatSysManagerLib' -f $interopInspector, $hostDll
+    $info.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{0}" -HostDll "{1}" -ReferenceName TCatSysManagerLib' -f $interopInspector, $hostDll
     $info.UseShellExecute = $false; $info.CreateNoWindow = $true; $info.RedirectStandardOutput = $true; $info.RedirectStandardError = $true
     $info.EnvironmentVariables.Remove('PSModulePath')
     $process = [Diagnostics.Process]::Start($info)

@@ -45,6 +45,64 @@ try {
    if(-not $blocked -or (Test-Path -LiteralPath $blockedInstall)){throw "Registered-host action $action was not blocked before mutation"}
   }
  } finally {$env:LOCALAPPDATA=$priorLocal}
+
+ $setup = Join-Path $base 'machine-wide fixture'
+ New-Item -ItemType Directory -Path $setup | Out-Null
+ Copy-Item -Path "$PSScriptRoot/installer/*.ps1" -Destination $setup
+ @'
+param([string]$TargetsPath, [switch]$RequireAlphaTarget)
+$options = [Environment]::GetCommandLineArgs()[1..5] -join ' '
+if ($options -cne '-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File') {
+    throw "Unexpected inventory launch options: $options"
+}
+'{"collection":{"mode":"live-read-only"},"evaluation":{"hosts":[]}}'
+'@ | Set-Content -LiteralPath (Join-Path $setup 'Get-AssistantHostInventory.ps1')
+ $entryPoint = Join-Path $setup 'Invoke-Installer.ps1'
+ $restrictedLocal = Join-Path $base 'restricted-local-app-data'
+ $restricted = Join-Path $restrictedLocal 'TwinCatAssistant'
+ $null = [IO.Directory]::CreateDirectory($restricted)
+ $restrictedProfile = Join-Path $restricted 'native-chat.json'
+ [IO.File]::WriteAllBytes($restrictedProfile, $original)
+ $restrictedAcl = [IO.Directory]::GetAccessControl($restricted)
+ $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+ try {
+  $denyRead = [Security.AccessControl.FileSystemAccessRule]::new(
+   $identity.User, 'Read', 'ContainerInherit,ObjectInherit', 'None', 'Deny')
+ } finally { $identity.Dispose() }
+ $restrictedAcl.AddAccessRule($denyRead)
+ try {
+  [IO.Directory]::SetAccessControl($restricted, $restrictedAcl)
+  $env:LOCALAPPDATA = $restrictedLocal
+  [Environment]::SetEnvironmentVariable('TWINCAT_ASSISTANT_TEST_CONFIG', $null, 'Process')
+  try {
+   $null = Resolve-InstallerProfile
+   throw 'The restricted fixture profile was readable.'
+  } catch [UnauthorizedAccessException] {}
+
+  foreach ($action in @('Install', 'Uninstall')) {
+   [Environment]::SetEnvironmentVariable('TWINCAT_ASSISTANT_TEST_CONFIG', $null, 'Process')
+   try {
+    & $entryPoint -MachineWide -Action $action -InstallRoot $blockedInstall | Out-Null
+    throw "Expected the fixture inventory to stop machine-wide $action."
+   } catch {
+    if ($_.Exception.Message -notlike 'Select exactly one eligible host*') { throw }
+   }
+   [Environment]::SetEnvironmentVariable('TWINCAT_ASSISTANT_TEST_CONFIG', $config, 'Process')
+   try {
+    & $entryPoint -MachineWide -Action $action -InstallRoot $blockedInstall | Out-Null
+    throw "Machine-wide $action accepted a private data override."
+   } catch {
+    if ($_.Exception.Message -notlike 'Private data override is validated, but registered-host deployment is forbidden*') { throw }
+   }
+   if (Test-Path -LiteralPath $blockedInstall) { throw "Machine-wide preflight mutated the install root: $action" }
+  }
+ } finally {
+  $env:LOCALAPPDATA = $priorLocal
+  $restrictedAcl.RemoveAccessRuleSpecific($denyRead)
+  [IO.Directory]::SetAccessControl($restricted, $restrictedAcl)
+ }
+ Write-Host 'PASS machine-wide Install and Uninstall skipped the unreadable profile, launched inventory with RemoteSigned and NonInteractive, and refused private data overrides.'
+
  $link=Join-Path $profile 'config-link.json';New-Item -ItemType HardLink -Path $link -Target $config|Out-Null
  Refused {Resolve-InstallerProfile -LocalAppData $local -SystemDotNetRoot $systemDotNet}
  Remove-Item -LiteralPath $link

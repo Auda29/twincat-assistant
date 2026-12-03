@@ -9,16 +9,22 @@ Write-Host 'Pruefe Benutzerprofil und TwinCAT-Host ...'
 . "$PSScriptRoot/HostTransaction.ps1"
 . "$PSScriptRoot/RuntimePrerequisites.ps1"
 . "$PSScriptRoot/NativeProfile.ps1"
-# Resolve process-only isolation before creating any install state.
-$profile = Resolve-InstallerProfile
-$policyStateRoot = $profile.StateRoot
-if ($profile.Contract -ceq 'host-test-override-v1') {
+# Machine-wide deployment must not inspect the operator's profile.
+$policyStateRoot = $null
+if ($MachineWide) {
+    $privateOverride = [Environment]::GetEnvironmentVariables('Process').Contains('TWINCAT_ASSISTANT_TEST_CONFIG')
+} else {
+    $profile = Resolve-InstallerProfile
+    $policyStateRoot = $profile.StateRoot
+    $privateOverride = $profile.Contract -ceq 'host-test-override-v1'
+}
+if ($privateOverride) {
     throw 'Private data override is validated, but registered-host deployment is forbidden until an isolated extension-search target is implemented.'
 }
 $inventoryScript = Join-Path $PSScriptRoot 'Get-AssistantHostInventory.ps1'
 $targetsPath = Join-Path $PSScriptRoot 'host-targets.json'
 # This command always collects local live facts. No supplied-inventory option is exposed.
-$json = & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -File $inventoryScript -TargetsPath $targetsPath -RequireAlphaTarget
+$json = & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $inventoryScript -TargetsPath $targetsPath -RequireAlphaTarget
 if ($LASTEXITCODE -ne 0) { throw 'No eligible alpha host found by live inventory.' }
 $inventory = ($json | Out-String) | ConvertFrom-Json
 if ($inventory.collection.mode -cne 'live-read-only') { throw 'Live host inventory required.' }

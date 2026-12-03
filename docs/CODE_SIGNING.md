@@ -185,10 +185,13 @@ execution, before changing the launch option. Group Policy continues to
 take precedence over the process preference.
 
 The MSI launches Windows PowerShell under Local System (`SYSTEM`) with
-`-ExecutionPolicy RemoteSigned`. Group Policy (`MachinePolicy`) takes
-precedence over that process setting. If Group Policy requires `AllSigned`,
-the non-interactive process needs script signatures from a publisher trusted
-under `SYSTEM`.
+`-ExecutionPolicy RemoteSigned`. The installer also passes
+`-NonInteractive -ExecutionPolicy RemoteSigned` to the separate Windows
+PowerShell processes for `Get-AssistantHostInventory.ps1` and
+`Inspect-HostInterop.ps1`. Group Policy (`MachinePolicy`) takes precedence
+over these process settings. If Group Policy requires `AllSigned`, the
+non-interactive MSI processes need script signatures from a publisher
+trusted under `SYSTEM`.
 
 [Windows PowerShell 5.1 execution policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-5.1)
 
