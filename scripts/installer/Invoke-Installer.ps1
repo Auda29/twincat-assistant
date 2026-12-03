@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][ValidateSet('Install','Rollback')][string]$Action,
+param([Parameter(Mandatory)][ValidateSet('Install','Rollback','Uninstall')][string]$Action,
       [Parameter(Mandatory)][string]$InstallRoot,
       [string]$HostId)
 $ErrorActionPreference = 'Stop'
@@ -64,8 +64,16 @@ if ($Action -eq 'Rollback') {
     $runtimePackage = Join-Path $InstallRoot "versions/$($current.previous)/application"
     $null = Test-ApplicationPackage $runtimePackage
 }
-$programs = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
-Assert-ApplicationRuntimePrerequisites $runtimePackage (Join-Path $programs 'dotnet')
-Write-Host 'Voraussetzungen erfuellt. Installiere bzw. stelle die ausgewaehlte Version wieder her ...'
+if ($Action -eq 'Uninstall') {
+    Write-Host 'Host geprueft. Pruefe die Installation vor dem Entfernen ...'
+} else {
+    $programs = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
+    Assert-ApplicationRuntimePrerequisites $runtimePackage (Join-Path $programs 'dotnet')
+    Write-Host 'Voraussetzungen erfuellt. Installiere bzw. stelle die ausgewaehlte Version wieder her ...'
+}
 Invoke-HostTransaction -PolicyStateRoot $policyStateRoot -Action $Action -InstallRoot $InstallRoot -HostRoot $hostRoot -Interop $interop -Package $package -Target $target[0]
-Write-Host 'Host files registered with the selected packaged runtime. Real-host acceptance remains separate.'
+if ($Action -eq 'Uninstall') {
+    Write-Host 'Installation entfernt. Nutzerdaten wurden beibehalten.'
+} else {
+    Write-Host 'Host files registered with the selected packaged runtime. Real-host acceptance remains separate.'
+}

@@ -224,10 +224,25 @@ The installer writes to:
 3. Per-user runtime data, logs and settings under
    `%LOCALAPPDATA%\TwinCatAssistant`.
 
-To completely uninstall TwinCAT Assistant:
+Close TcXaeShell and run the Setup Wizard that offers **Deinstallieren**.
+Select the managed installation directory and click **Deinstallieren**.
+The same action is available from the setup executable:
+
+~~~powershell
+& $setup -Action Uninstall -InstallRoot 'C:\Program Files\TwinCatAssistant'
+~~~
+
+Uninstall removes the managed application directory with all retained versions
+and its owned host extension. It updates the host extension cache marker.
+It preserves chats, provider settings, Knowledge data and installer logs under
+`%LOCALAPPDATA%\TwinCatAssistant`. Recover any pending installer transaction
+before uninstalling. A .NET 8 runtime is unnecessary for this action.
+
+For setup builds without **Deinstallieren**, use the manual fallback:
 
 1. Close all running `TcXaeShell.exe` instances.
-2. From an elevated Administrator prompt, remove the TcXaeShell extension
+2. Verify that the extension belongs to the intended installation. From an
+   elevated Administrator prompt, remove the TcXaeShell extension
    folder `C:\Program Files (x86)\Beckhoff\TcXaeShell\Common7\IDE\Extensions\TwinCatAssistant.Native.X86`
    and update the modification timestamp of
    `C:\Program Files (x86)\Beckhoff\TcXaeShell\Common7\IDE\Extensions\extensions.configurationchanged`

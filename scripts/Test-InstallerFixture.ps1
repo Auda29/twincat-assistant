@@ -60,6 +60,115 @@ try {
  if([Convert]::ToBase64String($restored) -cne [Convert]::ToBase64String($login)){throw 'Rollback credentials no longer decrypt for the original user'}
  Set-Content (Join-Path $payload 'payload.txt') 'changed'
  $failed=$false; try { Invoke-HostTransaction @args -Action Rollback | Out-Null } catch { $failed=$true }; if (-not $failed) { throw 'Changed extension accepted.' }
+ Copy-Item -LiteralPath (Join-Path $install 'versions/1.0.0/extension/payload.txt') -Destination $payload -Force
+
+ $local = Join-Path $root 'local-app-data'
+ $userData = Join-Path $local 'TwinCatAssistant'
+ $policy = Join-Path $root 'custom-policy'
+ $userFiles = @{
+  (Join-Path $userData 'chats/session.json') = 'chat'
+  (Join-Path $userData 'provider.json') = 'provider settings'
+  (Join-Path $userData 'knowledge/corpus.db') = 'knowledge'
+  (Join-Path $userData 'installer-logs/setup.log') = 'previous installer log'
+  (Join-Path $policy 'policy.json') = 'custom policy state'
+ }
+ foreach ($file in $userFiles.Keys) {
+  [IO.Directory]::CreateDirectory((Split-Path -Parent $file)) | Out-Null
+  [IO.File]::WriteAllText($file, $userFiles[$file])
+ }
+ function Assert-UserDataPreserved {
+  foreach ($file in $userFiles.Keys) {
+   if ([IO.File]::ReadAllText($file) -cne $userFiles[$file]) { throw "Uninstall changed user data: $file" }
+  }
+ }
+ $state = Invoke-HostTransaction @args -Action Install -Package $p3 -PolicyStateRoot $policy
+ if ($state.previous -ne '1.0.0' -or -not (Test-Path -LiteralPath (Join-Path $install 'versions/1.0.0'))) { throw 'Uninstall fixture has no retained version.' }
+ $remove = @{InstallRoot=$install; HostRoot=$hostRoot; Target=$target; PolicyStateRoot=$policy}
+ function Invoke-TestUninstall([string]$reason, [string]$injectFailure) {
+  $stamp = [DateTime]::UtcNow.AddDays(-1)
+  (Get-Item -LiteralPath $marker).LastWriteTimeUtc = $stamp
+  $stamp = (Get-Item -LiteralPath $marker).LastWriteTimeUtc
+  $failure = $null
+  try { Invoke-HostTransaction @remove -Action Uninstall -InjectFailure $injectFailure }
+  catch { $failure = $_ }
+  if ($reason) {
+   if (-not $failure -or $failure.Exception.Message -notlike "*$reason*") { throw "Expected uninstall refusal '$reason', got '$failure'." }
+   if (-not (Test-Path -LiteralPath $install -PathType Container) -or
+       (Get-Content -LiteralPath (Join-Path $payload 'payload.txt')).Trim() -cne '1.2.0' -or
+       (Get-Item -LiteralPath $marker).LastWriteTimeUtc -ne $stamp) { throw "Refused uninstall changed the installation: $reason" }
+  } else {
+   if ($failure) { throw $failure }
+   if ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $payload) -or
+       (Get-Item -LiteralPath $marker).LastWriteTimeUtc -le $stamp -or
+       @(Get-ChildItem -LiteralPath $hostRoot -Directory -Force -Filter '.assistant-old-*').Count) { throw 'Uninstall did not remove the installation and refresh the host marker.' }
+  }
+  if ((Get-Content -LiteralPath $marker -Raw).Trim() -cne 'keep') { throw 'Uninstall changed the host marker contents.' }
+  Assert-UserDataPreserved
+ }
+ $priorLocal = $env:LOCALAPPDATA
+ try {
+  $env:LOCALAPPDATA = $local
+  $owned = Join-Path $install '.assistant-install-root'
+  $savedOwner = Join-Path $root 'saved-root-owner'
+  [IO.File]::Move($owned, $savedOwner)
+  Invoke-TestUninstall 'unowned installation root'
+  if (Test-Path -LiteralPath $owned) { throw 'Uninstall adopted an unowned root.' }
+  [IO.File]::Move($savedOwner, $owned)
+  $pending = Join-Path $install 'transaction.pending'
+  [IO.File]::WriteAllText($pending, 'recovery required')
+  Invoke-TestUninstall 'manual recovery'
+  if ([IO.File]::ReadAllText($pending) -cne 'recovery required') { throw 'Pending journal was modified.' }
+  Remove-Item -LiteralPath $pending
+  $statePath = Join-Path $install 'state.json'
+  $stateText = [IO.File]::ReadAllText($statePath)
+  $foreignState = $stateText | ConvertFrom-Json
+  $foreignState.hostRoot = Join-Path $root 'other-host'
+  $foreignStateText = $foreignState | ConvertTo-Json
+  [IO.File]::WriteAllText($statePath, $foreignStateText)
+  Invoke-TestUninstall 'Installation belongs to another host'
+  if ([IO.File]::ReadAllText($statePath) -cne $foreignStateText) { throw 'Foreign installation state was modified.' }
+  [IO.File]::WriteAllText($statePath, $stateText)
+  $owner = Join-Path $payload '.assistant-owner'
+  $ownerText = [IO.File]::ReadAllText($owner)
+  $foreignOwner = $ownerText.Replace('1.2.0', '1.1.0')
+  [IO.File]::WriteAllText($owner, $foreignOwner)
+  Invoke-TestUninstall 'ownership marker mismatch'
+  if ([IO.File]::ReadAllText($owner) -cne $foreignOwner) { throw 'Foreign extension owner was modified.' }
+  [IO.File]::WriteAllText($owner, $ownerText)
+  $selector = Join-Path $payload 'assistant-installation.json'
+  $selectorText = [IO.File]::ReadAllText($selector)
+  $selection = $selectorText | ConvertFrom-Json
+  $selection.applicationRoot = Join-Path $root 'other-install/versions/1.2.0/application'
+  $foreignSelector = $selection | ConvertTo-Json
+  [IO.File]::WriteAllText($selector, $foreignSelector)
+  Invoke-TestUninstall 'Invalid application selection for this install root'
+  if ([IO.File]::ReadAllText($selector) -cne $foreignSelector) { throw 'Foreign extension selection was modified.' }
+  [IO.File]::WriteAllText($selector, $selectorText)
+  foreach ($parent in @((Join-Path $install 'versions/1.0.0'), $payload)) {
+   $junction = Join-Path $parent 'junction'
+   New-Item -ItemType Junction -Path $junction -Target $userData | Out-Null
+   try {
+    Invoke-TestUninstall 'Reparse point refused'
+    if (-not ((Get-Item -LiteralPath $junction -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+     throw 'Uninstall replaced the junction.'
+    }
+   } finally { [IO.Directory]::Delete($junction) }
+  }
+  $remove.InstallRoot = $userData
+  Invoke-TestUninstall 'overlaps the host or persistent user data'
+  $remove.InstallRoot = $install
+  Invoke-TestUninstall 'Injected failure' 'after-swap'
+  if (Test-Path -LiteralPath $pending) { throw 'Recovered uninstall left a pending journal.' }
+  Invoke-TestUninstall
+
+  Invoke-HostTransaction @args -Action Install -Package $p1 | Out-Null
+  Invoke-TestUninstall
+
+  Invoke-HostTransaction @args -Action Install -Package $p1 | Out-Null
+  Remove-Item -LiteralPath $payload -Recurse -Force
+  Invoke-TestUninstall
+ } finally { $env:LOCALAPPDATA = $priorLocal }
+ Write-Host 'PASS: uninstall after install/update and with missing extension, marker refresh, untouched user/policy data, ownership and junction refusal, and recovery after a failed swap.'
  $badInterop=Join-Path $root 'wrong.dll'; '[assembly:System.Reflection.AssemblyVersion("2.0.0.0")] public class Wrong {}' | Set-Content $src
  & $csc /nologo /target:library "/out:$badInterop" $src
  $failed=$false; try { Assert-Interop $hostDll $badInterop } catch { $failed=$true }; if (-not $failed) { throw 'Wrong interop accepted.' }

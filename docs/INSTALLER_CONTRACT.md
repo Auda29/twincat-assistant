@@ -16,7 +16,7 @@ builder must omit `TCatSysManagerLib.dll` and opaque `.vsix` files; the installe
 refuses them. The complete manifest checks file sizes and hashes, path safety,
 ordering, inventory and links. It does not authenticate the publisher.
 
-The production EXE accepts `-Action Install|Rollback -InstallRoot <absolute>`
+The production EXE accepts `-Action Install|Rollback|Uninstall -InstallRoot <absolute>`
 and optionally `-HostId <inventory host id>`. It runs its included
 `Get-AssistantHostInventory.ps1 -RequireAlphaTarget` against this machine; no
 supplied inventory parameter is accepted. It requires exactly one selected
@@ -62,6 +62,15 @@ The new C1 rollback path selectively downgrades only validated managed policy
 and packaged paths under existing journals/locks. It requires the new installer,
 recorded same-user StateRoot and an exact known C0 capability. See
 [policy rollback](POLICY_ROLLBACK.md).
+
+Uninstall uses the same live host and profile preflight. It requires a marked
+installation root with valid state for the selected host and no pending
+transaction. If the extension exists, its owner marker and application selector
+must match the installation. Uninstall refuses reparse points in either tree,
+removes the owned extension and all installed versions, and updates the host
+marker even when the extension was already removed. It skips application
+package and .NET 8 runtime validation and preserves per-user data and policy
+state. See [uninstall instructions](CODE_SIGNING.md#system-changes-and-uninstall-instructions).
 
 ## Packaged runtime selection
 

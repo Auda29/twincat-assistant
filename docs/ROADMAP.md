@@ -1,10 +1,8 @@
 # Implementation Roadmap
 
-Release status reconciled: **2026-11-27**; immediate priority updated **2026-11-30**.
-Older implementation/milestone snapshots retain
-their dates. [Status](STATUS.md) records evidence; this document defines work order
-and exit gates. [MVP](MVP.md) describes the eventual product, not current prototype
-permissions. No delivery dates or effort estimates are committed.
+Release and source status reconciled on **2026-12-03**.
+[Status](STATUS.md) records evidence. [MVP](MVP.md) describes the eventual product.
+This roadmap defines work order and exit gates.
 
 The [solution startup investigation](SOLUTION_STARTUP_INVESTIGATION.md) remains
 open. Host acceptance must include cold startup with restored PLC editors and the
@@ -12,35 +10,52 @@ Assistant window. The observed toolbox wait has not been attributed to Assistant
 
 ## Immediate priority before new features
 
-Verify the [engineering dialog placement fix](ENGINEERING_DIALOG_PLACEMENT.md)
-in the installed IDE before starting new features. The source fix binds consent
-and diff dialogs to the correct IDE instance and monitor; standalone tests pass
-on both available displays in x86 and x64. The published Beta 12 installer is
-unchanged. Installed acceptance must cover moving the IDE between monitors,
-with separate checks for mixed scaling and a floating Assistant pane.
+Validate the published workflows in the installed IDE before starting new
+features. For [approval and diff dialog placement](ENGINEERING_DIALOG_PLACEMENT.md),
+move the owning IDE between monitors and check mixed scaling and a floating
+Assistant pane. Standalone placement tests passed across two displays in x86 and
+x64.
 
 ## Current release and remaining work
 
-[Beta 12](releases/native-v0.2.0-beta.12.md) is published for TwinCAT 3.1.4024.78 /
-TcXaeShell 15 x86. It includes the packaged installer, persistent project chats,
-shared German/English UI, Analysis, approved ST editing/rollback and object
-creation in Editor, and read-only Debug samples, condition waits and watches.
-Editor and Debug support separately approved selective builds and build-owned
-diagnostics. Engineering is pinned to 0.5.13 and Knowledge to 0.1.2.
+[Beta 14 (`native-v0.2.0-beta.14`)](releases/native-v0.2.0-beta.14.md) is the
+latest published release for TwinCAT 3.1.4024.78 with TcXaeShell 15 x86.
+Engineering MCP 0.7.0 adds semantic cross-references and call hierarchy for
+saved PLC source. The active project profile survives transient TwinCAT XAE
+online-mode events and resumes live permissions after WebView revalidation.
+[Beta 13](releases/native-v0.2.0-beta.13.md) added saved hardware topology,
+I/O links and PLC tasks, plus live IDE Error List and Output pane snapshots and
+approval and diff dialog placement on the owning IDE monitor.
 
-The complete local source-to-installer pipeline passes all 23 stages. An isolated
-live TwinCAT run verifies saved/unsaved project detection and a selective build
-with 0 errors and 0 warnings. These checks do not close the installed-host gates.
-Hosted source CI also needs the existing source-contract lint failure corrected;
-the release commit's failed run is recorded in [Status](STATUS.md).
+Post-Beta-14 work for the next release:
+
+- The Assistant, Engineering and Knowledge repositories use MIT licensing.
+  The Assistant pins the MIT-licensed Knowledge MCP 0.1.3 wheel and starts it
+  with embedded Python via `python.exe -I -B -m twincat_knowledge`, which
+  replaces the `twincat-knowledge.exe` launcher.
+- Installer hardening adds isolated interop metadata inspection with
+  `Inspect-HostInterop.ps1`, ACL-protected temporary staging and PE VersionInfo
+  metadata. The provider-agnostic signing hook signs staged artifacts before
+  packaging and signs the finished installer after linking.
+  [Signing policy](CODE_SIGNING.md)
+- The native setup wizard can uninstall a managed installation and refresh the
+  host extension cache while preserving per-user data. Synthetic fixtures
+  verify removal and ownership checks. [Installer contract](INSTALLER_CONTRACT.md)
+- Hosted `Portable checks` passed on `main` after the dependency audit and
+  source contract fixes, including commit `f2665e9674cc86c938454bee0a3c82dc97879cb2`.
+  [Successful run](https://github.com/Auda29/twincat-assistant/actions/runs/47087689058)
 
 Remaining work and exit gates:
 
 - **Installed-host acceptance:** exercise Editor edits/creation/rollback, Debug
   waits/watches, profile changes with queued follow-ups, builds and diagnostic
   navigation in the installed application. Verify provider login, managed
-  update/rollback with retained conversations and credentials, cold startup,
-  restored editors and multiple-IDE isolation.
+  update, rollback and uninstall with retained conversations and credentials,
+  cold startup, restored editors and multiple-IDE isolation on TwinCAT
+  3.1.4024.78.
+- **Authenticode signing:** complete provider onboarding and verify signed
+  release artifacts end to end. SignPath Foundation prequalification remains
+  open. Published Beta 14 installers are unsigned.
 - **Knowledge acceptance:** verify typed extraction quality, citations and
   startup/search performance on a real operator corpus. Earlier local corpus
   measurements do not establish acceptance for the released typed tools.

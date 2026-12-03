@@ -73,9 +73,124 @@ function Assert-HostClosed([string]$hostRoot) {
         if (-not $process.Path -or [string]::Equals($process.Path,$executable,[StringComparison]::OrdinalIgnoreCase)) { throw 'Close the selected TcXaeShell and retry; the installer will not close it.' }
     }
 }
+function Assert-UninstallTree([IO.DirectoryInfo]$root) {
+    # Inspect each entry before descending so the scan never follows a junction.
+    $directories = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+    $directories.Push($root)
+    while ($directories.Count) {
+        foreach ($entry in @(Get-ChildItem -LiteralPath $directories.Pop().FullName -Force)) {
+            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse point refused: $($entry.FullName)" }
+            if ($entry.PSIsContainer) { $directories.Push($entry) }
+        }
+    }
+}
+function Assert-UninstallRoot([string]$installRoot, [string]$hostRoot, [string[]]$stateRoots) {
+    $comparison = [StringComparison]::OrdinalIgnoreCase
+    foreach ($path in @([IO.Path]::GetPathRoot($installRoot + '\'), $env:ProgramW6432, $env:ProgramFiles,
+                        [Environment]::GetEnvironmentVariable('ProgramFiles(x86)'), [Environment]::GetFolderPath('ProgramFiles'),
+                        [Environment]::GetFolderPath('ProgramFilesX86'))) {
+        if ($path -and [string]::Equals($installRoot, $path.TrimEnd('\'), $comparison)) { throw 'Refusing to uninstall from a system directory.' }
+    }
+    $protected = @($hostRoot) + $stateRoots
+    foreach ($local in @($env:LOCALAPPDATA, [Environment]::GetFolderPath('LocalApplicationData'))) {
+        if ($local) { $protected += Join-Path $local 'TwinCatAssistant' }
+    }
+    foreach ($path in $protected) {
+        if (-not $path) { continue }
+        $absolute = [IO.Path]::GetFullPath($path).TrimEnd('\')
+        if ([string]::Equals($installRoot, $absolute, $comparison) -or $installRoot.StartsWith($absolute + '\', $comparison) -or
+            $absolute.StartsWith($installRoot + '\', $comparison)) { throw 'Install root overlaps the host or persistent user data.' }
+    }
+}
+function Remove-HostInstallation([string]$installRoot, [string]$hostRoot, [string]$extension, [string]$marker,
+                                 [string]$targetId, [string]$policyStateRoot, [string]$injectFailure) {
+    Assert-UninstallRoot $installRoot $hostRoot @($policyStateRoot)
+    Assert-HostClosed $hostRoot
+    Assert-NoLinks $installRoot
+    $root = Get-Item -LiteralPath $installRoot -Force
+    if ($root -isnot [IO.DirectoryInfo]) { throw 'Install root must be a directory.' }
+    # Require the actual directory names so short-path aliases cannot bypass the protected-root checks.
+    for ($directory = $root; $directory.Parent; $directory = $parent) {
+        $parent = $directory.Parent
+        $entries = @(Get-ChildItem -LiteralPath $parent.FullName -Filter $directory.Name -Directory -Force)
+        if ($entries.Count -ne 1 -or $entries[0].Name -ine $directory.Name) { throw 'Install root must use canonical directory names.' }
+    }
+    Assert-UninstallTree $root
+    $owned = Join-Path $installRoot '.assistant-install-root'
+    if (-not (Test-Path -LiteralPath $owned -PathType Leaf) -or [IO.File]::ReadAllText($owned) -cne 'TwinCatAssistant installation v1') {
+        throw 'Refusing unowned installation root.'
+    }
+    $journal = Join-Path $installRoot 'transaction.pending'
+    if (Test-Path -LiteralPath $journal) { throw 'Interrupted transaction requires manual recovery; see transaction.pending.' }
+    $statePath = Join-Path $installRoot 'state.json'
+    $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+    if (-not $state -or $state.current -isnot [string] -or $state.current -cnotmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*\z' -or
+        $state.current.EndsWith('.')) { throw 'Invalid installed version.' }
+    if ($state.targetId -isnot [string] -or $state.targetId -cne $targetId -or $state.hostRoot -isnot [string] -or
+        -not [string]::Equals($state.hostRoot, $hostRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Installation belongs to another host.' }
+    if ($state.PSObject.Properties['policyStateRoot']) { Assert-UninstallRoot $installRoot $hostRoot @($state.policyStateRoot) }
+
+    $old = $null
+    # Inspect the directory entry itself, including an extension junction with a missing target.
+    $extensionName = Split-Path -Leaf $extension
+    $installed = Get-ChildItem -LiteralPath (Split-Path -Parent $extension) -Force | Where-Object { $_.Name -ieq $extensionName }
+    if ($installed) {
+        Assert-NoLinks $extension
+        if ($installed -isnot [IO.DirectoryInfo]) { throw 'Installed extension must be a directory.' }
+        Assert-UninstallTree $installed
+        $owner = Join-Path $extension '.assistant-owner'
+        $expectedOwner = $targetId + [char]10 + $state.current + [char]10
+        if (-not (Test-Path -LiteralPath $owner -PathType Leaf) -or [IO.File]::ReadAllText($owner) -cne $expectedOwner) {
+            throw 'Extension ownership marker mismatch.'
+        }
+        $selection = Get-Content -LiteralPath (Join-Path $extension 'assistant-installation.json') -Raw | ConvertFrom-Json
+        $expectedApplication = Join-Path $installRoot "versions\$($state.current)\application"
+        if ($selection.schemaVersion -ne 1 -or $selection.targetId -cne $targetId -or $selection.version -cne $state.current -or
+            $selection.applicationRoot -isnot [string] -or
+            -not [string]::Equals($selection.applicationRoot, $expectedApplication, [StringComparison]::OrdinalIgnoreCase)) { throw 'Invalid application selection for this install root.' }
+        $old = Join-Path $hostRoot ('.assistant-old-' + [guid]::NewGuid().ToString('N'))
+    }
+
+    $lockPath = Join-Path $installRoot '.lock'
+    $lock = if (Test-Path -LiteralPath $lockPath) { [IO.File]::Open($lockPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+    try {
+        Assert-HostClosed $hostRoot
+        $markerFile = Get-Item -LiteralPath $marker -Force
+        $markerTime = $markerFile.LastWriteTimeUtc
+        $journalData = @{ action='Uninstall'; hostRoot=$hostRoot; extension=$extension; old=$old; marker=$marker; markerTimeUtc=$markerTime }
+        $journalBytes = [Text.Encoding]::UTF8.GetBytes(($journalData | ConvertTo-Json))
+        $journalFile = [IO.File]::Open($journal, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try { $journalFile.Write($journalBytes, 0, $journalBytes.Length) }
+        finally { $journalFile.Dispose() }
+        $movedOld = $false
+        try {
+            if ($old) { [IO.Directory]::Move($extension, $old); $movedOld = $true }
+            if ($injectFailure -eq 'after-swap') { throw 'Injected failure.' }
+            $markerFile.LastWriteTimeUtc = [DateTime]::UtcNow
+        } catch {
+            if ($movedOld) { [IO.Directory]::Move($old, $extension) }
+            if ((Get-Item -LiteralPath $marker -Force).LastWriteTimeUtc -ne $markerTime) { $markerFile.LastWriteTimeUtc = $markerTime }
+            Remove-Item -LiteralPath $journal -Force
+            throw
+        }
+        # Leave the journal and ownership records available if irreversible cleanup fails.
+        # Directory.Delete does not descend into directory reparse points during recursive deletion.
+        if ($old) { [IO.Directory]::Delete($old, $true) }
+        foreach ($entry in @(Get-ChildItem -LiteralPath $installRoot -Force)) {
+            if ($entry.Name -in @('.lock', '.assistant-install-root', 'state.json', 'transaction.pending')) { continue }
+            if ($entry.PSIsContainer) { [IO.Directory]::Delete($entry.FullName, $true) }
+            else { [IO.File]::Delete($entry.FullName) }
+        }
+    } finally { if ($lock) { $lock.Dispose() } }
+    foreach ($file in @($lockPath, $owned, $statePath, $journal)) { [IO.File]::Delete($file) }
+    [IO.Directory]::Delete($installRoot)
+}
 function Invoke-HostTransaction {
-    param([ValidateSet('Install','Rollback')][string]$Action,[string]$InstallRoot,[string]$HostRoot,[string]$Interop,[string]$Package,[object]$Target,[string]$InjectFailure,[string]$PolicyStateRoot)
-    foreach ($p in @($InstallRoot,$HostRoot,$Interop)) { if (-not [IO.Path]::IsPathRooted($p)) { throw 'Absolute paths required.' } }
+    param([ValidateSet('Install','Rollback','Uninstall')][string]$Action,[string]$InstallRoot,[string]$HostRoot,[string]$Interop,[string]$Package,[object]$Target,[string]$InjectFailure,[string]$PolicyStateRoot)
+    foreach ($p in @($InstallRoot,$HostRoot)) { if (-not [IO.Path]::IsPathRooted($p)) { throw 'Absolute paths required.' } }
+    if ($Action -eq 'Uninstall') {
+        if ($InstallRoot -notmatch '^[A-Za-z]:[\\/]') { throw 'An absolute local install root is required.' }
+    } elseif (-not [IO.Path]::IsPathRooted($Interop)) { throw 'Absolute paths required.' }
     $hostRoot = (Resolve-Path -LiteralPath $HostRoot).Path.TrimEnd('\')
     Assert-NoLinks $hostRoot
     $installRoot = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
@@ -85,6 +200,14 @@ function Invoke-HostTransaction {
     if ($installRoot.StartsWith((Join-Path $hostRoot 'Common7\IDE\Extensions') + '\',[StringComparison]::OrdinalIgnoreCase) -or $installRoot -eq (Join-Path $hostRoot 'Common7\IDE\Extensions') -or $installRoot -eq $hostRoot) { throw 'Install root must be outside host extensions.' }
     if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) { throw 'Host configuration marker is missing.' }
     Assert-NoLinks $marker
+    $hostLockPath = Join-Path $hostRoot '.twincat-assistant-deployment.lock'
+    if ($Action -eq 'Uninstall') {
+        if (Test-Path -LiteralPath $hostLockPath) { Assert-NoLinks $hostLockPath }
+        $hostLock = [IO.File]::Open($hostLockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+        try { Remove-HostInstallation $installRoot $hostRoot $extension $marker $Target.id $PolicyStateRoot $InjectFailure }
+        finally { $hostLock.Dispose() }
+        return
+    }
     if (-not (Test-Path -LiteralPath $installRoot)) { New-Item -ItemType Directory -Path $installRoot | Out-Null }
     Assert-NoLinks $installRoot
     $owned = Join-Path $installRoot '.assistant-install-root'
@@ -93,7 +216,6 @@ function Invoke-HostTransaction {
         [IO.File]::WriteAllText($owned, 'TwinCatAssistant installation v1')
     }
     if ((Get-Content -LiteralPath $owned -Raw) -cne 'TwinCatAssistant installation v1') { throw 'Invalid installation root marker.' }
-    $hostLockPath = Join-Path $hostRoot '.twincat-assistant-deployment.lock'
     if (Test-Path -LiteralPath $hostLockPath) { Assert-NoLinks $hostLockPath }
     $hostLock = [IO.File]::Open($hostLockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     $lock = $null

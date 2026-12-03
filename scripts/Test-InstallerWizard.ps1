@@ -17,7 +17,7 @@ New-Item -ItemType Directory -Path $fixture -Force | Out-Null
 # backslash-terminated entries on Windows; extraction must recognize these.
 [IO.Directory]::CreateDirectory((Join-Path $fixture 'package/upstream/node_modules/@clack')) | Out-Null
 @'
-param([Parameter(Mandatory)][ValidateSet('Install','Rollback')][string]$Action,
+param([Parameter(Mandatory)][ValidateSet('Install','Rollback','Uninstall')][string]$Action,
       [Parameter(Mandatory)][string]$InstallRoot)
 if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'package/upstream/node_modules/@clack') -PathType Container)) { throw 'Missing extracted empty Windows directory' }
 if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'package/forward-empty') -PathType Container)) { throw 'Missing extracted empty ZIP directory' }
@@ -43,7 +43,7 @@ $exe = Join-Path $root 'test.exe'
 $info = Join-Path $root 'setup-info.json'
 [IO.File]::WriteAllText($info, '{"schemaVersion":1,"version":"0.2.0-beta.1"}', [Text.UTF8Encoding]::new($false))
 $preview = Join-Path $root 'PreviewWizard.cs'
-[IO.File]::WriteAllText($preview, 'class PreviewWizard : InstallerWizard { public PreviewWizard(string root) : base(root) {} protected override bool ShowWithoutActivation { get { return true; } } }')
+[IO.File]::WriteAllText($preview, 'class PreviewWizard : InstallerWizard { public PreviewWizard(string root, string logs) : base(root, logs) {} protected override bool ShowWithoutActivation { get { return true; } } }')
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 & $compiler /nologo /target:winexe /reference:System.Web.Extensions.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/win32icon:$PSScriptRoot/installer/assets/setup.ico" "/resource:$PSScriptRoot/installer/assets/setup.ico,setup.ico" "/out:$exe" "/resource:$zip,payload.zip" "/resource:$info,setup-info.json" (Join-Path $PSScriptRoot 'installer/Bootstrap.cs') $preview
 if ($LASTEXITCODE -ne 0) { throw 'Wizard fixture compilation failed.' }
@@ -88,8 +88,10 @@ foreach ($name in @('../escape.txt', '..\escape.txt')) {
 $default = $assembly.GetType('Bootstrap').GetMethod('DefaultInstallRoot', [Reflection.BindingFlags]'Static,NonPublic').Invoke($null,@())
 if (-not $default.EndsWith('\TwinCatAssistant')) { throw 'Missing default destination.' }
 $displayRoot = Join-Path $root 'display'
+$logs = Join-Path $root 'logs'
 $wizardType = $assembly.GetType('InstallerWizard')
-$form = [Activator]::CreateInstance($assembly.GetType('PreviewWizard'), [object[]]@([string](Join-Path $displayRoot 'new')))
+$previewConstructor = $assembly.GetType('PreviewWizard').GetConstructor([type[]]@([string], [string]))
+$form = $previewConstructor.Invoke([object[]]@([string](Join-Path $displayRoot 'new'), [string]$logs))
 $form.ShowInTaskbar = $false; $form.Opacity = 0.01
 $form.Show(); [Windows.Forms.Application]::DoEvents()
 try {
@@ -111,12 +113,22 @@ try {
     $fields = [Reflection.BindingFlags]'Instance,NonPublic'
     $path = $wizardType.GetField('destination',$fields).GetValue($form)
     $actions = $wizardType.GetField('action',$fields).GetValue($form)
-    if ($actions.Items.Count -ne 2 -or $actions.SelectedIndex -ne 0) { throw 'Unexpected wizard actions.' }
+    if ($actions.Items.Count -ne 3 -or $actions.SelectedIndex -ne 0 -or $actions.Items[2] -cne 'Deinstallieren') { throw 'Unexpected wizard actions.' }
     $packageVersion = $wizardType.GetField('packageVersion',$fields).GetValue($form)
     $installedVersion = $wizardType.GetField('installedVersion',$fields).GetValue($form)
     $operation = $wizardType.GetField('operation',$fields).GetValue($form)
     $install = $wizardType.GetField('install',$fields).GetValue($form)
     if ($packageVersion.Text -notmatch '0\.2\.0-beta\.1' -or $operation.Text -notmatch 'Neuinstallation' -or -not $install.Enabled) { throw 'Fresh installation overview is wrong.' }
+    $actions.SelectedIndex = 2
+    if ($install.Enabled -or $install.Text -cne 'Deinstallieren' -or
+        $operation.Text -cne 'Im gewaehlten Ordner ist keine erkannte Installation zum Deinstallieren vorhanden.') { throw 'Uninstall was offered for a missing installation.' }
+    $empty = Join-Path $displayRoot 'empty'
+    [IO.Directory]::CreateDirectory($empty) | Out-Null
+    $path.Text = $empty
+    if ($install.Enabled -or $install.Text -cne 'Deinstallieren' -or
+        $operation.Text -cne 'Im gewaehlten Ordner ist keine erkannte Installation zum Deinstallieren vorhanden.') { throw 'Uninstall was offered for an empty directory.' }
+    $actions.SelectedIndex = 0
+    $path.Text = Join-Path $displayRoot 'new'
     [IO.Directory]::CreateDirectory($displayRoot) | Out-Null
     function Save-Wizard([string]$name) {
         $bitmap = [Drawing.Bitmap]::new($form.Width,$form.Height)
@@ -147,6 +159,10 @@ try {
     [IO.File]::WriteAllText((Join-Path $same 'transaction.pending'),'synthetic pending transaction')
     $wizardType.GetMethod('RefreshSelection',$fields).Invoke($form,@())
     if ($install.Enabled -or $operation.Text -notmatch 'unterbrochene Installation') { throw 'Pending transaction was not shown.' }
+    $actions.SelectedIndex = 2
+    if ($install.Enabled -or $install.Text -cne 'Deinstallieren' -or
+        $operation.Text -cne 'Eine unterbrochene Installation muss zuerst wiederhergestellt werden.') { throw 'Uninstall was offered for a pending transaction.' }
+    $actions.SelectedIndex = 0
     $corrupt = Managed-Root 'corrupt' '0.2.0-preview.6' '0.2.0-preview.5'
     [IO.File]::WriteAllText((Join-Path $corrupt 'state.json'),'{invalid')
     $path.Text = $corrupt
@@ -161,9 +177,26 @@ try {
     $path.Text = $retained
     if ($install.Enabled -or $operation.Text -notmatch 'bereits vorhanden') { throw 'Retained version was offered as a new install.' }
     Write-Host 'PASS: setup/current/rollback versions, fresh install/update detection, same/retained version refusal, pending/invalid/unowned status refusal, read-only overview.'
+    $path.Text = $update
+    $actions.SelectedIndex = 2
+    if (-not $install.Enabled -or $install.Text -cne 'Deinstallieren' -or
+        $operation.Text -cne 'Deinstallation: 0.2.0-preview.6 (Nutzerdaten bleiben erhalten)') { throw 'Uninstall overview is wrong.' }
+    Save-Wizard 'uninstall'
+    $install.PerformClick()
+    $status = $wizardType.GetField('status',$fields).GetValue($form)
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    while ($install.Visible -and [DateTime]::UtcNow -lt $deadline) {
+        [Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 20
+    }
+    if ($install.Visible -or $form.ExitCode -ne 0 -or
+        $status.Text -cne 'Deinstallation abgeschlossen. Nutzerdaten wurden beibehalten.') { throw "Uninstall did not complete successfully: $($status.Text)" }
+    $log = Get-Content -LiteralPath (Get-ChildItem -LiteralPath $logs -File).FullName
+    if ($log -cnotcontains 'FIXTURE-ACTION:Uninstall' -or $log -cnotcontains ('FIXTURE-ROOT:' + $update)) { throw 'Uninstall forwarded the wrong action or target.' }
+    Write-Host 'PASS: uninstall availability, selected version, action and path forwarding, and completion text.'
     Write-Host "Wizard screenshots: $displayRoot"
 } finally { $form.Dispose() }
 [xml]$manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'installer/Bootstrap.manifest') -Raw
 if ($manifest.assembly.trustInfo.security.requestedPrivileges.requestedExecutionLevel.level -cne 'requireAdministrator') { throw 'Missing UAC requirement.' }
-Write-Host 'PASS: actual extraction of empty directories and files with both ZIP separators; traversal refusal with both separators; quoted arguments, Install/Rollback, error output/exit code, missing-argument refusal, wizard defaults, UAC manifest. No real installation invoked.'
+Write-Host 'PASS: actual extraction of empty directories and files with both ZIP separators; traversal refusal with both separators; quoted arguments, Install/Rollback/Uninstall, error output/exit code, missing-argument refusal, wizard defaults, UAC manifest. No real installation invoked.'
 Write-Host "Synthetic fixture retained: $root"

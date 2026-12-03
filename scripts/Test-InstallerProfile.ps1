@@ -37,10 +37,13 @@ try {
  }
  $priorLocal=$env:LOCALAPPDATA;$blockedInstall=Join-Path $base 'must-not-create'
  try {
-  $env:LOCALAPPDATA=$local;$blocked=$false
-  try {& "$PSScriptRoot/installer/Invoke-Installer.ps1" -Action Install -InstallRoot $blockedInstall|Out-Null}
-  catch {if($_.Exception.Message -notmatch 'isolated extension-search target'){throw};$blocked=$true}
-  if(-not $blocked -or (Test-Path $blockedInstall)){throw 'Registered-host installation was not blocked before mutation'}
+  $env:LOCALAPPDATA=$local
+  foreach($action in @('Install','Rollback','Uninstall')) {
+   $blocked=$false
+   try {& "$PSScriptRoot/installer/Invoke-Installer.ps1" -Action $action -InstallRoot $blockedInstall|Out-Null}
+   catch {if($_.Exception.Message -notmatch 'isolated extension-search target'){throw};$blocked=$true}
+   if(-not $blocked -or (Test-Path -LiteralPath $blockedInstall)){throw "Registered-host action $action was not blocked before mutation"}
+  }
  } finally {$env:LOCALAPPDATA=$priorLocal}
  $link=Join-Path $profile 'config-link.json';New-Item -ItemType HardLink -Path $link -Target $config|Out-Null
  Refused {Resolve-InstallerProfile -LocalAppData $local -SystemDotNetRoot $systemDotNet}
@@ -48,5 +51,5 @@ try {
  $outside=Join-Path $base 'outside';New-Item -ItemType Directory $outside|Out-Null
  $junction=Join-Path $profile 'redirected';New-Item -ItemType Junction -Path $junction -Target $outside|Out-Null
  Refused {Resolve-InstallerProfile -LocalAppData $local -SystemDotNetRoot $systemDotNet}
- Write-Output 'Installer profile preflight passed: normal path, valid override, missing/foreign/extra-field/path/hardlink/reparse refusal, unchanged global bytes and no state creation.'
+ Write-Output 'Installer profile preflight passed: normal path, valid override, registered-host Install/Rollback/Uninstall refusal, missing/foreign/extra-field/path/hardlink/reparse refusal, unchanged global bytes and no state creation.'
 } finally {[Environment]::SetEnvironmentVariable('TWINCAT_ASSISTANT_TEST_CONFIG',$prior,'Process')}
