@@ -189,6 +189,20 @@ try {
     [IO.Directory]::Delete($aliasRoot)
    }
   }
+  if ($freeDrive) {
+   $volumeRoot = [IO.Path]::GetPathRoot($install)
+   & subst.exe $freeDrive $volumeRoot | Out-Null
+   if ($LASTEXITCODE) { throw 'Failed to create a volume-root SUBST drive.' }
+   try {
+    $remove.InstallRoot = "$freeDrive\$($install.Substring($volumeRoot.Length))"
+    Invoke-TestUninstall 'physical drive is required'
+    Write-Host 'PASS: volume-root SUBST install root refused.'
+   } finally {
+    $remove.InstallRoot = $install
+    & subst.exe $freeDrive /D | Out-Null
+    if ($LASTEXITCODE) { throw 'Failed to remove the volume-root SUBST drive.' }
+   }
+  }
 
   $ancestor = Join-Path $root 'pinned-ancestor'
   $renamedAncestor = Join-Path $root 'renamed-ancestor'
@@ -240,6 +254,31 @@ try {
    Assert-BackupUninstallRefused 'Invalid application selection for this install root'
   } finally { $remove.InstallRoot = $install }
   Invoke-TestUninstall
+
+  Invoke-HostTransaction @args -Action Install -Package $p1 | Out-Null
+  # Include a BOM so the fixture catches text-based reconstruction of the records.
+  $hashes = @{}
+  foreach ($record in @($owned, $statePath)) {
+   [IO.File]::WriteAllText($record, [IO.File]::ReadAllText($record), [Text.UTF8Encoding]::new($true))
+   $hashes[$record] = (Get-FileHash -LiteralPath $record).Hash
+  }
+  $failure = $null
+  try { Invoke-HostTransaction @remove -Action Uninstall -InjectFailure before-root-delete }
+  catch { $failure = $_.Exception.GetBaseException() }
+  if ($failure -isnot [ComponentModel.Win32Exception] -or $failure.NativeErrorCode -ne 145 -or
+      -not (Test-Path -LiteralPath (Join-Path $install '.fixture-late-file'))) {
+   throw "Expected a nonempty-root deletion failure, got '$failure'."
+  }
+  foreach ($record in $hashes.Keys) {
+   if ((Get-FileHash -LiteralPath $record).Hash -cne $hashes[$record]) { throw "Recovery record changed: $record" }
+  }
+  $journal = Get-Content -LiteralPath $pending -Raw | ConvertFrom-Json
+  if ($journal.action -cne 'Uninstall' -or $journal.hostRoot -cne $hostRoot -or $journal.extension -cne $payload -or
+      $journal.marker -cne $marker -or (Test-Path -LiteralPath $journal.old) -or (Test-Path -LiteralPath $payload)) {
+   throw 'Uninstall journal was not restored with the staged removal details.'
+  }
+  Assert-UserDataPreserved
+  Write-Host 'PASS: nonempty-root deletion failure preserved ownership, state, and the uninstall journal.'
  } finally { $env:LOCALAPPDATA = $priorLocal }
  Write-Host 'PASS: uninstall after install/update and with missing extension, ancestor pinning, copied root refusal, marker refresh, untouched user/policy data, ownership and junction refusal, and recovery after a failed swap.'
  $badInterop=Join-Path $root 'wrong.dll'; '[assembly:System.Reflection.AssemblyVersion("2.0.0.0")] public class Wrong {}' | Set-Content $src
