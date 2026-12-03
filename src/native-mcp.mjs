@@ -13,6 +13,7 @@ import { effectiveKnowledge } from './knowledge-paths.mjs';
 import { findProjectWorkspace, projectKey, updateProjectConfiguration, withProjectLock } from './project-workspace.mjs';
 import { currentPackageSettings, previousPackageRuntime } from './managed-relocation.mjs';
 import { applicationRoot, requirePackage, verifyPackageIfPresent } from './package-integrity.mjs';
+import { EMBEDDED_PYTHON, KNOWLEDGE_MODULE } from './knowledge-command.mjs';
 
 function path(value) {
   if (typeof value !== 'string' || !value || value.length > 2048 || value.includes('\0') || !isAbsolute(value))
@@ -35,7 +36,8 @@ async function readNativeMcpSettingsOperation(file) {
   exactKeys(value, ['knowledge', 'engineering']);
   exactKeys(value.knowledge, ['executable', 'config']);
   exactKeys(value.engineering, ['entrypoint']);
-  const knowledge = { executable: await regularFile(requirePackage ? join(applicationRoot, 'runtime/mcp/knowledge/twincat-knowledge.exe') : value.knowledge.executable) };
+  const knowledge = { executable: await regularFile(requirePackage ? join(applicationRoot, EMBEDDED_PYTHON) : value.knowledge.executable) };
+  if (requirePackage) await regularFile(join(applicationRoot, KNOWLEDGE_MODULE));
   if (value.knowledge.config !== undefined) knowledge.config = await regularFile(value.knowledge.config);
   const engineering = { entrypoint: await regularFile(requirePackage ? join(applicationRoot, 'runtime/mcp/engineering/packages/mcp/dist/index.js') : value.engineering.entrypoint) };
   validateSettings({ knowledge });

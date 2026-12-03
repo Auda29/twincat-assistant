@@ -33,7 +33,7 @@ $domain=[AppDomain]::CreateDomain('SyntheticMaintenanceHost',$null,$setup)
 $probe=$domain.CreateInstanceFromAndUnwrap($probeDll,'MaintenanceGuardProbe')
 $shadow=$null
 try{
-    $names=@('runtime/node/node.exe','runtime/mcp/default-settings.json','runtime/mcp/knowledge/twincat-knowledge.exe','runtime/mcp/engineering/packages/mcp/dist/index.js','src/native-chat.mjs','src/native-mcp.mjs','src/native-knowledge.mjs','src/native-chat-model.mjs','src/package-runtime.json','src/package-integrity.mjs','scripts/application-manifest.mjs','native/WindowsHost/bin/Release/net8.0-windows/WindowsHost.exe')
+    $names=@('runtime/node/node.exe','runtime/mcp/default-settings.json','runtime/mcp/knowledge/python/python.exe','runtime/mcp/knowledge/site-packages/twincat_knowledge/__main__.py','runtime/mcp/engineering/packages/mcp/dist/index.js','src/native-chat.mjs','src/native-mcp.mjs','src/native-knowledge.mjs','src/native-chat-model.mjs','src/package-runtime.json','src/package-integrity.mjs','scripts/application-manifest.mjs','native/WindowsHost/bin/Release/net8.0-windows/WindowsHost.exe')
     $entries=foreach($name in $names){$file=Join-Path $package $name;New-Item -ItemType Directory -Force (Split-Path $file -Parent)|Out-Null;[IO.File]::WriteAllText($file,'synthetic metadata fixture; never execute');@{path=$name;size=(Get-Item -LiteralPath $file).Length;sha256=(Hash $file)}}
     Write-Json (Join-Path $package 'application-manifest.json') @{schemaVersion=1;version='maintenance-fixture';platform='win32';architecture='ia32';files=@($entries)}
     Write-Json $selector @{schemaVersion=1;targetId='tcxaeshell-x86-tc4024';version='maintenance-fixture';applicationRoot=$package}

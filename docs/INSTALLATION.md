@@ -36,7 +36,7 @@ chat after one-time [native chat configuration](NATIVE_CHAT.md#development-setup
 | --- | --- |
 | OpenChamber web / SDK | `2.1.1` |
 | OpenCode CLI / schema | `2.0.23` |
-| Knowledge MCP | `0.1.2`, `84c437aea8e27da930a246e7bb3ae310e8e5d31d` |
+| Knowledge MCP | `0.1.3`, `8c494a8d73f695cc751c8d1a5146ed55c696b2a1` (MIT) |
 | Engineering monorepo MCP | `engineering-v0.7.0`, `45f52011c48ab571b5c527fb22df4d6273c701c7` |
 
 Root and `upstream/` npm lockfiles pin their own dependencies. MCP source trees
@@ -68,6 +68,12 @@ The versioned release pins are recorded in `upstream/knowledge-lock.json` and
 [the input guide](APPLICATION_INPUTS.md). Public builds and the standalone
 Knowledge installer continue to refuse any future development-only pin.
 
+Managed packages run `runtime/mcp/knowledge/python/python.exe` with the fixed
+arguments `-I -B -m twincat_knowledge`. Saved managed settings follow the
+selected package, including upgrades from older launchers and installer
+rollback. Standalone operator configurations continue to select a single
+Knowledge console executable.
+
 For the Windows Assistant, install the pinned Knowledge release in its own
 environment with [Install-Knowledge.ps1](../scripts/Install-Knowledge.ps1):
 
@@ -77,11 +83,10 @@ $knowledge.KnowledgeExecutable
 ```
 
 This requires `gh` with access to the Knowledge repository and `uv`. The
-[release lock](../upstream/knowledge-lock.json) pins the 0.1.2 wheel, dependency
+[release lock](../upstream/knowledge-lock.json) pins the 0.1.3 wheel, dependency
 requirements, tool schema, source receipt and checksums. The script verifies all downloaded artifacts,
-installs hashed dependencies and the wheel, and checks both CLI and package
-versions. The default path is
-`%LOCALAPPDATA%\TwinCatAssistant\knowledge-runtime\0.1.2`; an absolute
+installs hashed dependencies and the wheel, and checks the CLI version, package version and embedded MIT license. The default path is
+`%LOCALAPPDATA%\TwinCatAssistant\knowledge-runtime\0.1.3`; an absolute
 `-InstallRoot` selects another new directory. Completed matching installations
 are verified and reused. An incomplete or unrelated directory is refused.
 The installer does not change Assistant configuration, existing environments,
@@ -100,7 +105,7 @@ Use a new ignored directory; do not reuse/change a customer checkout.
 npm ci --prefix upstream --no-audit --no-fund
 mkdir -p local-data/upstream
 git clone https://github.com/Auda29/twincat-knowledge-mcp.git local-data/upstream/knowledge
-git -C local-data/upstream/knowledge checkout --detach v0.1.2
+git -C local-data/upstream/knowledge checkout --detach v0.1.3
 (cd local-data/upstream/knowledge && uv sync --frozen --no-dev --python 3.13)
 git clone https://github.com/Auda29/twincat-mcp-mono.git local-data/upstream/engineering
 git -C local-data/upstream/engineering checkout --detach engineering-v0.7.0

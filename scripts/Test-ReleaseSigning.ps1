@@ -259,16 +259,7 @@ try {
     [xml]$props = Get-Content -LiteralPath (Join-Path $repo 'native/IdeHost/Host.props') -Raw
     if ($versionInfo.FileVersion -cne $props.SelectSingleNode('/Project/PropertyGroup/FileVersion').InnerText -or
         $versionInfo.ProductVersion -cne $fixtureVersion) { throw 'Setup version metadata differs from its inputs.' }
-    $launcher = Join-Path $work 'twincat-knowledge.exe'
-    $pin = (Get-Content -LiteralPath (Join-Path $repo 'upstream/knowledge-lock.json') -Raw | ConvertFrom-Json).version
-    & "$PSScriptRoot/Write-ReleaseAssemblyInfo.ps1" -Kind Knowledge -Version $pin -Path $assemblyInfo
-    Compile @('/target:exe', "/out:$launcher", (Join-Path $PSScriptRoot 'KnowledgeLauncher.cs'), $assemblyInfo)
-    Assert-ReleaseVersionInfo $launcher
-    $versionInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo($launcher)
-    if ($versionInfo.ProductVersion -cne $pin -or $versionInfo.FileVersion -cne (($pin -split '[-+]', 2)[0] + '.0')) {
-        throw 'Knowledge launcher version metadata differs from the lock.'
-    }
-    Write-Host 'PASS PE VersionInfo for native binaries, English satellite, setup stub and Knowledge launcher.'
+    Write-Host 'PASS PE VersionInfo for native binaries, English satellite and setup stub.'
 
     $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($setup))
     $create = $assembly.GetType('Bootstrap').GetMethod('CreatePrivateExtractionDirectory', [Reflection.BindingFlags]'Static,NonPublic')
@@ -302,8 +293,7 @@ try {
     foreach ($relative in $packageBinaries) {
         $source = if ($relative.StartsWith('host/x86/')) {
             Join-Path $repo ('native/IdeHost/X86/bin/Release/net472/' + $relative.Substring('host/x86/'.Length))
-        } elseif ($relative.EndsWith('/twincat-knowledge.exe')) { $launcher }
-        else { Join-Path $repo $relative }
+        } else { Join-Path $repo $relative }
         $destination = Join-Path $package $relative
         $null = [IO.Directory]::CreateDirectory((Split-Path $destination -Parent))
         Copy-Item -LiteralPath $source -Destination $destination
@@ -404,9 +394,11 @@ foreach ($file in $files) {
         throw 'Unsigned package verification created output or invoked the signing hook.'
     }
     Write-Host 'PASS standalone installer refuses unsigned inner binaries before invoking the signing hook or publishing setup.'
-    Refuses { & $sign -Path @($unsigned,$launcher) -RequireSigning } 'NotSigned'
+    $unsignedPe = Join-Path $work 'unsigned setup fixture.exe'
+    Copy-Item -LiteralPath $setup -Destination $unsignedPe
+    Refuses { & $sign -Path @($unsigned,$unsignedPe) -RequireSigning } 'NotSigned'
     $received = @(Get-Content -LiteralPath $log)
-    if ($received.Count -ne 2 -or $received[0] -cne $unsigned -or $received[1] -cne $launcher) { throw 'External hook received incorrect arguments.' }
+    if ($received.Count -ne 2 -or $received[0] -cne $unsigned -or $received[1] -cne $unsignedPe) { throw 'External hook received incorrect arguments.' }
 
     # Keep the synthetic certificate out of trusted stores.
     $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject ('CN=TwinCAT Assistant Signing Fixture ' + [guid]::NewGuid()) -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(1)
@@ -416,7 +408,7 @@ foreach ($file in $files) {
     Refuses { & $sign -Path $unsigned -AllowUntrustedRootForTests -ExpectedThumbprint $differentThumbprint } 'Unexpected signer thumbprint'
     Refuses { & $sign -Path $unsigned -VerifyOnly } 'Authenticode verification failed'
     Refuses { & $sign -Path $unsigned -VerifyOnly -AllowUntrustedRootForTests } 'RFC 3161 timestamp required'
-    Refuses { & $sign -Path $launcher -AllowUntrustedRootForTests } 'RFC 3161 timestamp required'
+    Refuses { & $sign -Path $unsignedPe -AllowUntrustedRootForTests } 'RFC 3161 timestamp required'
     Write-Host 'PASS signing modes, external hook arguments, untrusted signature, wrong signer and timestamp refusal.'
     $env:TWINCAT_ASSISTANT_SIGNING_CONFIG = $null
     Test-SignedInstallerEngineering $node $certificate

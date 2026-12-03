@@ -30,8 +30,10 @@ authority, and the number of signed artifacts.
 1. **Before packaging.** Sign `WindowsHost.exe`, `WindowsHost.dll`,
    `TwinCatAssistant.IdeHost.dll` and `en/TwinCatAssistant.IdeHost.resources.dll`
    for the built host architecture. The release builder uses x86 for the IDE
-   host. Sign `twincat-knowledge.exe` before its version and server probes and
-   the Knowledge input manifest. Sign the locally built
+   host. Knowledge runs through the bundled `python.exe -I -B -m twincat_knowledge`.
+   Removing `twincat-knowledge.exe` drops one binary from the signing inventory
+   and eliminates the Knowledge launcher compilation with `csc.exe`. The
+   application manifest still covers the shipped Python runtime. Sign the locally built
    `TwinCatMcp.Engineering.Host.dll` before writing its local SHA-256 receipt and
    Engineering input manifest. Sign the eight staged installer scripts before
    creating the ZIP that the bootstrap embeds.

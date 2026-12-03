@@ -26,7 +26,7 @@ try {
     Assert ($type::CredentialDirectory -eq (Join-Path $local 'TwinCatAssistant\native-chat')) 'default credential/preferences/bindings directory unchanged'
     Assert ($type::WebViewUserDataFolder -eq (Join-Path $local ('TwinCatAssistant\WebView2\' + $PID))) 'default WebView path unchanged'
     # Pure synthetic selector/package. These files are never executed.
-    $names = @('runtime/node/node.exe','runtime/mcp/default-settings.json','runtime/mcp/knowledge/twincat-knowledge.exe','runtime/mcp/engineering/packages/mcp/dist/index.js','src/native-chat.mjs','src/native-mcp.mjs','src/native-knowledge.mjs','src/native-chat-model.mjs','src/package-runtime.json','src/package-integrity.mjs','scripts/application-manifest.mjs','native/WindowsHost/bin/Release/net8.0-windows/WindowsHost.exe')
+    $names = @('runtime/node/node.exe','runtime/mcp/default-settings.json','runtime/mcp/knowledge/python/python.exe','runtime/mcp/knowledge/site-packages/twincat_knowledge/__main__.py','runtime/mcp/engineering/packages/mcp/dist/index.js','src/native-chat.mjs','src/native-mcp.mjs','src/native-knowledge.mjs','src/native-chat-model.mjs','src/package-runtime.json','src/package-integrity.mjs','scripts/application-manifest.mjs','native/WindowsHost/bin/Release/net8.0-windows/WindowsHost.exe')
     $entries = foreach ($name in $names) {
         $file=Join-Path $package $name
         New-Item -ItemType Directory -Force (Split-Path $file -Parent) | Out-Null

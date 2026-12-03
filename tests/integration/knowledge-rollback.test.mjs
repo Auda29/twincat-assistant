@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { promisify } from 'node:util';
+import { createManifest } from '../../scripts/application-manifest.mjs';
+import { EMBEDDED_PYTHON, KNOWLEDGE_MODULE, LEGACY_KNOWLEDGE } from '../../src/knowledge-command.mjs';
+
+const exec = promisify(execFile);
+const cleanup = { recursive: true, force: true, maxRetries: 12, retryDelay: 200 };
+const helper = 'native/WindowsHost/bin/Release/net8.0-windows';
+const releases = [
+  '7dc06ea636c201f42583de9b6a91e80f107ed61a',
+  'bd7572ef42bd1895eb3aaacb9b2c250e7ff37fb3',
+  '408fb0a18c4ddf48b69610352bb264506e366ab3',
+  '38913b1c63d43cdf18383869dc962ce422af8566',
+  '1e3e0cb16e37e4a58f3ee22c7fdd6686b01bca4b',
+  '8c482d72ff6110d72215f9b2c310a47084a90a4f',
+  '201a9f0ccbbbc099ef5edc6a3675168c2f70536b',
+  '95b2eab9b9d560e3a6752da4998a9d144f51165e',
+  '60b3f037ed98c4631234de5f3a23e632c186aea0',
+];
+
+const imports = `
+  import { pathToFileURL } from 'node:url';
+  import { join } from 'node:path';
+  const [app, state, ...args] = process.argv.slice(1);
+  const source = name => import(pathToFileURL(join(app,'src',name+'.mjs')));
+`;
+const prepare = `
+  const { prepareNativeProject } = await source('native-mcp');
+  console.log(JSON.stringify(await prepareNativeProject({
+    state, mcpConfig: join(app,'runtime/mcp/default-settings.json'), solution: args[0], project: args[1],
+    ...(args[2] ? { twincatProject: args[2] } : {})
+  })));
+`;
+const inspect = `
+  const { inspectState } = await source('state');
+  const { configurationCurrent, settings } = await inspectState(state);
+  console.log(JSON.stringify({ configurationCurrent, executable: settings.knowledge.executable }));
+`;
+
+async function write(path, value) {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, value);
+}
+const json = (path, value) => write(path, JSON.stringify(value));
+
+async function packaged(application, version, entries, revision) {
+  await mkdir(application, { recursive: true });
+  if (revision) {
+    const archive = join(dirname(application), 'source.tar');
+    await exec('git', ['archive', '--output=' + archive, revision, 'src', 'scripts/application-manifest.mjs'], { windowsHide: true });
+    await exec('tar.exe', ['-xf', archive, '-C', application], { windowsHide: true });
+  } else {
+    await cp(resolve('src'), join(application,'src'), { recursive: true });
+    await write(join(application,'scripts/application-manifest.mjs'), await readFile('scripts/application-manifest.mjs'));
+  }
+  const integrity = join(application,'src/package-integrity.mjs');
+  await writeFile(integrity, (await readFile(integrity,'utf8')).replace('const requirePackage = false;', 'const requirePackage = true;'));
+  await json(join(application,'src/package-runtime.json'), { version: 1 });
+  await json(join(application,'runtime/mcp/default-settings.json'), { knowledge: {}, engineering: {} });
+  for (const entry of [...entries, 'runtime/mcp/engineering/packages/mcp/dist/index.js']) {
+    await write(join(application,entry), 'synthetic');
+  }
+  await mkdir(join(application,'runtime/node'), { recursive: true });
+  await cp(process.execPath, join(application,'runtime/node/node.exe'));
+  for (const file of ['WindowsHost.exe', 'WindowsHost.dll', 'WindowsHost.deps.json', 'WindowsHost.runtimeconfig.json']) {
+    await mkdir(join(application,helper), { recursive: true });
+    await cp(resolve(helper,file), join(application,helper,file));
+  }
+  await createManifest(application, { version, architecture: process.arch });
+}
+
+test('Beta 6–14 profiles and project workspaces follow a launcher/Python round trip', {
+  skip: process.platform !== 'win32', timeout: 360000,
+}, async t => {
+  const parent = await mkdtemp(join(tmpdir(),'tc-knowledge-rollback-'));
+  try {
+    // Both fixture runtimes resolve the current locked test dependencies.
+    await cp(resolve('node_modules'), join(parent,'node_modules'), {
+      recursive: true, filter: path => !path.split(/[\\/]/).includes('.bin'),
+    });
+    for (const [index, revision] of releases.entries()) {
+      const beta = index + 6;
+      await t.test('Beta ' + beta, async () => {
+        const installation = join(parent,'beta' + beta);
+        const oldVersion = '0.2.0-beta.' + beta;
+        const newVersion = 'direct-python-fixture';
+        const old = join(installation,'versions',oldVersion,'application');
+        const current = join(installation,'versions',newVersion,'application');
+        const state = join(installation,'profile');
+        const solution = join(installation,'Synthetic.sln');
+        const project = join(installation,'Synthetic.plcproj');
+        const owningProject = join(installation,'Synthetic.tsproj');
+        const select = (current, previous) => json(join(installation,'state.json'), {
+          targetId: 'tcxaeshell-x86-tc4024', current, previous,
+        });
+        const run = async (app, body, ...args) => JSON.parse((await exec(join(app,'runtime/node/node.exe'),
+          ['--input-type=module','-e',imports + body,app,state,...args],
+          { windowsHide: true, timeout: 60000, env: { ...process.env,
+            DOTNET_ROOT: process.env.TC_TEST_DOTNET_ROOT ?? process.env.DOTNET_ROOT,
+          } })).stdout);
+        try {
+          for (const path of [solution, project, owningProject]) await write(path, 'synthetic');
+          await write(join(installation,'.assistant-install-root'), 'TwinCatAssistant installation v1');
+          await packaged(old, oldVersion, [LEGACY_KNOWLEDGE, EMBEDDED_PYTHON, KNOWLEDGE_MODULE], revision);
+          await packaged(current, newVersion, [EMBEDDED_PYTHON, KNOWLEDGE_MODULE]);
+          await select(oldVersion, null);
+          await run(old, `const { initializeState } = await source('state'); await initializeState(state,{}); console.log('{}');`);
+          const before = await run(old, prepare, solution, project);
+          const history = join(before.workspace,'synthetic-history.txt');
+          await write(history, 'preserved');
+
+          await select(newVersion, oldVersion);
+          assert.equal((await run(current, prepare, solution, project, owningProject)).workspace, before.workspace);
+          assert.deepEqual(await run(current, inspect), {
+            configurationCurrent: true, executable: join(current,EMBEDDED_PYTHON),
+          });
+          await run(current, `
+            const { holdPolicyRollback } = await source('rollback-policy');
+            await holdPolicyRollback({ state, target: args[0], installation: args[1] }, () => console.log('{}'));
+          `, old, installation);
+
+          await select(oldVersion, newVersion);
+          assert.deepEqual(await run(old, inspect), {
+            configurationCurrent: true, executable: join(old,LEGACY_KNOWLEDGE),
+          });
+          const oldProjectArgs = beta >= 13 ? [solution, project, owningProject] : [solution, project];
+          assert.equal((await run(old, prepare, ...oldProjectArgs)).workspace, before.workspace);
+
+          await select(newVersion, oldVersion);
+          assert.equal((await run(current, prepare, solution, project, owningProject)).workspace, before.workspace);
+          assert.deepEqual(await run(current, inspect), {
+            configurationCurrent: true, executable: join(current,EMBEDDED_PYTHON),
+          });
+          assert.equal(await readFile(history,'utf8'), 'preserved');
+        } finally { await rm(installation, cleanup); }
+      });
+    }
+  } finally { await rm(parent, cleanup); }
+});

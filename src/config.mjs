@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Config } from '@opencode/schema';
 import { Schema } from 'effect';
+import { knowledgeServerCommand, validateKnowledgeExecutable } from './knowledge-command.mjs';
 import {
   ANALYSIS_PROFILE, EDITOR_PROFILE, DEBUG_PROFILE, previousAnalysisPrompts, analysisSystemPrompt,
   editorSystemPrompt, debugSystemPrompt, previousBeta9DebugSystemPrompt,
@@ -34,6 +35,7 @@ export function validateSettings(settings) {
   if (settings.knowledge !== undefined) {
     object(settings.knowledge, ['executable', 'config', 'startupTimeout', 'bridge']);
     absolute(settings.knowledge.executable);
+    validateKnowledgeExecutable(settings.knowledge.executable);
     if (settings.knowledge.config !== undefined) absolute(settings.knowledge.config);
     if (settings.knowledge.bridge !== undefined) absolute(settings.knowledge.bridge);
     if (settings.knowledge.startupTimeout !== undefined && (!Number.isInteger(settings.knowledge.startupTimeout)
@@ -83,12 +85,12 @@ function createBaseOpenCodeConfig(settings, runtime, era) {
   const readTools = { legacy: LEGACY_READ_TOOLS, beta13: BETA13_READ_TOOLS }[era] ?? READ_TOOLS;
   const scope = { knowledge: Boolean(settings.knowledge), engineering: Boolean(settings.engineering) };
   if (settings.knowledge) {
+    const backendCommand = knowledgeServerCommand(settings.knowledge, runtime.knowledgePackageRoot);
     servers.knowledge = {
       type: 'local', protocol: '2026-07-28', codemode: false,
       command: settings.knowledge.bridge
         ? [node, knowledgeClient, settings.knowledge.bridge]
-        : [settings.knowledge.executable, 'serve', '--transport', 'stdio',
-          ...(settings.knowledge.config ? ['--config', settings.knowledge.config] : [])],
+        : backendCommand,
       timeout: { startup: settings.knowledge.startupTimeout ?? 15000, catalog: 15000, execution: 30000 },
     };
   }

@@ -13,7 +13,6 @@ $ideHostBinaries = @('TwinCatAssistant.IdeHost.dll', 'en/TwinCatAssistant.IdeHos
 $packageBinaries = @(
     $windowsHostBinaries | ForEach-Object { "native/WindowsHost/bin/Release/net8.0-windows/$_" }
     $ideHostBinaries | ForEach-Object { "host/x86/$_" }
-    'runtime/mcp/knowledge/twincat-knowledge.exe'
 )
 $engineeringProviders = @(
     'runtime/mcp/engineering/native/host/TwinCatMcp.Engineering.Host.dll'

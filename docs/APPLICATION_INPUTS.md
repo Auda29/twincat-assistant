@@ -9,8 +9,8 @@ the application builder rejects old unpatched Knowledge inputs.
 `Build-ApplicationInputs.ps1` prepares the four input directories used by
 `Build-ApplicationPackage.ps1`. It does not change the developer source checkout,
 operator configuration, existing Python environments, TwinCAT or PLC projects.
-Run on Windows x64 with Node 22+, npm, Git, `uv`, the .NET Framework compiler,
-and the pinned .NET SDK needed by this checkout. Downloads and all build work
+Run on Windows x64 with Node 22+, npm, Git, `uv`, and the pinned .NET SDK for the
+Engineering provider and WebView2 verification. Downloads and all build work
 are isolated under the selected output root; production has no npm, uv or SDK
 requirement. The default output is `artifacts/application-inputs`; each output
 name must be absent. Use a fresh `-OutputRoot` for a separate run.
@@ -21,19 +21,13 @@ name must be absent. Use a fresh `-OutputRoot` for a separate run.
 .\scripts\Build-ApplicationInputs.ps1 -Component Licenses
 .\scripts\Build-ApplicationInputs.ps1 -Component KnowledgeProbe `
   -KnowledgeArtifacts 'C:\absolute\release\packages'
-# Owner permission for bundling the pinned Knowledge release with Assistant:
-$license = (Resolve-Path 'upstream/permissions/knowledge-development.txt').Path
-$licenseHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $license).Hash.ToLowerInvariant()
 .\scripts\Build-ApplicationInputs.ps1 -Component Knowledge `
-  -KnowledgeArtifacts 'C:\absolute\release\packages' `
-  -KnowledgeLicense $license -KnowledgeLicenseSha256 $licenseHash
+  -KnowledgeArtifacts 'C:\absolute\release\packages'
 ```
 
-`All` runs all three builds and requires the license arguments before it starts.
-It refuses already existing component outputs; if a later build fails, completed
-components remain and can be retained while the missing component is retried
-individually. An explicitly supplied license and digest are a reviewed input,
-not a machine determination of copyright or redistribution permission.
+`All` checks the pinned Knowledge assets before building any component.
+It refuses already existing component outputs. If a later build fails, completed
+components can be retained while the missing component is retried individually.
 
 The Engineering input requires a detached checkout of `engineering-v0.7.0`.
 The checked-out HEAD must match the revision in `upstream/engineering-lock.json`.
@@ -61,35 +55,24 @@ requirements installed by `uv --require-hashes`. The Python ZIP SHA-256 is
 recorded from the official release's Sigstore bundle digest. This pins the
 archive bytes; this builder does not independently verify the Sigstore signature.
 The embedded interpreter, Python license, wheel metadata and dependency licenses
-are retained. A relative .NET Framework launcher passes the original arguments
-and stdio to `python/python.exe -I -B -m twincat_knowledge`. `-B` prevents
-Python from modifying the manifest-protected package with bytecode caches. The
-output is moved before a real MCP catalog and `tc_get_corpus_status` probe with
-empty synthetic state, and the full manifest is checked before and after the
-probe. No documentation corpus is included. Windows UCRT and the host's .NET
-Framework are prerequisites.
+are retained. The builder launches `python/python.exe -I -B -m twincat_knowledge`
+directly from the relocated input. `-B` prevents bytecode caches from modifying
+the manifest-protected files. It checks the CLI version, lists the MCP catalog
+and calls `tc_get_corpus_status` with empty synthetic state, then verifies the
+full manifest again. Windows UCRT and the host's .NET Framework are prerequisites.
 
-`KnowledgeProbe` performs the same real relocation/protocol test in a temporary
-directory without publishing an input, so it does not invent a release license.
-The Knowledge component uses an explicit redistribution permission record.
-On 2026-11-05 the owner confirmed that
-the component is their own code and may be distributed with Assistant. That
-confirmation is recorded in
-[the versioned permission document](../upstream/permissions/knowledge-0.1.2.txt), passed
-explicitly with its SHA-256, and retained in the Knowledge input's `LICENSE`
-file. It is a permission record, not a newly chosen public open-source license.
-Python and dependency licenses remain in the runtime; this permission does not
-replace their terms. The technical probe alone is not a permission record.
+Knowledge `v0.1.3` is published under the MIT License at commit
+`8c494a8d73f695cc751c8d1a5146ed55c696b2a1`. The builder verifies the license at
+`site-packages/twincat_knowledge-0.1.3.dist-info/licenses/LICENSE` against the
+locked SHA-256 and copies it to the input's root `LICENSE`. The lock also pins the
+wheel, runtime requirements, nine-tool schema and source receipt by SHA-256.
+The wheel's `provenance.py` matches the reviewed LF hash. The overlay checks the
+original and patched bytes and updates the version-specific wheel `RECORD`.
+The historical permission records under `upstream/permissions` describe older
+inputs. Public builds refuse development-only pins.
 
-The current branch adopts published Knowledge release `v0.1.2`, commit
-`84c437aea8e27da930a246e7bb3ae310e8e5d31d`. Its canonical wheel preserves the reviewed
-provenance module with LF line endings; the overlay accepts the exact reviewed
-LF hash pair as well as the earlier CRLF pair and updates the version-specific
-RECORD. The lock pins the published wheel, runtime requirements, nine-tool schema
-and source receipt by SHA-256. The older `knowledge-development.txt` record is
-retained for development history; it is not used to authorize release inputs.
-Public commands still refuse any development-only pin. Always use a fresh output
-root. See [the integration record](MCP_P1_INTEGRATION_20261112.md).
+`KnowledgeProbe` runs the same checks in a temporary directory and discards the
+result. Neither component includes a documentation corpus.
 
 The complete release pipeline accepts a separate fresh `-BuildDirectory`:
 
@@ -120,9 +103,13 @@ manifests rather than assuming byte-for-byte reproducibility across tool version
 The current installer accepts x64 or arm64 backends; this input builder supports
 only x64 until separate Python archives and dependencies are pinned and tested.
 
-Run `node --test tests/application-inputs.test.mjs` for the license-refusal and
-relocated launcher streaming checks. The real MCP probes are part of the
-Engineering and KnowledgeProbe commands above and use synthetic data only. The
+Run `node --test tests/application-inputs.test.mjs` to check that the input builder
+rejects an invalid release wheel before creating any component outputs. The
+Engineering and Knowledge component probes use synthetic data only. The
 final full application package, installer, live TwinCAT host and actual provider
 or documentation corpus need separate acceptance. In particular, installer
 rollback is not end-to-end acceptance of managed prompt-policy compatibility.
+
+With the native helper built and the Beta 6–14 release commits available, run
+`node --test tests/integration/knowledge-rollback.test.mjs` to verify global
+and project policy migration in both directions using synthetic installations.

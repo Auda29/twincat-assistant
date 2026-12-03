@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Config } from '@opencode/schema';
 import { Schema } from 'effect';
-import { sep } from 'node:path';
+import { resolve, sep } from 'node:path';
 import { createOpenCodeConfig, READ_TOOLS } from '../src/config.mjs';
 import { ANALYSIS_ACTIONS, DEBUG_ACTIONS, DEVELOPMENT_EDITOR_ACTIONS } from '../src/editor-tools.mjs';
 
@@ -32,6 +32,18 @@ test('settings reject unknown keys, relative/blank paths and implicit source-cod
   const config = createOpenCodeConfig({ model: 'openai/example', sourceCodeDisclosureAccepted: true });
   assert.equal(config.model, 'openai/example');
   assert.deepEqual(config.experimental.policies.at(-1), { action: 'provider.use', resource: 'openai', effect: 'allow' });
+});
+
+test('operator Knowledge settings accept a single console executable and reject interpreters and custom arguments', () => {
+  const executable = resolve('external', '.venv', 'Scripts', 'twincat-knowledge.exe');
+  assert.deepEqual(createOpenCodeConfig({ knowledge: { executable } }).mcp.servers.knowledge.command,
+    [executable, 'serve', '--transport', 'stdio']);
+  for (const executableArgs of [['-c', 'print(1)'], ['-I', '-B', '-m', 'twincat_knowledge']]) {
+    assert.throws(() => createOpenCodeConfig({ knowledge: { executable, executableArgs } }), /unknown settings key/);
+  }
+  for (const path of ['python.exe', 'runtime/mcp/knowledge/python/python.exe']) {
+    assert.throws(() => createOpenCodeConfig({ knowledge: { executable: resolve(path) } }), /only supported for packaged Knowledge/);
+  }
 });
 
 test('read-only profile uses a default-deny policy with only exact documentation and saved-project tools', () => {

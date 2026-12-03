@@ -44,6 +44,8 @@ function Assert-InstalledVersion {
         -not $taskMetadata.module.StartsWith($taskEnvironment + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
         throw 'Knowledge must use the pinned wheel from its isolated environment.'
     }
+    $taskLicense = Join-Path $taskEnvironment "Lib\site-packages\twincat_knowledge-$($taskPin.version).dist-info\licenses\LICENSE"
+    if ((Get-ReleaseHash $taskLicense) -cne $taskPin.licenseSha256) { throw 'Knowledge wheel MIT license mismatch.' }
 }
 
 if (Test-Path -LiteralPath $taskInstall) {

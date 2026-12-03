@@ -5,6 +5,7 @@ import { cp, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
+import { inventoriedKnowledgeEntry } from '../src/knowledge-command.mjs';
 import { verifyManifest } from './application-manifest.mjs';
 
 // Outside-IDE acceptance only. Exact packages remain unchanged. A fresh private
@@ -54,7 +55,7 @@ if (maintenance) await writeFile(join(host, 'assistant-test-maintenance.json'), 
 }));
 await writeFile(join(installation, 'state.json'), JSON.stringify({ targetId: 'tcxaeshell-x86-tc4024', current: manifests[1].version, previous: manifests[0].version, policyUserSid: profile.OperatorSid, policyStateRoot: profile.StateRoot }));
 const { initializeState } = await import(pathToFileURL(join(packages[0], 'src/state.mjs')));
-await initializeState(profile.StateRoot, { knowledge: { executable: join(packages[0], 'runtime/mcp/knowledge/twincat-knowledge.exe') } });
+await initializeState(profile.StateRoot, { knowledge: { executable: join(packages[0], inventoriedKnowledgeEntry(manifests[0])) } });
 const sentinel = join(profile.StateRoot, 'workspace/synthetic-history.txt');
 await writeFile(sentinel, 'private combined acceptance history');
 const nativeResultPath = join(results, 'native-result.json');
@@ -79,7 +80,7 @@ const settings = JSON.parse(await readFile(join(profile.StateRoot, 'settings.jso
 const actual = JSON.parse(await readFile(join(profile.StateRoot, 'config/opencode.json'), 'utf8'));
 const { createOpenCodeConfig } = await import(pathToFileURL(join(packages[1], 'src/config.mjs')));
 report.exactCurrentPolicy = JSON.stringify(actual) === JSON.stringify(createOpenCodeConfig(settings, { node: join(packages[1], 'runtime/node/node.exe'), knowledgeClient: join(packages[1], 'src/knowledge-client.mjs') }));
-report.rebasedKnowledgePath = settings.knowledge.executable === join(packages[1], 'runtime/mcp/knowledge/twincat-knowledge.exe');
+report.rebasedKnowledgePath = settings.knowledge.executable === join(packages[1], inventoriedKnowledgeEntry(manifests[1]));
 report.packageBytesUnchanged = true;
 for (const path of [...inputs, ...packages]) await verifyManifest(path);
 await writeFile(join(results, 'report.json'), JSON.stringify(report, null, 2) + '\n');

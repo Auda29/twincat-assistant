@@ -1,6 +1,6 @@
 # Native MCP integration
 
-Beta 14 uses published Knowledge 0.1.2 and Engineering 0.7.0, pinned in [knowledge-lock.json](../upstream/knowledge-lock.json) and [engineering-lock.json](../upstream/engineering-lock.json). Analysis reads documentation and saved project files. For a selected project chat it registers the read-only `engineering_analysis` server when the IDE session is available. The temporary `engineering_editor` server adds native source operations. The temporary `engineering_debug` server adds configurable read-only ADS sampling, condition waits and watches for the connected PLC target. Both profiles require separate native approval for each build. See [release notes](releases/native-v0.2.0-beta.14.md) and [Profiles and native engineering](EDITOR_PROFILE.md).
+Current builds use published Knowledge 0.1.3 and Engineering 0.7.0, pinned in [knowledge-lock.json](../upstream/knowledge-lock.json) and [engineering-lock.json](../upstream/engineering-lock.json). Analysis reads documentation and saved project files. For a selected project chat it registers the read-only `engineering_analysis` server when the IDE session is available. The temporary `engineering_editor` server adds native source operations. The temporary `engineering_debug` server adds configurable read-only ADS sampling, condition waits and watches for the connected PLC target. Both profiles require separate native approval for each build. See [Beta 14 release notes](releases/native-v0.2.0-beta.14.md) and [Profiles and native engineering](EDITOR_PROFILE.md).
 
 Native 0.1.9 adds [automatic documentation setup](KNOWLEDGE_SETUP.md). Users can
 prepare installed Beckhoff help from **Wissenssuche einrichten**; a manual TOML
@@ -97,7 +97,7 @@ refused. MCP settings contain paths only, with this exact schema:
 ```json
 {
   "knowledge": {
-    "executable": "C:\\Users\\example\\AppData\\Local\\TwinCatAssistant\\knowledge-runtime\\0.1.1\\.venv\\Scripts\\twincat-knowledge.exe"
+    "executable": "C:\\Users\\example\\AppData\\Local\\TwinCatAssistant\\knowledge-runtime\\0.1.3\\.venv\\Scripts\\twincat-knowledge.exe"
   },
   "engineering": {
     "entrypoint": "C:\\dev\\twincat-mcp\\packages\\mcp\\dist\\index.js"
@@ -114,7 +114,7 @@ For an upgrade, retain an existing `KnowledgeConfig` argument if one is
 configured, and keep the same engineering entrypoint. The previous executable
 and corpus remain in place. The selected release is recorded in
 [knowledge-lock.json](../upstream/knowledge-lock.json); a CLI version probe and
-an MCP initialization response must both identify 0.1.1. Changing a development
+an MCP initialization response must both identify the pinned release. Changing a development
 checkout alone is not a release installation. Package metadata can otherwise
 remain at the old version while editable source already reports a new one.
 

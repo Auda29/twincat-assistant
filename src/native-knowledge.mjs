@@ -10,6 +10,7 @@ import { atomicJson } from './profile-update.mjs';
 import { readNativeMcpSettings } from './native-mcp.mjs';
 import { knowledgeBrokerAvailable } from './knowledge-client.mjs';
 import { knowledgePaths, knowledgeDirectory } from './knowledge-paths.mjs';
+import { knowledgeCommand } from './knowledge-command.mjs';
 import { superviseWindows, acquireKnowledgeLease } from './windows-native.mjs';
 import { probeServer } from './probe.mjs';
 import { createOpenCodeConfig } from './config.mjs';
@@ -135,29 +136,33 @@ export async function setupKnowledge(request, { signal = new AbortController().s
   keep = Boolean(pending);
     await knowledgeDirectory(job);
     const settings = await readNativeMcpSettings(request.mcpConfig);
+    const runCommand = (args, cancellation) => {
+      const [command, ...commandArgs] = knowledgeCommand(settings.knowledge, args);
+      return run(command, commandArgs, job, env, cancellation);
+    };
     const env = runtimeEnvironment(request.state,{});
     const phase = name => { emit({ phase:name, ready:status.ready, language:source.language, topics:status.topics }); if (signal.aborted) throw new Error('Cancelled'); };
     const packagePath = join(job,'package');
     let imported=pending?.imported;
     if(!imported) {
     phase('indexing');
-    imported = await run(settings.knowledge.executable, ['ingest','--format','infosys-mshc','--source',source.path,
-      '--language',source.language,'--output',packagePath,'--rights-reference','local-assistant-user-authorized-indexing:'+new Date().toISOString(),'--json'], job,env,signal);
+    imported = await runCommand(['ingest','--format','infosys-mshc','--source',source.path,
+      '--language',source.language,'--output',packagePath,'--rights-reference','local-assistant-user-authorized-indexing:'+new Date().toISOString(),'--json'],signal);
     if (imported.status !== 'ok' || !/^[a-f0-9]{64}$/.test(imported.manifest_sha256) || !Number.isSafeInteger(imported.topic_count) || imported.topic_count < 1)
       throw new Error('Import report invalid');
     const current = await regular(source.path);
     if (current.size !== source.size || current.mtimeMs !== source.modified) throw new Error('Help changed during indexing');
     await atomicJson(join(job,'import.json'),{source,imported});
     phase('validating');
-    await run(settings.knowledge.executable,['corpus','validate',packagePath,'--expected-manifest-sha256',imported.manifest_sha256,
-      '--cache-dir',paths.cache,'--json'],job,env,signal);
+    await runCommand(['corpus','validate',packagePath,'--expected-manifest-sha256',imported.manifest_sha256,
+      '--cache-dir',paths.cache,'--json'],signal);
     phase('activating');
     // The UI disables ordinary Cancel during finalization. Losing the host still
     // aborts the owned process tree; a possibly published package is retained.
     const finish = AbortSignal.any([signal,AbortSignal.timeout(1800000)]);
     keep = true; // Activation may publish before a readback error; never delete a possibly selected package.
-    await run(settings.knowledge.executable,['corpus','activate',packagePath,'--expected-manifest-sha256',imported.manifest_sha256,
-      '--config',paths.config,'--json'],job,env,finish);
+    await runCommand(['corpus','activate',packagePath,'--expected-manifest-sha256',imported.manifest_sha256,
+      '--config',paths.config,'--json'],finish);
     }
     emit({phase:'verifying',ready:status.ready,language:source.language,topics:imported.topic_count});
     const bridge = join(paths.base, 'broker.json');

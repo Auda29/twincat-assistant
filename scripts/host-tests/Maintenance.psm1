@@ -74,7 +74,9 @@ function Get-MmLiveFacts {
  $names=@('TcXaeShell.exe','TcXaeShell64.exe','devenv.exe','node.exe','opencode.exe','WindowsHost.exe','twincat-knowledge.exe','dotnet.exe')
  $active=$false; $unknown=$false
  foreach($process in $processes) {
-  if($process.Name -in $names) {
+  $embeddedKnowledge = $process.Name -ieq 'python.exe' -and
+    $process.ExecutablePath -match '\\runtime\\mcp\\knowledge\\python\\python\.exe$'
+  if($process.Name -in $names -or $embeddedKnowledge) {
    if(-not $process.ExecutablePath -or -not $process.CommandLine){$unknown=$true}else{$active=$true}
   }
  }

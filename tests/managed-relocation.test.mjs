@@ -5,6 +5,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { EMBEDDED_PYTHON, KNOWLEDGE_MODULE, LEGACY_KNOWLEDGE } from '../src/knowledge-command.mjs';
 import { createManifest } from '../scripts/application-manifest.mjs';
 const run = promisify(execFile);
 
@@ -15,24 +16,49 @@ test('relocation accepts only inventoried sibling versions and exact packaged en
     const old = join(versions,'1.0.0','application'), current = join(versions,'2.0.0','application');
     for (const [root,version] of [[old,'1.0.0'],[current,'2.0.0']]) {
       for (const dir of ['src','scripts','runtime/node','runtime/mcp/knowledge','runtime/mcp/engineering/packages/mcp/dist']) await mkdir(join(root,dir),{recursive:true});
-      for (const file of ['managed-relocation.mjs','package-integrity.mjs','package-verification-scope.mjs']) await cp(resolve('src',file),join(root,'src',file));
+      for (const file of ['managed-relocation.mjs','knowledge-command.mjs','package-integrity.mjs','package-verification-scope.mjs']) await cp(resolve('src',file),join(root,'src',file));
       const integrity = join(root,'src/package-integrity.mjs');
       await writeFile(integrity,(await readFile(integrity,'utf8')).replace('const requirePackage = false;', 'const requirePackage = true;'));
       await writeFile(join(root,'scripts/application-manifest.mjs'), (await readFile(resolve('scripts/application-manifest.mjs'),'utf8')).replace('export async function verifyManifest(root) {', 'export async function verifyManifest(root) { globalThis.inventoryChecks = (globalThis.inventoryChecks ?? 0) + 1;'));
       await cp(process.execPath,join(root,'runtime/node/node.exe'));
       await writeFile(join(root,'src/package-runtime.json'),' {"version":1} ');
       await writeFile(join(root,'src/knowledge-client.mjs'),'// fixture');
-      await writeFile(join(root,'runtime/mcp/knowledge/twincat-knowledge.exe'),'fixture');
+      for (const entry of [EMBEDDED_PYTHON, KNOWLEDGE_MODULE, ...(root === old ? [LEGACY_KNOWLEDGE] : [])]) {
+        const path = join(root,entry);
+        await mkdir(join(path,'..'),{recursive:true});
+        await writeFile(path,'fixture');
+      }
       await writeFile(join(root,'runtime/mcp/engineering/packages/mcp/dist/index.js'),'fixture');
       await createManifest(root,{version,architecture:process.arch});
     }
     await writeFile(join(install,'.assistant-install-root'),'TwinCatAssistant installation v1');
     await writeFile(join(install,'state.json'),JSON.stringify({targetId:'tcxaeshell-x86-tc4024',current:'2.0.0'}));
     const config = {mcp:{servers:{knowledge:{command:[join(old,'runtime/node/node.exe'),join(old,'src/knowledge-client.mjs'),'broker']}}}};
-    const settings = {knowledge:{executable:join(old,'runtime/mcp/knowledge/twincat-knowledge.exe'),bridge:'broker'}};
+    const settings = {knowledge:{executable:join(old,LEGACY_KNOWLEDGE),bridge:'broker'}};
     const code = `const {previousPackageRuntime}=await import(${JSON.stringify('file:///')}+process.argv[1].replaceAll('\\\\','/')); console.log(JSON.stringify(await previousPackageRuntime(JSON.parse(process.argv[2]),JSON.parse(process.argv[3]))));`;
     const check = async (c=config,s=settings) => JSON.parse((await run(join(current,'runtime/node/node.exe'),['--input-type=module','-e',code,join(current,'src/managed-relocation.mjs'),JSON.stringify(c),JSON.stringify(s)],{windowsHide:true})).stdout);
     assert.equal((await check()).node,join(old,'runtime/node/node.exe'));
+    const checkCommands = `
+      import assert from 'node:assert/strict';
+      import { pathToFileURL } from 'node:url';
+      import { join } from 'node:path';
+      const [old, current, outside] = process.argv.slice(1);
+      const { rebasePackageSettings } = await import(pathToFileURL(join(current,'src/managed-relocation.mjs')));
+      const { knowledgeCommand, knowledgeServerCommand, EMBEDDED_PYTHON, LEGACY_KNOWLEDGE } =
+        await import(pathToFileURL(join(current,'src/knowledge-command.mjs')));
+      const previous = { executable: join(old,LEGACY_KNOWLEDGE), config: join(outside,'corpus.toml') };
+      const knowledge = rebasePackageSettings({knowledge:previous}).knowledge;
+      const python = join(current,EMBEDDED_PYTHON);
+      assert.equal(knowledge.config,previous.config);
+      assert.deepEqual(knowledgeServerCommand(knowledge),[python,'-I','-B','-m','twincat_knowledge','serve','--transport','stdio','--config',previous.config]);
+      for (const args of [['--version'],['doctor'],['inspect-infosys'],['ingest'],['corpus','validate'],['corpus','activate']])
+        assert.deepEqual(knowledgeCommand(knowledge,args),[python,'-I','-B','-m','twincat_knowledge',...args]);
+      assert.deepEqual(knowledgeCommand(previous,['--version']),[previous.executable,'--version']);
+      assert.throws(() => knowledgeCommand({executable:join(outside,EMBEDDED_PYTHON)},['--version']),/only supported for packaged Knowledge/);
+      assert.throws(() => knowledgeCommand({executable:join(outside,'python.exe')},['--version']),/only supported for packaged Knowledge/);
+      assert.throws(() => knowledgeCommand({executable:join(old,EMBEDDED_PYTHON)},['--version']),/Unverified embedded Knowledge/);
+    `;
+    await run(join(current,'runtime/node/node.exe'),['--input-type=module','-e',checkCommands,old,current,temp],{windowsHide:true});
     const scopedCode = `
       import assert from 'node:assert/strict';
       import { writeFile } from 'node:fs/promises';

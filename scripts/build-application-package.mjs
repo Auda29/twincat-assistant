@@ -9,6 +9,7 @@ import { runVersion } from '../src/launcher.mjs';
 import { applySourceOverlay } from './source-overlay.mjs';
 import { trimChatPackage } from './trim-chat-package.mjs';
 import { isReviewedKnowledgeOverlay } from './knowledge-validation-overlay.mjs';
+import { EMBEDDED_PYTHON, KNOWLEDGE_PYTHON_ARGS, inventoriedKnowledgeEntry } from '../src/knowledge-command.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
@@ -114,6 +115,12 @@ export async function buildApplicationPackage(output, inputs) {
   const hostInput = join(root, 'native/IdeHost/X86/bin/Release/net472');
   const nodeLicense = join(inputRoot, 'node/LICENSE');
   const knowledgeManifest = await verifyManifest(knowledgeInput);
+  const knowledgeFiles = knowledgeManifest.files.map(file => ({ ...file, path: 'runtime/mcp/knowledge/' + file.path }));
+  if (inventoriedKnowledgeEntry({ files: knowledgeFiles }) !== EMBEDDED_PYTHON) throw new Error('Rebuild Knowledge inputs with embedded Python');
+  for (const license of ['LICENSE', `site-packages/twincat_knowledge-${knowledgeLock.version}.dist-info/licenses/LICENSE`]) {
+    const digest = createHash('sha256').update(await readFile(join(knowledgeInput, license))).digest('hex');
+    if (digest !== knowledgeLock.licenseSha256) throw new Error('Knowledge MIT license checksum mismatch');
+  }
   const engineeringManifest = await verifyManifest(engineeringInput);
   const knowledgeOverlay = JSON.parse(await readFile(join(knowledgeInput, 'assistant-validation-overlay.json')));
   if (!isReviewedKnowledgeOverlay(knowledgeOverlay,
@@ -122,7 +129,7 @@ export async function buildApplicationPackage(output, inputs) {
   if (knowledgeManifest.version !== knowledgeLock.version || engineeringManifest.version !== engineeringLock.revision
       || knowledgeManifest.architecture !== process.arch || engineeringManifest.architecture !== process.arch) throw new Error('MCP input version or backend architecture mismatch');
   const engineeringModule = await verifyEngineeringModule(engineeringInput, engineeringLock);
-  for (const item of [join(knowledgeInput, 'twincat-knowledge.exe'), join(knowledgeInput, 'LICENSE'), join(engineeringInput, 'packages/mcp/dist/index.js'), join(engineeringInput, 'LICENSE'), nodeLicense,
+  for (const item of [join(engineeringInput, 'packages/mcp/dist/index.js'), join(engineeringInput, 'LICENSE'), nodeLicense,
     join(inputRoot, 'webview2/LICENSE.txt'), join(inputRoot, 'webview2/NOTICE.txt'),
     join(hostInput, 'extension.vsixmanifest'), join(hostInput, 'TwinCatAssistant.IdeHost.dll'), join(hostInput, 'TwinCatAssistant.IdeHost.pkgdef')]) await regular(item);
   if (!(await readFile(join(hostInput, 'TwinCatAssistant.IdeHost.dll'))).includes(Buffer.from('NativeInstallationSelection'))) throw new Error('Build the host with the installation selector');
@@ -208,7 +215,7 @@ export async function buildApplicationPackage(output, inputs) {
     await removeBinDirectories(join(stage, 'node_modules')); await removeBinDirectories(join(stage, 'upstream/node_modules'));
     await runVersion(join(stage, 'runtime/opencode/opencode.exe'), ['--version'], buildEnv, stage, lock.opencode.version);
     await runVersion(process.execPath, [join(packagedWeb, 'bin/cli.js'), '--version'], buildEnv, stage, lock.openchamber.version);
-    const knowledgeVersion = execFileSync(join(stage, 'runtime/mcp/knowledge/twincat-knowledge.exe'), ['--version'], { cwd: stage, env: buildEnv, encoding: 'utf8', timeout: 10000, windowsHide: true }).trim();
+    const knowledgeVersion = execFileSync(join(stage, EMBEDDED_PYTHON), [...KNOWLEDGE_PYTHON_ARGS, '--version'], { cwd: stage, env: buildEnv, encoding: 'utf8', timeout: 10000, windowsHide: true }).trim();
     if (knowledgeVersion !== 'twincat-knowledge ' + knowledgeLock.version) throw new Error('Knowledge MCP version verification failed');
     const helperVersion = execFileSync(join(stage, 'native/WindowsHost/bin/Release/net8.0-windows/WindowsHost.exe'), ['--version'], { cwd: stage, env: buildEnv, encoding: 'utf8', timeout: 10000, windowsHide: true }).trim();
     if (helperVersion !== '1.0.0') throw new Error('Windows helper version verification failed');

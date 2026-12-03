@@ -7,7 +7,7 @@ files are bundled with the Assistant.
 
 ## Knowledge software version
 
-The Assistant pins Knowledge MCP **0.1.2** separately in
+The Assistant pins Knowledge MCP **0.1.3** separately in
 [knowledge-lock.json](../upstream/knowledge-lock.json). On Windows,
 [Install-Knowledge.ps1](../scripts/Install-Knowledge.ps1) installs the verified
 release wheel and hashed dependencies in a versioned environment. Native setup

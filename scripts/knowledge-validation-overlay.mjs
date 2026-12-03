@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-// Exact released 0.1.1 module. This is a disclosed Assistant build overlay,
-// not a claim that the upstream wheel already contains the correction.
+// The build applies this overlay to the exact reviewed module. The 0.1.3
+// wheel contains the canonical LF input.
 export const originalSha256 = '4290e317146046338571b8a44477a5e831c31a25c05a7110a80e17393474bd63';
 export const patchedSha256 = 'a50ff0a720b6b8492ac8d8eac4e4ad6d25d869b179c3050567c6937471c98ad0';
 // Canonical Git/archive LF bytes were independently compared with the approved

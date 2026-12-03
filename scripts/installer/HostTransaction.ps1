@@ -166,8 +166,8 @@ function Invoke-HostTransaction {
                 $currentApplication = Join-Path $versions "$($state.current)/application"
                 $policySession = Start-PolicyRollback $currentApplication (Join-Path $versionDir 'application') $PolicyStateRoot $installRoot
                 Assert-HostClosed $hostRoot
-                if ($policySession.HasExited) { throw 'Policy helper exited before the swap.' }
-                if ($InjectFailure -eq 'after-policy') { throw 'Injected failure after policy downgrade.' }
+                if ($policySession -and $policySession.HasExited) { throw 'Policy helper exited before the swap.' }
+                if ($policySession -and $InjectFailure -eq 'after-policy') { throw 'Injected failure after policy downgrade.' }
             }
             if (Test-Path $extension) { [IO.Directory]::Move($extension,$old); $movedOld = $true }
             [IO.Directory]::Move($stage,$extension); $movedNew = $true

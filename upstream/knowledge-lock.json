@@ -1,18 +1,19 @@
 {
   "schemaVersion": 1,
   "repository": "Auda29/twincat-knowledge-mcp",
-  "tag": "v0.1.2",
+  "tag": "v0.1.3",
   "developmentOnly": false,
-  "revision": "84c437aea8e27da930a246e7bb3ae310e8e5d31d",
+  "revision": "8c494a8d73f695cc751c8d1a5146ed55c696b2a1",
   "reviewedFunctionalRevision": "486be3cef2a29e7163d362bd5cb3a89ef01f421a",
-  "version": "0.1.2",
+  "version": "0.1.3",
+  "licenseSha256": "95e910a9eca3eeafae33767c9fad5610ffdc6524f57d268e12accbd40e4c00eb",
   "runtimeRequirements": "requirements-runtime.txt",
   "protocol": "2026-07-28",
   "python": "3.12.10",
   "artifacts": [
     {
-      "name": "twincat_knowledge-0.1.2-py3-none-any.whl",
-      "sha256": "7a657e559854bb85843aedbe0a1ac25a11994088ec39e1c7ff80cfcc2f509765"
+      "name": "twincat_knowledge-0.1.3-py3-none-any.whl",
+      "sha256": "b7f893ecd4f777384c4320e8454592a8b4eb81b9e886ac9ef920d8a1f7c03514"
     },
     {
       "name": "requirements-runtime.txt",
@@ -24,7 +25,7 @@
     },
     {
       "name": "release-receipt.json",
-      "sha256": "ce48bf76c22857272c99fcf3b8a8fb41e8cbea955b741d57b8b01cabd9830617"
+      "sha256": "9d94b140bac5c8458942c41e5720f0656058c099e30a4d0239bd804c7135d7ac"
     }
   ]
 }

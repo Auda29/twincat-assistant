@@ -8,8 +8,9 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { test } from 'node:test';
+import { EMBEDDED_PYTHON, KNOWLEDGE_MODULE } from '../../src/knowledge-command.mjs';
 import { createManifest } from '../../scripts/application-manifest.mjs';
-import { ANALYSIS_PROFILE, PREVIOUS_ANALYSIS_PROMPTS } from '../../src/agent-prompts.mjs';
+import { ANALYSIS_PROFILE } from '../../src/agent-prompts.mjs';
 
 const run = promisify(execFile);
 const repo = resolve('.');
@@ -45,7 +46,11 @@ async function fixture(parent) {
   const mcp = join(stage, 'runtime/mcp');
   await mkdir(join(mcp, 'knowledge'), { recursive: true });
   await mkdir(join(mcp, 'engineering/packages/mcp/dist'), { recursive: true });
-  await writeFile(join(mcp, 'knowledge/twincat-knowledge.exe'), 'synthetic fixture');
+  for (const entry of [EMBEDDED_PYTHON, KNOWLEDGE_MODULE]) {
+    const path = join(stage, entry);
+    await mkdir(join(path, '..'), { recursive: true });
+    await writeFile(path, 'synthetic fixture');
+  }
   await writeFile(join(mcp, 'engineering/packages/mcp/dist/index.js'), '// synthetic fixture');
   await writeFile(join(mcp, 'default-settings.json'), '{"knowledge":{},"engineering":{}}');
   for (const name of ['opencode.exe','opencode.dll','opencode.deps.json','opencode.runtimeconfig.json']) await cp(join(fixtureDir, 'out', name), join(stage, 'runtime/opencode', name));
@@ -75,7 +80,7 @@ test('relocated package resolves and starts the protected launcher with syntheti
     await writeFile(mcpSettings, JSON.stringify({ knowledge: { executable: join(parent, 'removed-dev-knowledge.exe'), config: corpus }, engineering: { entrypoint: join(parent, 'removed-dev-engineering.js') } }));
     const resolved = await run(node, ['--input-type=module', '-e', `const x=await import(${JSON.stringify('file:///')}+process.argv[2].replaceAll('\\\\','/')); console.log(JSON.stringify(await x.readNativeMcpSettings(process.argv[3])));`, 'fixture', join(root, 'src/native-mcp.mjs'), mcpSettings], { env, cwd: parent, timeout: 30000 });
     const settings = JSON.parse(resolved.stdout);
-    assert.equal(settings.knowledge.executable, join(root, 'runtime/mcp/knowledge/twincat-knowledge.exe')); assert.equal(settings.knowledge.config, corpus);
+    assert.equal(settings.knowledge.executable, join(root, EMBEDDED_PYTHON)); assert.equal(settings.knowledge.config, corpus);
     assert.equal(settings.engineering.entrypoint, join(root, 'runtime/mcp/engineering/packages/mcp/dist/index.js'));
     await assert.rejects(run(process.execPath, ['--input-type=module', '-e', `const x=await import(${JSON.stringify('file:///')}+process.argv[1].replaceAll('\\\\','/')); await x.runtimePaths('distribution');`, join(root, 'src/runtime-paths.mjs')], { env, cwd: parent }));
     const state = join(parent, 'state'); const port = await freePort();
@@ -148,11 +153,7 @@ test('two installed versions rebase managed profile and project on update and ro
     for (const path of sentinels) await writeFile(path,'preserved');
     const globalPath = join(state,'config/opencode.json'), scopedPath = join(first.workspace,'opencode.json');
     const olderGlobal = JSON.parse(await readFile(globalPath,'utf8'));
-    olderGlobal.agents[ANALYSIS_PROFILE].system = PREVIOUS_ANALYSIS_PROMPTS.profile[0];
-    await writeFile(globalPath,JSON.stringify(olderGlobal));
     const olderProject = JSON.parse(await readFile(scopedPath,'utf8'));
-    olderProject.agents[ANALYSIS_PROFILE].system = PREVIOUS_ANALYSIS_PROMPTS.project[0];
-    await writeFile(scopedPath,JSON.stringify(olderProject));
     await select('2.0.0');
     const widened = structuredClone(olderGlobal); widened.agents[ANALYSIS_PROFILE].permissions.push({action:'edit',resource:'*',effect:'allow'});
     await writeFile(globalPath,JSON.stringify(widened));
@@ -193,7 +194,9 @@ test('builder rejects missing source assets without creating output', { skip: pr
     const checkout = join(parent, 'checkout'); await mkdir(checkout);
     await cp(join(repo, 'src'), join(checkout, 'src'), { recursive: true });
     await mkdir(join(checkout, 'scripts'));
-    for (const name of ['Build-ApplicationPackage.ps1', 'build-application-package.mjs', 'application-manifest.mjs']) await cp(join(repo, 'scripts', name), join(checkout, 'scripts', name));
+    for (const name of ['Build-ApplicationPackage.ps1', 'build-application-package.mjs', 'application-manifest.mjs',
+      'source-overlay.mjs', 'trim-chat-package.mjs', 'knowledge-validation-overlay.mjs'])
+      await cp(join(repo, 'scripts', name), join(checkout, 'scripts', name));
     await symlink(join(repo, 'node_modules'), join(checkout, 'node_modules'), 'junction');
     const builder = join(checkout, 'scripts/Build-ApplicationPackage.ps1');
     await assert.rejects(run('powershell.exe', ['-NoProfile','-File',builder,'-OutputDirectory',output], { cwd: parent, env }), /Source runtime has not been built/);

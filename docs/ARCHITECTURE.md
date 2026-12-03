@@ -22,7 +22,7 @@ Net ID and ADS port in read-only mode (configurable in the `...` menu). It also
 supports condition waits of up to 120 seconds and bounded symbol watches. See
 [Structured Text transaction paths](NORMAL_ST_TRANSACTIONS.md).
 
-The published dependencies are Engineering 0.7.0 (`engineering-v0.7.0`, `45f52011c48ab571b5c527fb22df4d6273c701c7`) and Knowledge 0.1.2 (`v0.1.2`, `84c437aea8e27da930a246e7bb3ae310e8e5d31d`). Knowledge provides nine read-only tools, including five typed symbol, library and error lookup tools. Its corpus is supplied and activated locally, not bundled; documented metadata and versions do not establish installed libraries. See [Knowledge setup](KNOWLEDGE_SETUP.md) and [native MCP integration](NATIVE_MCP.md).
+The published dependencies are Engineering 0.7.0 (`engineering-v0.7.0`, `45f52011c48ab571b5c527fb22df4d6273c701c7`) and Knowledge 0.1.3 (`v0.1.3`, `8c494a8d73f695cc751c8d1a5146ed55c696b2a1`). Knowledge provides nine read-only tools, including five typed symbol, library and error lookup tools. Its corpus is supplied and activated locally, not bundled; documented metadata and versions do not establish installed libraries. See [Knowledge setup](KNOWLEDGE_SETUP.md) and [native MCP integration](NATIVE_MCP.md).
 
 The native integration uses authenticated local transport, project-bound sessions and explicit disclosure for source attachments. General chat has Knowledge but no project engineering tools. General shell and filesystem mutation are denied by policy. The profiles do not grant PLC activation, download, online change, variable forcing, or runtime start/stop.
 

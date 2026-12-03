@@ -68,13 +68,13 @@ try {
  foreach($artifact in $lock.artifacts){$taskDownloadArgs+=@('--pattern',$artifact.name)}
  Step 'Knowledge release inputs' { gh @taskDownloadArgs }
  Step 'Knowledge published source' {
-  $taskRelease=& gh release view $lock.tag --repo $lock.repository --json isDraft,targetCommitish | ConvertFrom-Json
-  if($LASTEXITCODE -ne 0 -or $taskRelease.isDraft -ne $false -or $taskRelease.targetCommitish -cne $lock.revision){throw 'Knowledge release differs from the reviewed source pin'}
+  $taskRelease=& gh release view $lock.tag --repo $lock.repository --json isDraft,tagName | ConvertFrom-Json
+  if($LASTEXITCODE -ne 0 -or $taskRelease.isDraft -ne $false -or $taskRelease.tagName -cne $lock.tag){throw 'Knowledge release differs from the reviewed tag'}
+  $taskTagCommit=& gh api "repos/$($lock.repository)/commits/refs/tags/$($lock.tag)" --jq '.sha'
+  if($LASTEXITCODE -ne 0 -or $taskTagCommit -cne $lock.revision){throw 'Knowledge release differs from the reviewed source pin'}
  }
- $license=(Resolve-Path ('upstream/permissions/knowledge-'+$lock.version+'.txt')).Path
- $licenseSha=(Get-FileHash -LiteralPath $license -Algorithm SHA256).Hash.ToLowerInvariant()
  $env:DOTNET_ROOT=[IO.Path]::GetFullPath($DotNetRoot)
- Step 'reproducible MCP and license inputs' { & scripts/Build-ApplicationInputs.ps1 @signingOptions -Component All -EngineeringCheckout $engineering -EngineeringArtifacts $engineeringArtifacts -KnowledgeArtifacts $knowledge -KnowledgeLicense $license -KnowledgeLicenseSha256 $licenseSha -OutputRoot $inputRoot }
+ Step 'reproducible MCP and license inputs' { & scripts/Build-ApplicationInputs.ps1 @signingOptions -Component All -EngineeringCheckout $engineering -EngineeringArtifacts $engineeringArtifacts -KnowledgeArtifacts $knowledge -OutputRoot $inputRoot }
  Step 'Engineering owned child' { & powershell.exe -NoProfile -File scripts/Test-EngineeringMcpChild.ps1 -EngineeringInput (Join-Path $inputRoot 'engineering') }
  Step 'Engineering profile brokers' { node scripts/test-packaged-profile-brokers.mjs (Join-Path $inputRoot 'engineering') $engineeringArtifacts }
  $env:TC_KNOWLEDGE_INPUT=(Resolve-Path (Join-Path $inputRoot 'knowledge')).Path

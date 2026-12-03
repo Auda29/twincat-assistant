@@ -9,13 +9,14 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
+import { inventoriedKnowledgeEntry } from '../src/knowledge-command.mjs';
 import { verifyManifest } from './application-manifest.mjs';
 const run=promisify(execFile);
 const [c0,c1,work]=process.argv.slice(2).map(resolvePath=>resolve(resolvePath));
 if(process.platform!=='win32'||process.argv.length!==5) throw new Error('Supply actual C0 package, actual C1 package and fresh isolated output root on Windows');
 const resume=process.env.TC_ROLLBACK_RESUME==='1';
 if(createHash('sha256').update(await readFile(join(c0,'application-manifest.json'))).digest('hex')!=='e6fe29351f7d5c5100b6e92c9dafb7520efe00c3936d5c1f6e086c6bb77d2bc4') throw new Error('Use the actual first CI payload');
-await verifyManifest(c0); await verifyManifest(c1); if(!resume) await mkdir(work);
+await verifyManifest(c0); const currentKnowledge = inventoriedKnowledgeEntry(await verifyManifest(c1)); if(!resume) await mkdir(work);
 const repo=resolve('.'), installation=join(work,'installation'), host=join(work,'synthetic-host'), state=join(work,'synthetic-state');
 if(!resume) { await mkdir(join(host,'Common7/IDE/Extensions'),{recursive:true});
 await writeFile(join(host,'Common7/IDE/Extensions/extensions.configurationchanged'),'synthetic-marker'); }
@@ -73,7 +74,7 @@ await pass('all four global scopes downgrade and are read by the actual old C0 r
  for(let bits=0;bits<4;bits++) {
   const profile=join(work,'scope-'+bits), engineering=join(work,'scope-engineering.json');
   await writeFile(engineering,JSON.stringify({readOnly:true,writeAllowlist:[],engineering:{enabled:true,backend:'configuredProjectFiles'}}));
-  const settings={...(bits&2?{knowledge:{executable:join(current,'runtime/mcp/knowledge/twincat-knowledge.exe')}}:{}),...(bits&1?{engineering:{entrypoint:join(current,'runtime/mcp/engineering/packages/mcp/dist/index.js'),config:engineering}}:{}),provider:'openai',model:'openai/synthetic-model',sourceCodeDisclosureAccepted:true};
+  const settings={...(bits&2?{knowledge:{executable:join(current,currentKnowledge)}}:{}),...(bits&1?{engineering:{entrypoint:join(current,'runtime/mcp/engineering/packages/mcp/dist/index.js'),config:engineering}}:{}),provider:'openai',model:'openai/synthetic-model',sourceCodeDisclosureAccepted:true};
   await evalAt(current,`const {initializeState}=await import(${JSON.stringify(moduleUrl(current,'state'))});await initializeState(process.argv[1],JSON.parse(process.argv[2]));console.log('{}');`,[profile,JSON.stringify(settings)]);
   const h=await helper(profile);assert.equal(h.text,'{"status":"policy-ready"}\n',h.errors);
   for(const name of ['model-consent.lock','launcher.lock']) assert.ok(await lstat(join(profile,name)));

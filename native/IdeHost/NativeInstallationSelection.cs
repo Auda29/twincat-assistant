@@ -41,7 +41,9 @@ namespace TwinCatAssistant.Native
                 || !new[] { "x64", "arm64", "ia32" }.Contains((string)manifest["architecture"])
                 || !manifest.ContainsKey("files") || !(manifest["files"] is object[])) throw new InvalidOperationException("Invalid application manifest.");
             var entries = (object[])manifest["files"];
-            foreach (var name in new[] { "runtime/node/node.exe", "runtime/mcp/default-settings.json", "runtime/mcp/knowledge/twincat-knowledge.exe", "runtime/mcp/engineering/packages/mcp/dist/index.js", "src/native-chat.mjs", "src/native-mcp.mjs", "src/native-knowledge.mjs", "src/native-chat-model.mjs", "src/package-runtime.json", "src/package-integrity.mjs", "scripts/application-manifest.mjs", "native/WindowsHost/bin/Release/net8.0-windows/WindowsHost.exe" })
+            var knowledgeEntries = NativeKnowledgeInventory.RequiredEntries(entries.OfType<Dictionary<string, object>>()
+                .Where(entry => entry.ContainsKey("path")).Select(entry => entry["path"] as string));
+            foreach (var name in knowledgeEntries.Concat(new[] { "runtime/node/node.exe", "runtime/mcp/default-settings.json", "runtime/mcp/engineering/packages/mcp/dist/index.js", "src/native-chat.mjs", "src/native-mcp.mjs", "src/native-knowledge.mjs", "src/native-chat-model.mjs", "src/package-runtime.json", "src/package-integrity.mjs", "scripts/application-manifest.mjs", "native/WindowsHost/bin/Release/net8.0-windows/WindowsHost.exe" }))
                 VerifyEntry(root, name, entries);
             return root;
         }

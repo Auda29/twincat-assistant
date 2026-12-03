@@ -2,13 +2,11 @@ import { lstat, readFile, realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { applicationRoot, requirePackage, verifyPackageIfPresent } from './package-integrity.mjs';
 import { verifyOperationManifest } from './package-verification-scope.mjs';
-
-const samePath = (a, b) => typeof a === 'string' && typeof b === 'string'
-  && (process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b));
+import { EMBEDDED_PYTHON, inventoriedKnowledgeEntry, managedKnowledgeRoot, samePath } from './knowledge-command.mjs';
 
 export function currentPackageSettings(settings) {
   if (!requirePackage) return true;
-  return (!settings.knowledge || samePath(settings.knowledge.executable, join(applicationRoot, 'runtime/mcp/knowledge/twincat-knowledge.exe')))
+  return (!settings.knowledge || samePath(settings.knowledge.executable, join(applicationRoot, EMBEDDED_PYTHON)))
     && (!settings.engineering || samePath(settings.engineering.entrypoint, join(applicationRoot, 'runtime/mcp/engineering/packages/mcp/dist/index.js')));
 }
 
@@ -17,7 +15,7 @@ export function currentPackageSettings(settings) {
 export function rebasePackageSettings(settings) {
   if (!requirePackage) return settings;
   return { ...settings,
-    ...(settings.knowledge ? { knowledge: { ...settings.knowledge, executable: join(applicationRoot, 'runtime/mcp/knowledge/twincat-knowledge.exe') } } : {}),
+    ...(settings.knowledge ? { knowledge: { ...settings.knowledge, executable: join(applicationRoot, EMBEDDED_PYTHON) } } : {}),
     ...(settings.engineering ? { engineering: { ...settings.engineering, entrypoint: join(applicationRoot, 'runtime/mcp/engineering/packages/mcp/dist/index.js') } } : {}),
   };
 }
@@ -30,7 +28,7 @@ export async function previousPackageRuntime(actual, settings) {
   const commands = [settings.knowledge?.bridge ? servers?.knowledge?.command : null, servers?.engineering?.command].filter(Array.isArray);
   const nodes = [...new Set(commands.map(command => command[0]))];
   // A CLI profile may invoke Knowledge directly, without a Node broker.
-  const knowledgeRoot = typeof settings.knowledge?.executable === 'string' ? dirname(dirname(dirname(dirname(settings.knowledge.executable)))) : null;
+  const knowledgeRoot = managedKnowledgeRoot(settings.knowledge?.executable);
   if (nodes.length > 1 || (nodes.length === 0 && !knowledgeRoot)) return null;
   const node = nodes.length ? nodes[0] : join(knowledgeRoot, 'runtime/node/node.exe');
   if (typeof node !== 'string' || samePath(node, process.execPath)) return null;
@@ -62,15 +60,14 @@ export async function previousPackageRuntime(actual, settings) {
   const marker = JSON.parse(await readFile(join(oldRoot, 'src', 'package-runtime.json'), 'utf8'));
   if (JSON.stringify(marker) !== JSON.stringify({ version: 1 })) throw new Error('Previous package marker mismatch');
   const required = ['runtime/node/node.exe', 'src/knowledge-client.mjs',
-    ...(settings.knowledge ? ['runtime/mcp/knowledge/twincat-knowledge.exe'] : []),
     ...(settings.engineering ? ['runtime/mcp/engineering/packages/mcp/dist/index.js'] : [])];
   for (const manifest of [oldManifest, currentManifest]) {
     const paths = new Set(manifest.files.map(file => file.path));
     if (required.some(path => !paths.has(path))) throw new Error('Required packaged entrypoint missing from inventory');
   }
-  const oldKnowledge = join(oldRoot, 'runtime/mcp/knowledge/twincat-knowledge.exe');
+  if (settings.knowledge && (inventoriedKnowledgeEntry(currentManifest) !== EMBEDDED_PYTHON
+      || !samePath(settings.knowledge.executable, join(oldRoot, inventoriedKnowledgeEntry(oldManifest))))) return null;
   const oldEngineering = join(oldRoot, 'runtime/mcp/engineering/packages/mcp/dist/index.js');
-  if (settings.knowledge && !samePath(settings.knowledge.executable, oldKnowledge)) return null;
   if (settings.engineering && !samePath(settings.engineering.entrypoint, oldEngineering)) return null;
-  return { node, knowledgeClient: join(oldRoot, 'src', 'knowledge-client.mjs') };
+  return { node, knowledgeClient: join(oldRoot, 'src', 'knowledge-client.mjs'), knowledgePackageRoot: oldRoot };
 }

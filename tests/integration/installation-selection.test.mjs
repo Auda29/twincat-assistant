@@ -6,22 +6,23 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { EMBEDDED_PYTHON, KNOWLEDGE_MODULE, LEGACY_KNOWLEDGE } from '../../src/knowledge-command.mjs';
 import { createManifest } from '../../scripts/application-manifest.mjs';
 const run = promisify(execFile);
-const files = ['runtime/node/node.exe','runtime/mcp/default-settings.json','runtime/mcp/knowledge/twincat-knowledge.exe','runtime/mcp/engineering/packages/mcp/dist/index.js','src/native-chat.mjs','src/native-mcp.mjs','src/native-knowledge.mjs','src/native-chat-model.mjs','src/package-runtime.json','src/package-integrity.mjs','scripts/application-manifest.mjs','native/WindowsHost/bin/Release/net8.0-windows/WindowsHost.exe'];
+const files = ['runtime/node/node.exe','runtime/mcp/default-settings.json','runtime/mcp/engineering/packages/mcp/dist/index.js','src/native-chat.mjs','src/native-mcp.mjs','src/native-knowledge.mjs','src/native-chat-model.mjs','src/package-runtime.json','src/package-integrity.mjs','scripts/application-manifest.mjs','native/WindowsHost/bin/Release/net8.0-windows/WindowsHost.exe'];
 test('host selector validates the installer record, manifest and runtime entries and follows rollback', { skip: process.platform !== 'win32', timeout: 60000 }, async () => {
   const parent = await mkdtemp(join(tmpdir(), 'tc-selector-'));
   try {
     const roots = [join(parent, 'v1'), join(parent, 'v2')];
     for (const [index, root] of roots.entries()) {
       await mkdir(root);
-      for (const file of files) { const target = join(root, file); await mkdir(dirname(target), { recursive: true }); await writeFile(target, 'fixture-' + file); }
+      for (const file of [...files, EMBEDDED_PYTHON, KNOWLEDGE_MODULE, ...(index ? [] : [LEGACY_KNOWLEDGE])]) { const target = join(root, file); await mkdir(dirname(target), { recursive: true }); await writeFile(target, 'fixture-' + file); }
       await createManifest(root, { version: '1.0.' + index, architecture: 'x64' });
     }
     const script = join(parent, 'check.ps1');
-    await writeFile(script, `param($Source,$Selector)\n$ErrorActionPreference='Stop'\nAdd-Type -Path $Source -ReferencedAssemblies 'System.Web.Extensions','System.Core' -WarningAction SilentlyContinue\n$t=[AppDomain]::CurrentDomain.GetAssemblies() | ForEach-Object { $_.GetType('TwinCatAssistant.Native.NativeInstallationSelection', $false) } | Where-Object { $_ } | Select-Object -First 1\n$m=$t.GetMethod('SelectRoot',[Reflection.BindingFlags]'Static,NonPublic')\ntry { $v=$m.Invoke($null,@($Selector)); if ($null -ne $v) { [Console]::Out.Write($v) } } catch { [Console]::Error.Write('selection rejected'); exit 1 }\n`);
+    await writeFile(script, `param($Source,$Inventory,$Selector)\n$ErrorActionPreference='Stop'\nAdd-Type -Path @($Source,$Inventory) -ReferencedAssemblies 'System.Web.Extensions','System.Core' -WarningAction SilentlyContinue\n$t=[AppDomain]::CurrentDomain.GetAssemblies() | ForEach-Object { $_.GetType('TwinCatAssistant.Native.NativeInstallationSelection', $false) } | Where-Object { $_ } | Select-Object -First 1\n$m=$t.GetMethod('SelectRoot',[Reflection.BindingFlags]'Static,NonPublic')\ntry { $v=$m.Invoke($null,@($Selector)); if ($null -ne $v) { [Console]::Out.Write($v) } } catch { [Console]::Error.Write('selection rejected'); exit 1 }\n`);
     const selection = join(parent, 'assistant-installation.json');
-    const invoke = () => run('powershell.exe', ['-NoProfile','-File',script, resolve('native/IdeHost/NativeInstallationSelection.cs'), selection], { windowsHide: true });
+    const invoke = () => run('powershell.exe', ['-NoProfile','-File',script, resolve('native/IdeHost/NativeInstallationSelection.cs'), resolve('native/IdeHost/NativeKnowledgeInventory.cs'), selection], { windowsHide: true });
     assert.equal((await invoke()).stdout, '');
     const select = async (root, version) => writeFile(selection, JSON.stringify({ schemaVersion: 1, targetId: 'tcxaeshell-x86-tc4024', version, applicationRoot: root }));
     await select(roots[0], '1.0.0'); assert.equal((await invoke()).stdout, roots[0]);
@@ -37,7 +38,7 @@ test('compiled host keeps operator paths while selecting the installed runtime',
   try {
     const root = join(parent, 'application'), host = join(parent, 'extension'), dotnet = join(parent, 'dotnet');
     await mkdir(root); await mkdir(host); await mkdir(dotnet);
-    for (const file of files) { const target = join(root, file); await mkdir(dirname(target), { recursive: true }); await writeFile(target, 'fixture-' + file); }
+    for (const file of [...files, EMBEDDED_PYTHON, KNOWLEDGE_MODULE]) { const target = join(root, file); await mkdir(dirname(target), { recursive: true }); await writeFile(target, 'fixture-' + file); }
     await createManifest(root, { version: '1.0.0', architecture: 'x64' });
     await writeFile(join(host, 'assistant-installation.json'), JSON.stringify({ schemaVersion: 1, targetId: 'tcxaeshell-x86-tc4024', version: '1.0.0', applicationRoot: root }));
     await writeFile(join(dotnet, 'dotnet.exe'), 'fixture');

@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 import { createManifest, verifyManifest } from './application-manifest.mjs';
 import { probeServer } from '../src/probe.mjs';
 import { createOpenCodeConfig } from '../src/config.mjs';
+import { KNOWLEDGE_PYTHON_ARGS } from '../src/knowledge-command.mjs';
 import { ownedEngineeringProfile } from '../src/editor-tools.mjs';
 import { patchKnowledgeValidation } from './knowledge-validation-overlay.mjs';
 import { Client } from '@modelcontextprotocol/client';
@@ -255,15 +256,16 @@ async function probeKnowledge(server, env, cwd) {
   } catch(error) { throw new Error('Relocated Knowledge MCP probe failed: '+error.message+' '+stderr); }
   finally { await client.close().catch(()=>{}); await transport.close().catch(()=>{}); }
 }
-async function knowledge(artifacts, license, licenseSha, probeOnly=false) {
-  if(!isAbsolute(artifacts)) throw new Error('Knowledge release artifact directory must be absolute');
+async function verifiedKnowledgeRelease(artifacts) {
+  if(typeof artifacts !== 'string' || !isAbsolute(artifacts)) throw new Error('Knowledge release artifact directory must be absolute');
   const lock=JSON.parse(await readFile(join(root,'upstream/knowledge-lock.json'),'utf8'));
   for(const artifact of lock.artifacts) {
     const path=join(artifacts,artifact.name), s=await lstat(path);
     if(!s.isFile() || s.isSymbolicLink() || sha(await readFile(path))!==artifact.sha256) throw new Error('Knowledge release artifact checksum mismatch: '+artifact.name);
   }
-  if(!probeOnly && (!license || !isAbsolute(license) || !/^[a-f0-9]{64}$/.test(licenseSha ?? ''))) throw new Error('Knowledge packaging requires a reviewed redistribution permission file and its SHA-256 explicitly');
-  if(!probeOnly && sha(await readFile(license))!==licenseSha) throw new Error('Knowledge license checksum mismatch');
+  return lock;
+}
+async function knowledge(artifacts, lock, probeOnly=false) {
   if(process.arch!=='x64') throw new Error('Only the pinned x64 Python embedded archive is currently supported');
   const build = async(payload,scratch)=>{
     const env=isolated(scratch), archive=join(scratch,'python.zip');
@@ -280,22 +282,20 @@ async function knowledge(artifacts, license, licenseSha, probeOnly=false) {
     await rm(join(site,`twincat_knowledge-${lock.version}.dist-info/direct_url.json`),{force:true});
     // Console-script wrappers produced by installers may contain absolute paths.
     await rm(join(site,'Scripts'),{recursive:true,force:true});
+    const license = join(site, `twincat_knowledge-${lock.version}.dist-info/licenses/LICENSE`);
+    const licenseBytes = await readFile(license);
+    if (!licenseBytes.toString('utf8').startsWith('MIT License') || sha(licenseBytes) !== lock.licenseSha256)
+      throw new Error('Knowledge wheel MIT license mismatch');
+    await file(license, join(payload, 'LICENSE'));
     const validationOverlay = await patchKnowledgeValidation(site, lock.version);
     await writeFile(join(payload,'assistant-validation-overlay.json'),JSON.stringify(validationOverlay,null,2)+'\n');
-    if(!probeOnly) await file(license,join(payload,'LICENSE'));
-    await writeFile(join(payload,'build-provenance.json'),JSON.stringify({schemaVersion:1,revision:lock.revision,version:lock.version,developmentOnly:lock.developmentOnly===true,python:lock.python,pythonEmbedSha256:pyHash,artifacts:lock.artifacts,licenseSha256:probeOnly?null:licenseSha},null,2)+'\n');
-    const csc=join(process.env.SystemRoot,'Microsoft.NET/Framework/v4.0.30319/csc.exe');
-    const launcher=join(payload,'twincat-knowledge.exe'), assemblyInfo=join(scratch,'AssemblyInfo.cs');
-    run('powershell.exe',['-NoProfile','-NonInteractive','-File',join(root,'scripts/Write-ReleaseAssemblyInfo.ps1'),'-Kind','Knowledge','-Version',lock.version,'-Path',assemblyInfo],scratch,env);
-    run(csc,['/nologo','/target:exe','/out:'+launcher,join(root,'scripts/KnowledgeLauncher.cs'),assemblyInfo],scratch,env);
-    signArtifact(launcher);
+    await writeFile(join(payload,'build-provenance.json'),JSON.stringify({schemaVersion:1,revision:lock.revision,version:lock.version,developmentOnly:lock.developmentOnly===true,python:lock.python,pythonEmbedSha256:pyHash,artifacts:lock.artifacts,licenseSha256:lock.licenseSha256},null,2)+'\n');
     const moved=join(scratch,'relocated'); await rename(payload,moved);
     await createManifest(moved,{version:lock.version,architecture:process.arch});
-    const version=run(join(moved,'twincat-knowledge.exe'),['--version'],scratch,env,true).trim();
+    const executable=join(moved,'python/python.exe');
+    const version=run(executable,[...KNOWLEDGE_PYTHON_ARGS,'--version'],scratch,env,true).trim();
     if(version!=='twincat-knowledge '+lock.version) throw new Error('Relocated Knowledge version mismatch');
-    run(join(moved,'python/python.exe'),['-I','-B','-c','from twincat_knowledge.mcp_api.topic_server import run_topic_stdio'],scratch,env);
-    const settings={knowledge:{executable:join(moved,'twincat-knowledge.exe')}};
-    await probeKnowledge(createOpenCodeConfig(settings).mcp.servers.knowledge,env,scratch);
+    await probeKnowledge({ command:[executable,...KNOWLEDGE_PYTHON_ARGS,'serve','--transport','stdio'] },env,scratch);
     await verifyManifest(moved);
     await rm(join(moved,'application-manifest.json'));
     await rename(moved,payload);
@@ -340,25 +340,18 @@ async function licenses() {
     console.log('Sourced exact Node and locked WebView2 licenses.');
   } finally { await rm(scratch,{recursive:true,force:true}); }
 }
-const {values}=parseArgs({options:{component:{type:'string'},engineering:{type:'string'},'engineering-artifacts':{type:'string'},'knowledge-artifacts':{type:'string'},'knowledge-license':{type:'string'},'knowledge-license-sha256':{type:'string'},'output-root':{type:'string'},'signing-config':{type:'string'},'require-signing':{type:'boolean'}},strict:true});
+const {values}=parseArgs({options:{component:{type:'string'},engineering:{type:'string'},'engineering-artifacts':{type:'string'},'knowledge-artifacts':{type:'string'},'output-root':{type:'string'},'signing-config':{type:'string'},'require-signing':{type:'boolean'}},strict:true});
 try {
   if(process.platform!=='win32' || process.arch!=='x64' || Number(process.versions.node.split('.')[0])<22) throw new Error('Build inputs with Windows x64 Node 22+');
   if(values['output-root']) { if(!isAbsolute(values['output-root']) || resolve(values['output-root'])!==values['output-root']) throw new Error('OutputRoot must be absolute and normalized'); inputRoot=values['output-root']; }
   const component=(values.component??'All').toLowerCase();
   if(!['all','engineering','knowledge','knowledgeprobe','licenses'].includes(component)) throw new Error('Unknown component');
-  if(component==='all' && (!values['knowledge-license'] || !isAbsolute(values['knowledge-license']) || !/^[a-f0-9]{64}$/.test(values['knowledge-license-sha256'] ?? ''))) throw new Error('Knowledge packaging requires a reviewed redistribution permission file and its SHA-256 explicitly');
+  const knowledgeArtifacts=values['knowledge-artifacts'];
+  const knowledgeLock=['all','knowledge','knowledgeprobe'].includes(component) ? await verifiedKnowledgeRelease(knowledgeArtifacts) : null;
   if(component==='all') {
-    if(sha(await readFile(values['knowledge-license']))!==values['knowledge-license-sha256']) throw new Error('Knowledge license checksum mismatch');
-    const lock=JSON.parse(await readFile(join(root,'upstream/knowledge-lock.json'),'utf8'));
-    if(!isAbsolute(values['knowledge-artifacts'])) throw new Error('Knowledge release artifact directory must be absolute');
-    for(const artifact of lock.artifacts) {
-      const path=join(values['knowledge-artifacts'],artifact.name), stat=await lstat(path);
-      if(!stat.isFile() || stat.isSymbolicLink() || sha(await readFile(path))!==artifact.sha256) throw new Error('Knowledge release artifact checksum mismatch: '+artifact.name);
-    }
     for(const name of ['engineering','knowledge','node','webview2']) if(await exists(join(inputRoot,name))) throw new Error('Output already exists: '+join(inputRoot,name));
   }
   if(component==='all' || component==='engineering') await engineering(values.engineering,values['engineering-artifacts']);
-  if(component==='all' || component==='knowledge') await knowledge(values['knowledge-artifacts'],values['knowledge-license'],values['knowledge-license-sha256']);
-  if(component==='knowledgeprobe') await knowledge(values['knowledge-artifacts'],undefined,undefined,true);
+  if(knowledgeLock) await knowledge(knowledgeArtifacts,knowledgeLock,component==='knowledgeprobe');
   if(component==='all' || component==='licenses') await licenses();
 } catch(error) { console.error('Application input build failed: '+error.message); process.exitCode=1; }

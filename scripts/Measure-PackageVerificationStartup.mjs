@@ -5,8 +5,9 @@ import { resolve, join, relative, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { createManifest } from './application-manifest.mjs';
+import { LEGACY_KNOWLEDGE } from '../src/knowledge-command.mjs';
 
-// Manual acceptance test. All mutations stay in this worktree's local-data.
+// Historical launcher-based comparison. All mutations stay in local-data.
 // Source inputs, installed configuration and the IDE are never modified.
 const run = promisify(execFile);
 const workspace = fileURLToPath(new URL('../', import.meta.url));
@@ -42,9 +43,10 @@ await mkdir(join(install, 'host'), { recursive: true });
 await writeFile(join(install, '.assistant-install-root'), 'TwinCatAssistant installation v1');
 await writeFile(join(install, 'state.json'), JSON.stringify({ targetId: 'tcxaeshell-x86-tc4024', current: '0.0.0-scope-synthetic' }));
 await writeFile(join(install, 'host/assistant-installation.json'), JSON.stringify({ schemaVersion: 1, targetId: 'tcxaeshell-x86-tc4024', version: '0.0.0-scope-synthetic', applicationRoot: current }));
-await cp(join(workspace, 'src'), join(current, 'src'), { recursive: true });
 const changed = ['package-integrity', 'managed-relocation', 'native-chat', 'native-mcp', 'launcher', 'package-verification-scope'];
-const optimized = new Map(await Promise.all(changed.map(async name => [name, await readFile(join(workspace, 'src', name + '.mjs'), 'utf8')])));
+const optimizedRef = '3c5ea55';
+const optimized = new Map(await Promise.all(changed.map(async name => [name,
+  (await run('git', ['show', `${optimizedRef}:src/${name}.mjs`], { cwd: workspace, maxBuffer: 1024 * 1024 })).stdout])));
 const trace = join(results, 'inventory.jsonl');
 const manifestSource = await readFile(join(workspace, 'scripts/application-manifest.mjs'), 'utf8');
 // Identical measurement instrumentation in both variants; full algorithm intact.
@@ -92,7 +94,7 @@ for (const variant of ['baseline', 'optimized']) {
   await cp(join(current, 'application-manifest.json'), join(results, variant + '-application-manifest.json'));
   const sourceFiles = manifest.files.filter(x => x.path.startsWith('src/') || x.path.startsWith('scripts/'));
   const state = join(results, variant + '-state');
-  await initializeState(state, { knowledge: { executable: join(old, 'runtime/mcp/knowledge/twincat-knowledge.exe') } });
+  await initializeState(state, { knowledge: { executable: join(old, LEGACY_KNOWLEDGE) } });
   await writeFile(join(state, 'workspace/sentinel.txt'), 'preserve this synthetic history');
   const beforeConfigSha256 = await digest(join(state, 'config/opencode.json'));
   const beforeSettingsSha256 = await digest(join(state, 'settings.json'));
@@ -113,7 +115,7 @@ for (const variant of ['baseline', 'optimized']) {
     result.exactC1Configuration = JSON.stringify(actual) === JSON.stringify(createOpenCodeConfig(settings, {
       node: join(current, 'runtime/node/node.exe'), knowledgeClient: join(current, 'src/knowledge-client.mjs'),
     }));
-    result.packagePathRebased = settings.knowledge.executable === join(current, 'runtime/mcp/knowledge/twincat-knowledge.exe');
+    result.packagePathRebased = settings.knowledge.executable === join(current, LEGACY_KNOWLEDGE);
   }
   report.variants[variant] = result;
   await writeFile(join(results, 'report.json'), JSON.stringify(report, null, 2));

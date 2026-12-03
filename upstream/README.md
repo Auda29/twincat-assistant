@@ -1,6 +1,6 @@
 # Source runtime for the TwinCAT Assistant
 
-Beta 14 bundles published Engineering 0.7.0 and Knowledge 0.1.2. Their exact
+Current builds bundle published Engineering 0.7.0 and MIT-licensed Knowledge 0.1.3. Their exact
 source, release assets, receipts and tool catalogs are pinned separately in
 [`engineering-lock.json`](engineering-lock.json) and
 [`knowledge-lock.json`](knowledge-lock.json). The native build provider is built
@@ -10,7 +10,9 @@ before staging them. See [application inputs](../docs/APPLICATION_INPUTS.md).
 The independent Knowledge MCP release is pinned in
 [`knowledge-lock.json`](knowledge-lock.json). On Windows,
 [`Install-Knowledge.ps1`](../scripts/Install-Knowledge.ps1) installs its verified
-wheel and hashed dependencies in a separate versioned environment. Its release
+wheel and hashed dependencies in a separate versioned environment. Managed
+application packages launch the module through bundled Python and ship the
+MIT license from the wheel. The Knowledge release
 cycle and operator corpus remain separate from the OpenCode/OpenChamber source
 build described below. See [installation](../docs/INSTALLATION.md).
 

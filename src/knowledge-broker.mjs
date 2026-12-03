@@ -7,9 +7,10 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { Server } from '@modelcontextprotocol/server';
 import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/stdio';
-import { READ_TOOLS } from './config.mjs';
+import { READ_TOOLS, validateSettings } from './config.mjs';
 import { atomicJson } from './profile-update.mjs';
 import { knowledgeDirectory } from './knowledge-paths.mjs';
+import { knowledgeServerCommand } from './knowledge-command.mjs';
 
 const tools = new Set(READ_TOOLS.filter(name => name.startsWith('knowledge_')).map(name => name.slice(10)));
 
@@ -49,6 +50,7 @@ async function boundedFile(path, missing = false) {
 }
 
 export async function startKnowledgeBroker({ root, knowledge, env, cwd, backendCommand }) {
+  validateSettings({ knowledge });
   const base = join(root, 'knowledge'); await knowledgeDirectory(base);
   if (knowledge.bridge !== join(base, 'broker.json')) throw new Error('Unexpected broker descriptor location');
   const token = randomBytes(32).toString('hex'), id = randomBytes(16).toString('hex');
@@ -76,7 +78,7 @@ export async function startKnowledgeBroker({ root, knowledge, env, cwd, backendC
       const selected = await currentRevision();
       if (!backend || selected !== revision) {
         await closeBackend();
-        const command = backendCommand ?? [knowledge.executable, 'serve', '--transport', 'stdio', ...(knowledge.config ? ['--config', knowledge.config] : [])];
+        const command = backendCommand ?? knowledgeServerCommand(knowledge);
         transport = new KnowledgeTransport({ command: command[0], args: command.slice(1), env, cwd, stderr: 'ignore', maxBufferSize: 2097152 });
         const client = new Client({ name: 'twincat-assistant-shared-knowledge', version: '0.1.9' }, {
           capabilities: {}, listMaxPages: 4, versionNegotiation: { mode: { pin: '2026-07-28' } },

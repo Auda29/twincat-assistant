@@ -30,8 +30,8 @@ The builder requires these explicit prebuilt inputs:
 - `artifacts/application-inputs/webview2/LICENSE.txt` and `NOTICE.txt`: the
   pinned WebView2 SDK's redistributed license and notice.
 - `artifacts/application-inputs/knowledge/`: a relocatable pinned Knowledge
-  runtime with `twincat-knowledge.exe` at its root, its Python runtime,
-  dependencies, a root `LICENSE`, other applicable notices and
+  runtime with `python/python.exe`, the installed wheel and dependencies, a
+  root MIT `LICENSE`, other applicable notices and
   `application-manifest.json` schema 1.
 - `artifacts/application-inputs/engineering/`: a relocatable Engineering MCP
   runtime with `packages/mcp/dist/index.js`, its dependencies, root `LICENSE`,
@@ -42,7 +42,7 @@ The builder requires these explicit prebuilt inputs:
 
 Both input manifests must match the backend architecture and verify in full;
 the Knowledge input manifest version must match `upstream/knowledge-lock.json`. The builder probes the
-staged Knowledge executable's version. A manifest and version probe are not a
+staged Knowledge version through the embedded Python interpreter. A manifest and version probe are not a
 proof that an arbitrary Python environment is relocatable or was produced from
 its claimed source. Supply independently built, reviewed relocatable inputs;
 ordinary Python virtual environments with embedded absolute paths are not a
@@ -77,7 +77,7 @@ The resulting fixed paths are:
   The installer obtains matching interop from the validated local TwinCAT host.
 - `runtime/node/node.exe` and `licenses/node/LICENSE`: the packaged Node binary
   and its supplied license; `runtime/opencode/opencode.exe`: source-built Core.
-- `runtime/mcp/knowledge/twincat-knowledge.exe` and
+- `runtime/mcp/knowledge/python/python.exe` and
   `runtime/mcp/engineering/packages/mcp/dist/index.js`: packaged MCP entries,
   their input manifests, dependencies and licenses. `runtime/mcp/default-settings.json`
   supplies the empty default selection when no operator MCP settings exist.
