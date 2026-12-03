@@ -6,13 +6,14 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
 import { randomBytes } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import { verifyManifest } from './application-manifest.mjs';
 import { probeServer } from '../src/probe.mjs';
-import { runtimeEnvironment } from '../src/state.mjs';
 
 const application = resolve(process.argv[2] ?? '');
 if (!process.argv[2]) throw new Error('Supply an application package directory');
 await verifyManifest(application);
+const { runtimeEnvironment } = await import(pathToFileURL(join(application, 'src/state.mjs')).href);
 // A packaged source build must enforce the same delivery boundary as the
 // development source runtime. Protected startup and MCP checks follow below.
 const temporary = await mkdtemp(join(tmpdir(), 'tc-built-application-'));

@@ -8,9 +8,11 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { EMBEDDED_PYTHON, KNOWLEDGE_MODULE } from '../../src/knowledge-command.mjs';
-import { createManifest } from '../../scripts/application-manifest.mjs';
+import { createManifest, verifyManifest } from '../../scripts/application-manifest.mjs';
 import { ANALYSIS_PROFILE } from '../../src/agent-prompts.mjs';
+import { runtimeEnvironment as checkoutRuntimeEnvironment } from '../../src/state.mjs';
 
 const run = promisify(execFile);
 const repo = resolve('.');
@@ -113,7 +115,7 @@ test('relocated package resolves and starts the protected launcher with syntheti
 });
 
 
-test('two installed versions rebase managed profile and project on update and rollback', { skip: !canRunFixture, timeout: 300000 }, async () => {
+test('two installed versions rebase managed profile and project on update and rollback', { skip: !canRunFixture, timeout: 300000 }, async t => {
   const parent = await mkdtemp(join(tmpdir(), 'tc-two-versions-'));
   let child;
   async function invoke(root, module, input) {
@@ -149,6 +151,14 @@ test('two installed versions rebase managed profile and project on update and ro
     const request = {state, mcpConfig:settings, solution, project};
     await select('1.0.0'); await start(v1,state,settings);
     const first = await invoke(v1, 'native-mcp.mjs', request);
+    await t.test('packaged runtime environment accepts persisted embedded Python settings', async () => {
+      await verifyManifest(v1);
+      const { runtimeEnvironment } = await import(pathToFileURL(join(v1, 'src/state.mjs')).href);
+      const persisted = JSON.parse(await readFile(join(state, 'settings.json'), 'utf8'));
+      assert.equal(persisted.knowledge.executable, join(v1, EMBEDDED_PYTHON));
+      assert.equal(runtimeEnvironment(state, persisted, {}).OPENCODE_CONFIG_DIR, join(state, 'config'));
+      assert.throws(() => checkoutRuntimeEnvironment(state, persisted, {}), /Python is only supported for packaged Knowledge/);
+    });
     const sentinels = [join(state,'data','chat-sentinel'),join(state,'home','login-sentinel'),join(first.workspace,'binding-sentinel')];
     for (const path of sentinels) await writeFile(path,'preserved');
     const globalPath = join(state,'config/opencode.json'), scopedPath = join(first.workspace,'opencode.json');
