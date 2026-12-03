@@ -1,8 +1,10 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][ValidateSet('Install','Rollback','Uninstall')][string]$Action,
       [Parameter(Mandatory)][string]$InstallRoot,
-      [string]$HostId)
+      [string]$HostId,
+      [switch]$MachineWide)
 $ErrorActionPreference = 'Stop'
+if ($MachineWide -and $Action -eq 'Rollback') { throw 'MachineWide is supported for Install and Uninstall only.' }
 Write-Host 'Pruefe Benutzerprofil und TwinCAT-Host ...'
 . "$PSScriptRoot/HostTransaction.ps1"
 . "$PSScriptRoot/RuntimePrerequisites.ps1"
@@ -60,6 +62,7 @@ if ($Action -eq 'Install') {
 $runtimePackage = $package
 if ($Action -eq 'Rollback') {
     $current = Get-Content -LiteralPath (Join-Path $InstallRoot 'state.json') -Raw | ConvertFrom-Json
+    Assert-PolicyRollbackOwner $current $policyStateRoot
     if (-not $current.previous -or $current.previous -cnotmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*$' -or $current.previous.EndsWith('.')) { throw 'No valid previous version.' }
     $runtimePackage = Join-Path $InstallRoot "versions/$($current.previous)/application"
     $null = Test-ApplicationPackage $runtimePackage
@@ -71,7 +74,7 @@ if ($Action -eq 'Uninstall') {
     Assert-ApplicationRuntimePrerequisites $runtimePackage (Join-Path $programs 'dotnet')
     Write-Host 'Voraussetzungen erfuellt. Installiere bzw. stelle die ausgewaehlte Version wieder her ...'
 }
-Invoke-HostTransaction -PolicyStateRoot $policyStateRoot -Action $Action -InstallRoot $InstallRoot -HostRoot $hostRoot -Interop $interop -Package $package -Target $target[0]
+Invoke-HostTransaction -PolicyStateRoot $policyStateRoot -MachineWide:$MachineWide -Action $Action -InstallRoot $InstallRoot -HostRoot $hostRoot -Interop $interop -Package $package -Target $target[0]
 if ($Action -eq 'Uninstall') {
     Write-Host 'Installation entfernt. Nutzerdaten wurden beibehalten.'
 } else {

@@ -4,6 +4,7 @@ param(
     [string]$ExpectedThumbprint,
     [string]$SigningConfig,
     [string]$SignatureReportPath,
+    [ValidatePattern('^[0-9a-f]{64}\z')][string]$ExpectedManifestSha256,
     [switch]$PassThru
 )
 $ErrorActionPreference = 'Stop'
@@ -65,6 +66,7 @@ try {
     try { $null = $extract.Invoke($null, $parameters) } finally { $stream.Dispose() }
     . (Join-Path $PSScriptRoot 'installer/PackageContract.ps1')
     $package = Join-Path $extracted 'package'
+    Assert-ReleaseManifestHash $package $ExpectedManifestSha256
     $actual = Test-ApplicationPackage $package
     if ($actual.version -cne $manifest.version -or $actual.files.Count -ne $manifest.files.Count) { throw 'Extracted package identity changed.' }
     $binaries = @($packageBinaries | ForEach-Object { Join-Path $package $_ })
@@ -74,6 +76,7 @@ try {
         $stagedScripts = @($installerScripts | ForEach-Object { Join-Path $extracted $_ })
         $signedPaths = $binaries + $stagedScripts + $providers
         $signatures += & "$PSScriptRoot/Sign-ReleaseArtifact.ps1" @verify -Path $signedPaths
+        Add-ReleaseArtifactIds $signatures $installer $package
     }
     Assert-IdenticalEngineeringProviders $providers
     Write-Host "Installer payload verified: version $($manifest.version), $($manifest.files.Count) application files, all sizes and SHA256 hashes match. Actual EXE extraction and extracted manifest verification passed. Installer Main/Run was not executed."

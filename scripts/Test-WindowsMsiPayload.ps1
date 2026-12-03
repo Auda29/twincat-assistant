@@ -5,6 +5,7 @@ param(
     [string]$ExpectedThumbprint,
     [string]$SigningConfig,
     [string]$SignatureReportPath,
+    [ValidatePattern('^[0-9a-f]{64}\z')][string]$ExpectedManifestSha256,
     [switch]$PassThru
 )
 $ErrorActionPreference = 'Stop'
@@ -29,6 +30,56 @@ function Read-MsiRows($Database, [string]$Query, [int]$Columns) {
     } finally { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($view) }
 }
 
+function Assert-MsiBinaries($Database, [string]$Architecture, [string]$Work) {
+    # Native streams from the locked WiX 5.0.2 Util and UI extensions.
+    # WixUI_InstallDir uses its UI DLL for validation and EULA printing.
+    $hashes = @{
+        Wix4UtilCA_X64 = '7AACD4C18710E9BC4FF2034895A0A0C8F80F21809FB177D520E93F7688216E6D'
+        Wix4UtilCA_A64 = '7DFD7025EFE11CEA6B5EEEA54F34C8B712492E2B7B689AFFAB292E58ADC1950E'
+        WixUiCa_X64 = '9D6745913A51D4C6749A4119F87DA410CB226C45A72D6DBC3231EFE5B928F491'
+        WixUiCa_A64 = '34D484C7E3DB9EE946E1EBD3BFC5CCE80F36E543A5FCE32763F7631A16DF0EC9'
+    }
+    $native = @("Wix4UtilCA_$Architecture", "WixUiCa_$Architecture")
+    $resources = @('AssistantIcon', 'WixUI_Bmp_Up', 'WixUI_Bmp_Banner', 'WixUI_Ico_Exclam',
+        'WixUI_Ico_Info', 'WixUI_Bmp_New', 'WixUI_Bmp_Dialog')
+    $seen = @()
+    $encoding = [Text.Encoding]::GetEncoding(28591)
+    $view = Invoke-MsiComMember $Database OpenView InvokeMethod @('SELECT Name, Data FROM Binary')
+    try {
+        $null = Invoke-MsiComMember $view Execute InvokeMethod
+        while ($record = Invoke-MsiComMember $view Fetch InvokeMethod) {
+            try {
+                $name = Invoke-MsiComMember $record StringData GetProperty @(1)
+                $size = Invoke-MsiComMember $record DataSize GetProperty @(2)
+                if ($name -cnotin ($native + $resources) -or $size -lt 2 -or $size -gt 4MB) {
+                    throw "Unexpected MSI Binary resource: $name ($size bytes)."
+                }
+                # ReadStream format 1 maps each byte to a single character.
+                $data = Invoke-MsiComMember $record ReadStream InvokeMethod @(2, $size, 1)
+                if ($data.Length -ne $size) { throw "Cannot read MSI Binary resource: $name" }
+                $isPe = $data.StartsWith('MZ', [StringComparison]::Ordinal)
+                if ($isPe -ne ($name -cin $native)) { throw "Unexpected MSI Binary executable content: $name" }
+                if ($isPe) {
+                    $path = Join-Path $Work "$name.dll"
+                    [IO.File]::WriteAllBytes($path, $encoding.GetBytes($data))
+                    if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -cne $hashes[$name]) {
+                        throw "MSI Binary SHA-256 differs from locked WiX 5.0.2: $name"
+                    }
+                    $signature = Get-AuthenticodeSignature -LiteralPath $path
+                    if ($signature.Status -ne 'Valid' -or
+                        $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'WiX Toolset (.NET Foundation)') {
+                        throw "MSI Binary Authenticode verification failed: $name ($($signature.Status))"
+                    }
+                }
+                $seen += $name
+            } finally { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($record) }
+        }
+    } finally { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($view) }
+    foreach ($name in $native) {
+        if ($name -cnotin $seen) { throw "Missing MSI Binary resource: $name" }
+    }
+}
+
 $installer = (Resolve-Path -LiteralPath $InstallerPath).Path
 $verify = @{VerifyOnly=$true}
 if ($SigningConfig) { $verify.SigningConfig = $SigningConfig }
@@ -36,59 +87,147 @@ if ($ExpectedThumbprint) { $verify.ExpectedThumbprint = $ExpectedThumbprint; $Re
 $signatures = @()
 if ($RequireSigned) { $signatures += & "$PSScriptRoot/Sign-ReleaseArtifact.ps1" @verify -Path $installer }
 
-$windowsInstaller = New-Object -ComObject WindowsInstaller.Installer
-try {
-    $database = Invoke-MsiComMember $windowsInstaller OpenDatabase InvokeMethod @($installer, 0)
-    try {
-        $summary = Invoke-MsiComMember $database SummaryInformation GetProperty @(0)
-        try {
-            $template = Invoke-MsiComMember $summary Property GetProperty @(7)
-            $format = Invoke-MsiComMember $summary Property GetProperty @(14)
-        } finally { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($summary) }
-
-        $properties = @{}
-        foreach ($row in Read-MsiRows $database 'SELECT * FROM Property' 2) { $properties[$row[0]] = $row[1] }
-        $actions = @{}
-        foreach ($row in Read-MsiRows $database 'SELECT Action, Type, Source, Target FROM CustomAction' 4) {
-            $actions[$row[0]] = $row
-        }
-        $execute = @{}
-        foreach ($row in Read-MsiRows $database 'SELECT * FROM InstallExecuteSequence' 3) { $execute[$row[0]] = $row }
-        $admin = @(Read-MsiRows $database 'SELECT Action FROM AdminExecuteSequence' 1)
-        $outsideSetup = @(Read-MsiRows $database 'SELECT Component FROM Component WHERE Directory_ <> ''SetupDirectory''' 1)
-        $folderAcl = @(Read-MsiRows $database 'SELECT `LockObject`, `Table`, `SDDLText` FROM `MsiLockPermissionsEx`' 3)
-    } finally { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($database) }
-} finally { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($windowsInstaller) }
-
-if ($template -notmatch '^(x64|Arm64);1033$' -or $format -lt 500 -or
-    $properties['ProductName'] -cne 'TwinCAT Assistant' -or $properties['Manufacturer'] -cne 'Auda29' -or
-    $properties['UpgradeCode'] -cne '{D457BAC6-065A-4597-8585-3F81517AC503}' -or
-    $properties['ALLUSERS'] -cne '1' -or $properties['ARPPRODUCTICON'] -cne 'AssistantIcon' -or $outsideSetup.Count) {
-    throw 'Unexpected MSI summary, identity or install-root component.'
-}
-if ($folderAcl.Count -ne 1 -or $folderAcl[0][0] -cne 'SetupDirectory' -or $folderAcl[0][1] -cne 'CreateFolder' -or
-    $folderAcl[0][2] -cne 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)') {
-    throw "Unexpected MSI setup directory ACL: $($folderAcl | ConvertTo-Json -Compress)"
-}
-foreach ($name in @('InstallHost','UninstallHost')) {
-    $entry = $actions[$name]
-    # DLL from Binary table (1), deferred (1024), non-impersonating (2048).
-    if (!$entry -or [int]$entry[1] -ne 3073 -or $entry[2] -notmatch '^Wix4UtilCA_(X64|A64)$' -or
-        $entry[3] -cne 'WixQuietExec' -or ($admin | Where-Object { $_[0] -in @($name, "Set$name") })) {
-        throw "Unexpected MSI custom action: $name"
-    }
-}
-if ($execute['InstallHost'][1] -cne 'NOT Installed AND NOT REINSTALL AND NOT REMOVE' -or
-    $execute['UninstallHost'][1] -cne 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' -or
-    [int]$execute['InstallHost'][2] -le [int]$execute['InstallFiles'][2] -or
-    [int]$execute['InstallHost'][2] -le [int]$execute['WriteRegistryValues'][2] -or
-    [int]$execute['UninstallHost'][2] -ge [int]$execute['RemoveFiles'][2] -or
-    [int]$execute['UninstallHost'][2] -ge [int]$execute['RemoveRegistryValues'][2]) {
-    throw 'Unexpected MSI transaction sequencing.'
-}
-
 $work = New-MsiExtractionDirectory
 try {
+    $windowsInstaller = New-Object -ComObject WindowsInstaller.Installer
+    try {
+        $database = Invoke-MsiComMember $windowsInstaller OpenDatabase InvokeMethod @($installer, 0)
+        try {
+            $summary = Invoke-MsiComMember $database SummaryInformation GetProperty @(0)
+            try {
+                $template = Invoke-MsiComMember $summary Property GetProperty @(7)
+                $format = Invoke-MsiComMember $summary Property GetProperty @(14)
+            } finally { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($summary) }
+
+            $properties = @{}
+            foreach ($row in Read-MsiRows $database 'SELECT * FROM Property' 2) { $properties[$row[0]] = $row[1] }
+            $actions = @{}
+            foreach ($row in Read-MsiRows $database 'SELECT Action, Type, Source, Target FROM CustomAction' 4) {
+                $actions[$row[0]] = $row
+            }
+            $execute = @{}
+            foreach ($row in Read-MsiRows $database 'SELECT * FROM InstallExecuteSequence' 3) { $execute[$row[0]] = $row }
+            $ui = @{}
+            foreach ($row in Read-MsiRows $database 'SELECT * FROM InstallUISequence' 3) { $ui[$row[0]] = $row }
+            $adminActions = @{
+                AdminExecuteSequence = @('CostInitialize','FileCost','CostFinalize','InstallValidate',
+                    'InstallInitialize','InstallAdminPackage','InstallFiles','InstallFinalize')
+                AdminUISequence = @('ExitDialog','FatalError','UserExit','CostInitialize','FileCost',
+                    'CostFinalize','ExecuteAction')
+            }
+            foreach ($table in $adminActions.Keys) {
+                foreach ($row in Read-MsiRows $database "SELECT * FROM $table" 3) {
+                    if ($actions.ContainsKey($row[0]) -or $row[0] -cnotin $adminActions[$table]) {
+                        throw "Unexpected administrative action in ${table}: $($row[0])"
+                    }
+                }
+            }
+            $architecture = switch -CaseSensitive ($template) {
+                'x64;1033' { 'X64' }
+                'Arm64;1033' { 'A64' }
+                default { throw "Unexpected MSI template: $template" }
+            }
+            Assert-MsiBinaries $database $architecture $work
+            $directories = @{}
+            foreach ($row in Read-MsiRows $database 'SELECT * FROM Directory' 3) { $directories[$row[0]] = $row }
+            $outsideSetup = @(Read-MsiRows $database 'SELECT Component FROM Component WHERE Directory_ <> ''SetupDirectory''' 1)
+            $folderAcl = @(Read-MsiRows $database 'SELECT `LockObject`, `Table`, `SDDLText` FROM `MsiLockPermissionsEx`' 3)
+        } finally { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($database) }
+    } finally { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($windowsInstaller) }
+
+    if ($template -notmatch '^(x64|Arm64);1033$' -or $format -lt 500 -or
+        $properties['ProductName'] -cne 'TwinCAT Assistant' -or $properties['Manufacturer'] -cne 'Auda29' -or
+        $properties['UpgradeCode'] -cne '{D457BAC6-065A-4597-8585-3F81517AC503}' -or
+        $properties['ALLUSERS'] -cne '1' -or $properties['ARPPRODUCTICON'] -cne 'AssistantIcon' -or $outsideSetup.Count) {
+        throw 'Unexpected MSI summary, identity or install-root component.'
+    }
+    if ($folderAcl.Count -ne 1 -or $folderAcl[0][0] -cne 'SetupDirectory' -or $folderAcl[0][1] -cne 'CreateFolder' -or
+        $folderAcl[0][2] -cne 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)') {
+        throw "Unexpected MSI setup directory ACL: $($folderAcl | ConvertTo-Json -Compress)"
+    }
+    $powerShell = '"[System64Folder]WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File'
+    $setupScript = '"[#MsiTransactionScript]"'
+    $privateScript = '"[UninstallStageDirectory][ProductCode]\Invoke-MsiTransaction.ps1"'
+    $expectedStageDirectories = @{
+        UninstallStageDirectory = @('StageAssistantDirectory', 'UninstallStage')
+        StageAssistantDirectory = @('StageVendorDirectory', 'TwinCAT Assistant')
+        StageVendorDirectory = @('CommonAppDataFolder', 'Auda29')
+    }
+    foreach ($name in $expectedStageDirectories.Keys) {
+        $entry = $directories[$name]
+        $expected = $expectedStageDirectories[$name]
+        if (!$entry -or $entry[1] -cne $expected[0] -or ($entry[2] -split '\|')[-1] -cne $expected[1]) {
+            throw "Unexpected MSI uninstall staging directory: $name"
+        }
+    }
+    $stageKey = '-UninstallStageKey "[ProductCode]"'
+    $util = "Wix4UtilCA_$architecture"
+    $uiBinary = "WixUiCa_$architecture"
+    $expectedActions = @{
+        SetINSTALLROOT = @(51, 'INSTALLROOT', '[SAVEDINSTALLROOT]')
+        SetHOSTID = @(51, 'HOSTID', '[SAVEDHOSTID]')
+        InstallHost = @(3073, $util, 'WixQuietExec')
+        StageUninstallHost = @(3073, $util, 'WixQuietExec')
+        UninstallHost = @(3073, $util, 'WixQuietExec')
+        CleanupUninstallStageRollback = @(3393, $util, 'WixQuietExec')
+        SetInstallHost = @(51, 'InstallHost', "$powerShell $setupScript -Action Install -ReadMsiSelection")
+        SetStageUninstallHost = @(51, 'StageUninstallHost', "$powerShell $setupScript -Action StageUninstall -ReadMsiSelection $stageKey")
+        SetUninstallHost = @(51, 'UninstallHost', "$powerShell $privateScript -Action Uninstall $stageKey")
+        SetCleanupUninstallStageRollback = @(51, 'CleanupUninstallStageRollback', "$powerShell $setupScript -Action CleanupUninstallStage $stageKey")
+        "WixUIPrintEula_$architecture" = @(65, $uiBinary, 'PrintEula')
+        "WixUIValidatePath_$architecture" = @(65, $uiBinary, 'ValidatePath')
+    }
+    if ($actions.Count -ne $expectedActions.Count) { throw 'Unexpected MSI custom action inventory.' }
+    foreach ($name in $expectedActions.Keys) {
+        $entry = $actions[$name]
+        $expected = $expectedActions[$name]
+        if (!$entry -or $entry[0] -cne $name -or [int]$entry[1] -ne $expected[0] -or
+            $entry[2] -cne $expected[1] -or $entry[3] -cne $expected[2]) {
+            throw "Unexpected MSI custom action: $name"
+        }
+    }
+
+    foreach ($sequence in @($execute, $ui)) {
+        foreach ($property in @('INSTALLROOT','HOSTID')) {
+            $row = $sequence["Set$property"]
+            if (!$row -or $row[1] -cne "SAVED$property AND NOT $property" -or
+                [int]$row[2] -ge [int]$sequence['CostFinalize'][2]) {
+                throw "Unexpected MSI saved selection condition: $property"
+            }
+        }
+    }
+    function Assert-MsiOrder([string[]]$Names) {
+        $previous = 0
+        foreach ($name in $Names) {
+            $row = $execute[$name]
+            if (!$row -or [int]$row[2] -le $previous) { throw "Unexpected MSI transaction sequencing: $name" }
+            $previous = [int]$row[2]
+        }
+    }
+    $installCondition = 'NOT Installed AND NOT REINSTALL AND NOT REMOVE'
+    $uninstallCondition = 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
+    foreach ($name in @('InstallHost','StageUninstallHost','CleanupUninstallStageRollback','UninstallHost')) {
+        $condition = if ($name -eq 'InstallHost') { $installCondition } else { $uninstallCondition }
+        foreach ($action in @($name, "Set$name")) {
+            if (!$execute[$action] -or $execute[$action][1] -cne $condition -or $ui.ContainsKey($action)) {
+                throw "Unexpected MSI transaction condition: $action"
+            }
+        }
+        Assert-MsiOrder @("Set$name", $name)
+    }
+    Assert-MsiOrder @('InstallFiles','WriteRegistryValues','RegisterProduct','PublishProduct','InstallHost','InstallFinalize')
+    Assert-MsiOrder @('InstallInitialize','SetUninstallHost','CleanupUninstallStageRollback','StageUninstallHost',
+        'RemoveRegistryValues','RemoveFiles','RemoveFolders','RegisterProduct','PublishProduct','UninstallHost','InstallFinalize')
+    # Windows Installer unregisters full removals inside InstallFinalize.
+    $lastActions = @('SetInstallHost','InstallHost','UninstallHost')
+    $first = [Math]::Min([int]$execute['InstallHost'][2], [int]$execute['UninstallHost'][2])
+    $finalize = [int]$execute['InstallFinalize'][2]
+    foreach ($row in $execute.Values) {
+        if ([int]$row[2] -ge $first -and [int]$row[2] -lt $finalize -and $row[0] -cnotin $lastActions) {
+            throw "Unexpected action before MSI commit: $($row[0])"
+        }
+    }
+
     $target = Join-Path $work 'admin image'
     $log = Join-Path $work 'admin.log'
     $msiexec = Join-Path ([Environment]::SystemDirectory) 'msiexec.exe'
@@ -113,6 +252,7 @@ try {
     $expanded = [IO.Directory]::CreateDirectory((Join-Path $work 'expanded')).FullName
     Expand-MsiPayload (Join-Path $stage 'payload.zip') $expanded
     $package = Join-Path $expanded 'package'
+    Assert-ReleaseManifestHash $package $ExpectedManifestSha256
     $manifest = Test-ApplicationPackage $package
     $null = Assert-HostPayload $package
     if ($info.schemaVersion -ne 1 -or $info.version -cne $manifest.version -or
@@ -129,6 +269,7 @@ try {
     if ($RequireSigned) {
         $stagedScripts = @($installerScripts | ForEach-Object { Join-Path $stage $_ })
         $signatures += & "$PSScriptRoot/Sign-ReleaseArtifact.ps1" @verify -Path ($binaries + $stagedScripts + $providers)
+        Add-ReleaseArtifactIds $signatures $installer $package
     }
     Write-Host "MSI payload verified: version $($manifest.version), $($manifest.files.Count) application files, all sizes and SHA-256 hashes match. Administrative extraction only."
 } finally { Remove-Item -LiteralPath $work -Recurse -Force }

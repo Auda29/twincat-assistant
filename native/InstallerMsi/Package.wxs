@@ -22,12 +22,19 @@
                       Name="HostId" Type="raw" Bitness="always64" />
     </Property>
     <!-- Reload the original selection before resolving directories on upgrade and repair. -->
-    <SetProperty Id="INSTALLROOT" Value="[SAVEDINSTALLROOT]" Before="CostFinalize" Condition="SAVEDINSTALLROOT" />
-    <SetProperty Id="HOSTID" Value="[SAVEDHOSTID]" Before="CostFinalize" Condition="SAVEDINSTALLROOT" />
+    <SetProperty Id="INSTALLROOT" Value="[SAVEDINSTALLROOT]" Before="CostFinalize" Condition="SAVEDINSTALLROOT AND NOT INSTALLROOT" />
+    <SetProperty Id="HOSTID" Value="[SAVEDHOSTID]" Before="CostFinalize" Condition="SAVEDHOSTID AND NOT HOSTID" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <!-- UI/property only. HostTransaction owns everything under this path. -->
       <Directory Id="INSTALLROOT" Name="TwinCatAssistant" />
+    </StandardDirectory>
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="StageVendorDirectory" Name="Auda29">
+        <Directory Id="StageAssistantDirectory" Name="TwinCAT Assistant">
+          <Directory Id="UninstallStageDirectory" Name="UninstallStage" />
+        </Directory>
+      </Directory>
     </StandardDirectory>
     <StandardDirectory Id="CommonFiles64Folder">
       <Directory Id="Auda29Directory" Name="Auda29">
@@ -66,17 +73,29 @@
          selections travel through HKLM, so the command contains only MSI-owned paths. -->
     <SetProperty Id="InstallHost" Sequence="execute" Before="InstallHost"
                  Condition='NOT Installed AND NOT REINSTALL AND NOT REMOVE'
-                 Value='&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -File &quot;[#MsiTransactionScript]&quot; -Action Install -ReadMsiSelection' />
-    <SetProperty Id="UninstallHost" Sequence="execute" Before="UninstallHost"
+                 Value='&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File &quot;[#MsiTransactionScript]&quot; -Action Install -ReadMsiSelection' />
+    <SetProperty Id="CleanupUninstallStageRollback" Sequence="execute" Before="CleanupUninstallStageRollback"
                  Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
-                 Value='&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -File &quot;[#MsiTransactionScript]&quot; -Action Uninstall -ReadMsiSelection' />
+                 Value='&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File &quot;[#MsiTransactionScript]&quot; -Action CleanupUninstallStage -UninstallStageKey &quot;[ProductCode]&quot;' />
+    <SetProperty Id="StageUninstallHost" Sequence="execute" Before="StageUninstallHost"
+                 Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
+                 Value='&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File &quot;[#MsiTransactionScript]&quot; -Action StageUninstall -ReadMsiSelection -UninstallStageKey &quot;[ProductCode]&quot;' />
+    <SetProperty Id="UninstallHost" Sequence="execute" Before="CleanupUninstallStageRollback"
+                 Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
+                 Value='&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File &quot;[UninstallStageDirectory][ProductCode]\Invoke-MsiTransaction.ps1&quot; -Action Uninstall -UninstallStageKey &quot;[ProductCode]&quot;' />
     <CustomAction Id="InstallHost" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
                   Execute="deferred" Impersonate="no" Return="check" />
     <CustomAction Id="UninstallHost" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
                   Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="StageUninstallHost" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="CleanupUninstallStageRollback" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
+                  Execute="rollback" Impersonate="no" Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="InstallHost" Before="InstallFinalize" Condition='NOT Installed AND NOT REINSTALL AND NOT REMOVE' />
-      <Custom Action="UninstallHost" Before="RemoveRegistryValues" Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
+      <Custom Action="CleanupUninstallStageRollback" Before="StageUninstallHost" Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
+      <Custom Action="StageUninstallHost" Before="RemoveRegistryValues" Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
+      <Custom Action="UninstallHost" Before="InstallFinalize" Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
     </InstallExecuteSequence>
   </Package>
 </Wix>

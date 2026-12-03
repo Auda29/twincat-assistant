@@ -87,10 +87,11 @@ try {
  Step 'MSI installer' { & scripts/Build-WindowsMsiInstaller.ps1 @signingOptions -PackageDirectory $app -OutputDirectory $output -DotNetRoot $DotNetRoot }
  $exe=Join-Path $output "TwinCAT-Assistant-$version-x64-setup.exe"
  $msi=Join-Path $output "TwinCAT-Assistant-$version-x64.msi"
+ $manifestSha256 = (Get-FileHash -LiteralPath (Join-Path $app 'application-manifest.json') -Algorithm SHA256).Hash.ToLowerInvariant()
  $signatureReport = [IO.Path]::GetTempFileName()
  $payloadSignatures = @()
  try {
-  $verifyArguments = @('-SignatureReportPath',$signatureReport)
+  $verifyArguments = @('-SignatureReportPath',$signatureReport,'-ExpectedManifestSha256',$manifestSha256)
   if ($nativeSigning.enabled) { $verifyArguments += '-RequireSigned' }
   if ($signingOptions.ContainsKey('SigningConfig')) { $verifyArguments += @('-SigningConfig',$signingOptions.SigningConfig) }
   Step 'actual EXE extraction' { & powershell.exe -NoProfile -NonInteractive -File scripts/Test-WindowsInstallerPayload.ps1 -InstallerPath $exe @verifyArguments }
@@ -106,13 +107,13 @@ try {
   foreach ($property in @('signerSubject','signerThumbprint','timestampAuthority')) {
    $signing[$property] = ((@($nativeSigning) + $payloadSignatures) | ForEach-Object { $_.$property } | Sort-Object -Unique) -join '; '
   }
-  $signing.signedArtifactsCount = @($payloadSignatures | ForEach-Object { $_.signedFiles }).Count
+  $signing.signedArtifactsCount = @($payloadSignatures | ForEach-Object { $_.signedArtifactIds } | Sort-Object -Unique).Count
  }
  $source=(& git rev-parse HEAD).Trim()
  if((& git status --porcelain --untracked-files=no)){throw 'Tracked source changed during release build'}
  $provenance=Join-Path $output 'BUILD_PROVENANCE.json'
  $taskBuildKind=if($env:GITHUB_RUN_ID){'trusted-windows-source-build'}else{'local-windows-source-build'}
- @{version=$version;sourceCommit=$source;runId=$env:GITHUB_RUN_ID;buildKind=$taskBuildKind;checks=@($taskCompletedSteps);manifestSha256=(Get-FileHash (Join-Path $app 'application-manifest.json')).Hash.ToLowerInvariant();realHostInstallation=$false;realProviderLogin=$false;signing=$signing}|ConvertTo-Json -Depth 4|Set-Content -LiteralPath $provenance -Encoding UTF8
+ @{version=$version;sourceCommit=$source;runId=$env:GITHUB_RUN_ID;buildKind=$taskBuildKind;checks=@($taskCompletedSteps);manifestSha256=$manifestSha256;realHostInstallation=$false;realProviderLogin=$false;signing=$signing}|ConvertTo-Json -Depth 4|Set-Content -LiteralPath $provenance -Encoding UTF8
  @($provenance,$exe,$msi)|ForEach-Object{(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant()+'  '+[IO.Path]::GetFileName($_)}|Set-Content (Join-Path $output 'SHA256.txt') -Encoding ASCII
  Write-Host "Release candidate: $output"
 }finally{$env:DOTNET_ROOT=$previousDotNetRoot;Pop-Location}

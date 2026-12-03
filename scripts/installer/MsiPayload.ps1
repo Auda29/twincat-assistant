@@ -1,10 +1,14 @@
-function New-MsiExtractionDirectory {
-    $parent = [IO.DirectoryInfo]::new([IO.Path]::GetTempPath())
-    for ($ancestor = $parent; $ancestor; $ancestor = $ancestor.Parent) {
+function Assert-MsiDirectoryAncestors([string]$Path) {
+    for ($ancestor = [IO.DirectoryInfo]::new($Path); $ancestor; $ancestor = $ancestor.Parent) {
         if (!$ancestor.Exists -or ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw "Invalid extraction parent: $($ancestor.FullName)"
+            throw "Invalid MSI working directory or ancestor: $($ancestor.FullName)"
         }
     }
+}
+
+function New-MsiExtractionDirectory {
+    $parent = [IO.Path]::GetTempPath()
+    Assert-MsiDirectoryAncestors $parent
     $acl = [Security.AccessControl.DirectorySecurity]::new()
     $acl.SetAccessRuleProtection($true, $false)
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -15,7 +19,7 @@ function New-MsiExtractionDirectory {
                 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
         }
     } finally { $identity.Dispose() }
-    $path = Join-Path $parent.FullName ('tc-msi-extraction-' + [guid]::NewGuid().ToString('N'))
+    $path = Join-Path $parent ('tc-msi-extraction-' + [guid]::NewGuid().ToString('N'))
     if (Test-Path -LiteralPath $path) { throw 'Extraction directory already exists.' }
     [IO.Directory]::CreateDirectory($path, $acl).FullName
 }

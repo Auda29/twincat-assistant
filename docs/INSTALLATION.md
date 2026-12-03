@@ -23,8 +23,10 @@ data under `%LOCALAPPDATA%\TwinCatAssistant`. See the
 Release builds also produce `TwinCAT-Assistant-<version>-<arch>.msi`. Close
 TcXaeShell, verify the release checksum and open the MSI to choose the managed
 installation directory. The default is `C:\Program Files\TwinCatAssistant`.
-The active Windows PowerShell policy must permit the installer scripts to run
-under Local System.
+The MSI starts Windows PowerShell under Local System with
+`-ExecutionPolicy RemoteSigned`. This permits locally staged installer scripts
+without a Mark of the Web. Group Policy takes precedence. A policy such as
+`AllSigned` requires trusted script signatures.
 
 For unattended installation, run `msiexec` from an elevated prompt and use the
 actual release filename. Omit `HOSTID` if exactly one supported host is present.
@@ -34,7 +36,13 @@ msiexec.exe /i "TwinCAT-Assistant-<version>-x64.msi" /qn /norestart INSTALLROOT=
 ~~~
 
 For subsequent MSI upgrades, the installer reuses the saved root and host
-selection. To remove an MSI installation, close TcXaeShell and select
+unless you supply an explicit selection. An MSI upgrade over an operator-owned
+EXE installation keeps the original operator's policy rollback binding. The
+operator can still use the EXE rollback with the same Windows account and
+state root. A fresh MSI installation creates no per-user binding, so the EXE's
+policy-aware rollback is unavailable for that installation.
+
+To remove an MSI installation, close TcXaeShell and select
 **TwinCAT Assistant → Uninstall** in Windows **Apps & Features**. An elevated
 prompt can also use `msiexec.exe /x "TwinCAT-Assistant-<version>-x64.msi" /qn /norestart`.
 Uninstall uses the same saved selection and preserves per-user data under

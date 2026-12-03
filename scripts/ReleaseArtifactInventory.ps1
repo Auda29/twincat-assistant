@@ -39,6 +39,27 @@ function Assert-IdenticalEngineeringProviders([string[]]$Providers) {
     }
 }
 
+function Assert-ReleaseManifestHash([string]$Package, [string]$ExpectedSha256) {
+    if (!$ExpectedSha256) { return }
+    $actual = (Get-FileHash -LiteralPath (Join-Path $Package 'application-manifest.json') -Algorithm SHA256).Hash
+    if ($actual -ine $ExpectedSha256) {
+        throw "Extracted application manifest SHA-256 mismatch. Expected $ExpectedSha256, found $actual."
+    }
+}
+
+function Add-ReleaseArtifactIds($Signatures, [string]$Installer, [string]$Package) {
+    $packagePrefix = $Package.TrimEnd('\') + '\'
+    foreach ($signature in $Signatures) {
+        $ids = @(foreach ($path in $signature.signedFiles) {
+            if ($path -ieq $Installer) { [IO.Path]::GetFileName($Installer) }
+            elseif ($path.StartsWith($packagePrefix, [StringComparison]::OrdinalIgnoreCase)) {
+                'package/' + $path.Substring($packagePrefix.Length).Replace('\', '/')
+            } else { 'setup/' + [IO.Path]::GetFileName($path) }
+        })
+        $signature | Add-Member -NotePropertyName signedArtifactIds -NotePropertyValue $ids
+    }
+}
+
 function Get-ReleaseNumericVersion([string]$Version) {
     function Get-NumericVersion([string]$Value, [string]$Pattern) {
         if ($Value -notmatch $Pattern) { return }

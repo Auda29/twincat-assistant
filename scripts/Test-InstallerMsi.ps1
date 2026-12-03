@@ -17,6 +17,7 @@ function Assert-Refused([scriptblock]$Operation, [string]$Message) {
 $priorSigning = $env:TWINCAT_ASSISTANT_SIGNING_CONFIG
 $priorLocalAppData = $env:LOCALAPPDATA
 $priorTmp = $env:TMP
+$priorModulePath = $env:PSModulePath
 $work = New-MsiExtractionDirectory
 try {
     $env:TWINCAT_ASSISTANT_SIGNING_CONFIG = $null
@@ -60,12 +61,14 @@ try {
 
     $msi = & "$PSScriptRoot/Build-WindowsMsiInstaller.ps1" -DotNetRoot $DotNetRoot -PackageDirectory $package -OutputDirectory $output
     $report = Join-Path $work 'signature-report.json'
-    & "$PSScriptRoot/Test-WindowsMsiPayload.ps1" -InstallerPath $msi.FullName -SignatureReportPath $report
+    $manifestHash = (Get-FileHash -LiteralPath (Join-Path $package 'application-manifest.json')).Hash
+    & "$PSScriptRoot/Test-WindowsMsiPayload.ps1" -InstallerPath $msi.FullName -SignatureReportPath $report -ExpectedManifestSha256 $manifestHash
+    Assert-Refused { & "$PSScriptRoot/Test-WindowsMsiPayload.ps1" -InstallerPath $msi.FullName -ExpectedManifestSha256 ('0' * 64) } 'application manifest SHA-256 mismatch'
     if ((Get-Content -LiteralPath $report -Raw).Trim() -cne '[]') { throw 'Unsigned MSI produced signing evidence.' }
     Assert-Refused { & "$PSScriptRoot/Test-WindowsMsiPayload.ps1" -InstallerPath $msi.FullName -RequireSigned } 'Authenticode verification failed (NotSigned)'
     Assert-Refused { Read-MsiEmbeddedSignature $msi.FullName } 'Cannot read embedded MSI signature'
     Assert-Refused { & "$PSScriptRoot/Build-WindowsMsiInstaller.ps1" -DotNetRoot $DotNetRoot -PackageDirectory $package -OutputDirectory $output } 'Refusing to overwrite installer'
-    Write-Host 'PASS locked MSI build, package tables, administrative extraction, unsigned-signature refusal and no-overwrite publication.'
+    Write-Host 'PASS locked MSI build, package tables, administrative extraction, manifest binding, unsigned-signature refusal and no-overwrite publication.'
 
     # Sign a copy with a temporary certificate outside all trusted stores. No TSA access.
     $signedMsi = Join-Path $work 'signature fixture.msi'
@@ -92,7 +95,11 @@ try {
     }
     Set-Content -LiteralPath (Join-Path $fixture 'host-targets.json') '{}'
     @'
-param([string]$Action, [string]$InstallRoot, [string]$HostId)
+param([string]$Action, [string]$InstallRoot, [string]$HostId, [switch]$MachineWide)
+$ErrorActionPreference = 'Stop'
+if ($env:PSModulePath -cne (Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\Modules')) {
+    throw 'The wrapper inherited an untrusted PSModulePath.'
+}
 if ($Action -eq 'Install') {
     foreach ($entry in @('package/upstream/node_modules/@clack', 'package/host/x86')) {
         if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot $entry) -PathType Container)) { throw "Missing empty directory: $entry" }
@@ -101,10 +108,13 @@ if ($Action -eq 'Install') {
         if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot $entry) -PathType Leaf)) { throw "Missing staged file: $entry" }
     }
     if (!(Get-Acl -LiteralPath $PSScriptRoot).AreAccessRulesProtected) { throw 'Extraction directory ACL inherits access.' }
+} elseif ($Action -eq 'Uninstall') {
+    if (Test-Path -LiteralPath (Join-Path $InstallRoot 'host-running')) { throw 'Fixture host is running.' }
+    Remove-Item -LiteralPath (Join-Path $InstallRoot 'host-sentinel')
 }
 [pscustomobject]@{
     action=$Action;root=$InstallRoot;hostId=$HostId;localAppData=$env:LOCALAPPDATA;source=$PSScriptRoot
-}
+} | ConvertTo-Json -Compress
 if ($Action -eq 'Install') { exit 37 }
 exit 0
 '@ | Set-Content -LiteralPath (Join-Path $fixture 'Invoke-Installer.ps1') -Encoding UTF8
@@ -121,12 +131,17 @@ exit 0
 
     $env:TMP = $work
     $env:LOCALAPPDATA = $null
+    $env:PSModulePath = Join-Path $work 'untrusted modules'
     $root = Join-Path $work 'Application (fixture)'
+    $null = [IO.Directory]::CreateDirectory($root)
+    $sentinel = Join-Path $root 'host-sentinel'
+    Set-Content -LiteralPath $sentinel 'Host remains installed.'
     $hostChoice = 'tcxaeshell:TcXaeShell\15.0'
-    $flags = @{InstallRoot=($root + '\');HostId=$hostChoice}
+    $powershell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    $launch = @('-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-File')
     New-FixtureZip @('package/upstream/node_modules/@clack/', 'package\host\x86\', 'package/forward.txt', 'package\backslash.txt')
-    $result = & $wrapper -Action Install @flags
-    if ($LASTEXITCODE -ne 37 -or $result.action -cne 'Install' -or
+    $result = & $powershell @launch $wrapper -Action Install -InstallRoot $root -HostId $hostChoice | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 37 -or !$result -or $result.action -cne 'Install' -or
         $result.root -cne $root -or $result.hostId -cne $hostChoice -or
         $result.localAppData -cne [Environment]::GetFolderPath('LocalApplicationData') -or
         $result.source -ceq $fixture -or (Test-Path -LiteralPath $result.source)) {
@@ -134,24 +149,79 @@ exit 0
     }
 
     [IO.File]::WriteAllText($zip, 'This is deliberately not a ZIP file.')
-    $result = & $wrapper -Action Uninstall -InstallRoot $root
-    if ($LASTEXITCODE -ne 0 -or $result.action -cne 'Uninstall' -or $result.hostId -or $result.source -cne $fixture) {
-        throw 'Uninstall did not use the staged script directly without a host override.'
+    $stageBase = [IO.Directory]::CreateDirectory((Join-Path $work 'ProgramData fixture')).FullName
+    $product = [guid]::NewGuid().ToString('B')
+    $stage = Join-Path $stageBase "Auda29\TwinCAT Assistant\UninstallStage\$product"
+    $stagedScript = Join-Path $stage 'Invoke-MsiTransaction.ps1'
+    $staging = @('-FixtureStageBase', $stageBase, '-UninstallStageKey', $product)
+    $junction = Join-Path $stageBase 'Auda29'
+    $null = New-Item -ItemType Junction -Path $junction -Target $root
+    try {
+        Assert-Refused {
+            & $wrapper -Action StageUninstall -FixtureStageBase $stageBase -UninstallStageKey $product -InstallRoot $root
+        } 'Invalid MSI working directory or ancestor'
+        if ((Get-ChildItem -LiteralPath $root -Force).Name -cne 'host-sentinel') {
+            throw 'Rejected uninstall staging modified the junction target.'
+        }
+    } finally { [IO.Directory]::Delete($junction) }
+    function Stage-FixtureUninstall {
+        & $powershell @launch $wrapper -Action StageUninstall @staging -InstallRoot $root -HostId $hostChoice
+        if ($LASTEXITCODE -or !(Test-Path -LiteralPath $stagedScript) -or
+            !(Test-Path -LiteralPath $sentinel) -or (Test-Path -LiteralPath (Join-Path $stage 'payload.zip'))) {
+            throw 'Unexpected uninstall staging result.'
+        }
+    }
+    Stage-FixtureUninstall
+    # Model MSI rolling back after staging and before the deferred uninstall.
+    try { throw 'Injected MSI removal failure after staging.' }
+    catch { & $powershell @launch $wrapper -Action CleanupUninstallStage @staging }
+    if ($LASTEXITCODE -or (Get-ChildItem -LiteralPath $stageBase -Force) -or
+        (Get-Content -LiteralPath $sentinel) -cne 'Host remains installed.') {
+        throw 'Rollback did not remove staging without changing the host.'
     }
 
+    Stage-FixtureUninstall
+    $hostRunning = Join-Path $root 'host-running'
+    New-Item -ItemType File -Path $hostRunning | Out-Null
+    $failureLog = Join-Path $work 'uninstall failure.log'
+    $oldErrorPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $powershell @launch $stagedScript -Action Uninstall @staging 2> $failureLog
+        $failureCode = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $oldErrorPreference }
+    if (!$failureCode -or !(Select-String -LiteralPath $failureLog -SimpleMatch 'Fixture host is running.') -or
+        (Get-ChildItem -LiteralPath $stageBase -Force) -or !(Test-Path -LiteralPath $sentinel)) {
+        throw 'Failed uninstall did not preserve the host and clean up its staging.'
+    }
+    Remove-Item -LiteralPath $hostRunning
+
+    Stage-FixtureUninstall
+    $removedSetup = Join-Path $work 'removed setup'
+    Move-Item -LiteralPath $fixture -Destination $removedSetup
+    $result = & $powershell @launch $stagedScript -Action Uninstall @staging | ConvertFrom-Json
+    if ($LASTEXITCODE -or !$result -or $result.action -cne 'Uninstall' -or $result.root -cne $root -or
+        $result.hostId -cne $hostChoice -or $result.source -ine $stage -or
+        (Get-ChildItem -LiteralPath $stageBase -Force) -or (Test-Path -LiteralPath $sentinel)) {
+        throw 'Uninstall did not complete from private staging after setup removal.'
+    }
+    Move-Item -LiteralPath $removedSetup -Destination $fixture
+
+    $flags = @{InstallRoot=($root + '\');HostId=$hostChoice}
     foreach ($badEntry in @('../escape.txt', '..\escape.txt', 'package/../escape.txt', 'package\..\escape.txt', 'package/bad.txt:stream')) {
         New-FixtureZip @($badEntry)
         Assert-Refused { & $wrapper -Action Install @flags } 'Invalid archive path'
     }
     foreach ($invalidRoot in @('relative', '\\server\share\dir', 'C:\', 'C:\bad" -Action Uninstall', 'C:\bad$(Get-Date)', ('C:\bad' + [char]10 + 'path'), 'C:\segment\..\target', 'C:\segment\NUL.txt')) {
-        Assert-Refused { & $wrapper -Action Uninstall -InstallRoot $invalidRoot } 'InstallRoot'
+        Assert-Refused { & $wrapper -Action Install -InstallRoot $invalidRoot } 'InstallRoot'
     }
-    Assert-Refused { & $wrapper -Action Uninstall -InstallRoot $root -HostId 'fake" -ReadMsiSelection' } 'HostId'
+    Assert-Refused { & $wrapper -Action Install -InstallRoot $root -HostId 'fake" -ReadMsiSelection' } 'HostId'
     if (Get-ChildItem -LiteralPath $work -Directory -Filter 'tc-msi-extraction-*') {
         throw 'Rejected extraction left a temporary directory.'
     }
-    Write-Host 'PASS isolated wrapper extraction, empty directories, argument forwarding, profile fallback, uninstall without ZIP access, exit status, traversal refusal and cleanup.'
+    Write-Host 'PASS RemoteSigned child processes, trusted modules, isolated extraction, exit status, traversal refusal, staged uninstall and rollback cleanup.'
 } finally {
+    $env:PSModulePath = $priorModulePath
     $env:TMP = $priorTmp
     $env:LOCALAPPDATA = $priorLocalAppData
     $env:TWINCAT_ASSISTANT_SIGNING_CONFIG = $priorSigning

@@ -1,58 +1,162 @@
 [CmdletBinding(DefaultParameterSetName='Explicit')]
 param(
-    [Parameter(Mandatory)][ValidateSet('Install','Uninstall')][string]$Action,
-    [Parameter(Mandatory, ParameterSetName='Explicit')][string]$InstallRoot,
+    [Parameter(Mandatory)][ValidateSet('Install','StageUninstall','Uninstall','CleanupUninstallStage')][string]$Action,
+    [Parameter(ParameterSetName='Explicit')][string]$InstallRoot,
     [Parameter(ParameterSetName='Explicit')][string]$HostId,
-    [Parameter(Mandatory, ParameterSetName='Msi')][switch]$ReadMsiSelection
+    [Parameter(Mandatory, ParameterSetName='Msi')][switch]$ReadMsiSelection,
+    [ValidatePattern('^\{[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}\z')][string]$UninstallStageKey,
+    [Parameter(ParameterSetName='Explicit')][string]$FixtureStageBase
 )
+$env:PSModulePath = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\Modules'
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . "$PSScriptRoot/MsiPayload.ps1"
 
-if ($ReadMsiSelection) {
-    $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
-    try {
-        $key = $machine.OpenSubKey('SOFTWARE\Auda29\TwinCAT Assistant')
-        if (!$key) { throw 'MSI installation selection is missing.' }
-        try {
-            $InstallRoot = $key.GetValue('InstallRoot', $null, 'DoNotExpandEnvironmentNames')
-            $HostId = $key.GetValue('HostId', '', 'DoNotExpandEnvironmentNames')
-        } finally { $key.Dispose() }
-    } finally { $machine.Dispose() }
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+try {
+    $systemAccount = $identity.IsSystem
+    $userSid = $identity.User.Value
+} finally { $identity.Dispose() }
+
+if ($Action -ne 'Install' -and !$UninstallStageKey) { throw 'UninstallStageKey is required.' }
+if ($Action -eq 'Install' -and $UninstallStageKey) { throw 'Install does not use uninstall staging.' }
+if ($ReadMsiSelection -and $Action -notin @('Install', 'StageUninstall')) {
+    throw 'Only Install and StageUninstall can read the MSI selection.'
 }
-if ($InstallRoot -isnot [string] -or $InstallRoot -notmatch '^[A-Za-z]:[\\/][^\\/]') {
-    throw 'InstallRoot must be an absolute directory on a local drive.'
+if ($Action -eq 'StageUninstall' -and !$ReadMsiSelection -and !$FixtureStageBase) {
+    throw 'StageUninstall requires the MSI selection.'
 }
-$root = $InstallRoot.Replace('/', '\').TrimEnd('\')
-$segments = $root.Substring(3).Split('\')
-if (@($segments | Where-Object { !$_ -or $_ -match '[\x00-\x1f<>:"|?*$;''\[\]\x60%]|[. ]$|^(?:con|prn|aux|nul|com[1-9\u00B9\u00B2\u00B3]|lpt[1-9\u00B9\u00B2\u00B3])(?:\.|$)' }).Count) {
-    throw 'InstallRoot contains an invalid path segment.'
+
+$commonData = [Environment]::GetFolderPath('CommonApplicationData')
+$reservedStage = Join-Path $commonData 'Auda29\TwinCAT Assistant\UninstallStage'
+$stagePaths = @()
+if ($UninstallStageKey) {
+    if ($FixtureStageBase) {
+        if ($systemAccount) { throw 'SYSTEM cannot use fixture staging.' }
+        $stageBase = [IO.Path]::GetFullPath($FixtureStageBase)
+    } else {
+        if (!$systemAccount) { throw 'MSI uninstall staging requires SYSTEM.' }
+        $stageBase = $commonData
+    }
+    Assert-MsiDirectoryAncestors $stageBase
+    $stageAcl = [Security.AccessControl.DirectorySecurity]::new()
+    $sddl = 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'
+    $trustedOwners = @('S-1-5-18', 'S-1-5-32-544')
+    if ($FixtureStageBase) {
+        $sddl += "(A;OICI;FA;;;$userSid)"
+        $trustedOwners += $userSid
+    }
+    $access = [Security.AccessControl.AccessControlSections]::Access
+    $stageAcl.SetSecurityDescriptorSddlForm($sddl, $access)
+    $stagePaths = @(foreach ($name in @('Auda29', 'TwinCAT Assistant', 'UninstallStage', $UninstallStageKey)) {
+        $stageBase = Join-Path $stageBase $name
+        $stageBase
+    })
+    $stage = $stagePaths[-1]
+    $reservedStage = $stagePaths[-2]
 }
-$root = [IO.Path]::GetFullPath($root)
-if ($ReadMsiSelection) {
-    $staging = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\') + '\'
-    $rootPrefix = $root + '\'
-    if ($staging.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase) -or
-        $rootPrefix.StartsWith($staging, [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'InstallRoot overlaps the MSI setup directory.'
+
+function Assert-PrivateStageDirectory([string]$Path) {
+    Assert-MsiDirectoryAncestors $Path
+    $acl = [IO.Directory]::GetAccessControl($Path)
+    $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if ($owner -notin $trustedOwners -or
+        $acl.GetSecurityDescriptorSddlForm($access) -cne $stageAcl.GetSecurityDescriptorSddlForm($access)) {
+        throw "Untrusted MSI uninstall staging directory: $Path"
     }
 }
-if ($HostId -and ($HostId -isnot [string] -or $HostId -cnotmatch '^[A-Za-z0-9._-]+:[A-Za-z0-9._-]+(?:\\[A-Za-z0-9._-]+)*\z')) {
-    throw 'HostId contains an invalid host identifier.'
+
+function Remove-UninstallStage {
+    try {
+        $existing = @(foreach ($path in $stagePaths) {
+            if (!(Test-Path -LiteralPath $path)) { break }
+            Assert-PrivateStageDirectory $path
+            $path
+        })
+        for ($index = $existing.Count - 1; $index -ge 0; $index--) {
+            $path = $existing[$index]
+            if ($path -eq $stage) { Remove-Item -LiteralPath $path -Recurse -Force }
+            elseif ([IO.Directory]::GetFileSystemEntries($path).Length -eq 0) {
+                [IO.Directory]::Delete($path)
+            }
+        }
+    } catch { Write-Warning "Could not remove private MSI uninstall staging: $_" }
 }
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-try { $systemAccount = $identity.IsSystem } finally { $identity.Dispose() }
+
+if ($Action -eq 'CleanupUninstallStage') {
+    Remove-UninstallStage
+    exit 0
+}
+
+if ($Action -eq 'Uninstall') {
+    foreach ($path in $stagePaths) { Assert-PrivateStageDirectory $path }
+    if ($PSScriptRoot -ine $stage) { throw 'Uninstall must run from the private MSI staging directory.' }
+}
+
+function Get-ValidatedMsiSelection {
+    if ($ReadMsiSelection) {
+        $machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64')
+        try {
+            $key = $machine.OpenSubKey('SOFTWARE\Auda29\TwinCAT Assistant')
+            if (!$key) { throw 'MSI installation selection is missing.' }
+            try {
+                $InstallRoot = $key.GetValue('InstallRoot', $null, 'DoNotExpandEnvironmentNames')
+                $HostId = $key.GetValue('HostId', '', 'DoNotExpandEnvironmentNames')
+            } finally { $key.Dispose() }
+        } finally { $machine.Dispose() }
+    } elseif ($Action -eq 'Uninstall') {
+        $selection = [IO.File]::ReadAllText((Join-Path $stage 'selection.json')) | ConvertFrom-Json
+        $InstallRoot = $selection.installRoot
+        $HostId = $selection.hostId
+    }
+    if ($InstallRoot -isnot [string] -or $InstallRoot -notmatch '^[A-Za-z]:[\\/][^\\/]') {
+        throw 'InstallRoot must be an absolute directory on a local drive.'
+    }
+    $root = $InstallRoot.Replace('/', '\').TrimEnd('\')
+    $segments = $root.Substring(3).Split('\')
+    if (@($segments | Where-Object { !$_ -or $_ -match '[\x00-\x1f<>:"|?*$;''\[\]\x60%]|[. ]$|^(?:con|prn|aux|nul|com[1-9\u00B9\u00B2\u00B3]|lpt[1-9\u00B9\u00B2\u00B3])(?:\.|$)' }).Count) {
+        throw 'InstallRoot contains an invalid path segment.'
+    }
+    $root = [IO.Path]::GetFullPath($root)
+    foreach ($directory in @($PSScriptRoot, $reservedStage)) {
+        $staging = [IO.Path]::GetFullPath($directory).TrimEnd('\') + '\'
+        $rootPrefix = $root + '\'
+        if ($staging.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase) -or
+            $rootPrefix.StartsWith($staging, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'InstallRoot overlaps an MSI setup or uninstall staging directory.'
+        }
+    }
+    if ($null -ne $HostId -and ($HostId -isnot [string] -or
+        ($HostId -ne '' -and $HostId -cnotmatch '^[A-Za-z0-9._-]+:[A-Za-z0-9._-]+(?:\\[A-Za-z0-9._-]+)*\z'))) {
+        throw 'HostId contains an invalid host identifier.'
+    }
+    @{ installRoot=$root; hostId=$HostId }
+}
+
+if ($Action -eq 'StageUninstall') {
+    $selection = Get-ValidatedMsiSelection
+    foreach ($path in $stagePaths) {
+        if (!(Test-Path -LiteralPath $path)) { $null = [IO.Directory]::CreateDirectory($path, $stageAcl) }
+        Assert-PrivateStageDirectory $path
+    }
+    Get-ChildItem -LiteralPath $PSScriptRoot -File |
+        Where-Object { $_.Extension -ieq '.ps1' -or $_.Name -ceq 'host-targets.json' } |
+        Copy-Item -Destination $stage
+    [IO.File]::WriteAllText((Join-Path $stage 'selection.json'), ($selection | ConvertTo-Json -Compress))
+    exit 0
+}
+
 if ($systemAccount -or [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
     $env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData')
     if (!$env:LOCALAPPDATA) {
         $env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData', 'DoNotVerify')
     }
 }
-$arguments = @{ Action=$Action; InstallRoot=$root }
-if ($HostId) { $arguments.HostId = $HostId }
-
 $work = $null
 try {
+    $selection = Get-ValidatedMsiSelection
+    $arguments = @{ Action=$Action; InstallRoot=$selection.installRoot; MachineWide=$systemAccount }
+    if ($selection.hostId) { $arguments.HostId = $selection.hostId }
     $setup = $PSScriptRoot
     if ($Action -eq 'Install') {
         $work = New-MsiExtractionDirectory
@@ -66,6 +170,7 @@ try {
     & (Join-Path $setup 'Invoke-Installer.ps1') @arguments
     exit $global:LASTEXITCODE
 } finally {
+    if ($Action -eq 'Uninstall') { Remove-UninstallStage }
     if ($work) {
         try { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop }
         catch { Write-Warning "Could not remove private MSI extraction directory: $work" }

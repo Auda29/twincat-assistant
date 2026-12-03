@@ -28,7 +28,10 @@ try {
  }
  $p1=New-Package '1.0.0'; $p2=New-Package '1.1.0'; $p3=New-Package '1.2.0'
  $install=Join-Path $root 'owned'; $args=@{InstallRoot=$install;HostRoot=$hostRoot;Interop=$interop;Target=$target}
- $state=Invoke-HostTransaction @args -Action Install -Package $p1
+ $policy = Join-Path $root 'custom-policy'
+ $state=Invoke-HostTransaction @args -Action Install -Package $p1 -PolicyStateRoot $policy
+ $operatorSid = $state.policyUserSid
+ $operatorStateRoot = $state.policyStateRoot
  $payload=Join-Path $ext 'TwinCatAssistant.Native.X86'
  if ((Get-Content (Join-Path $payload 'payload.txt')).Trim() -ne '1.0.0') { throw 'Install failed.' }
  New-Item -ItemType Directory (Join-Path $install 'operator-data') | Out-Null
@@ -40,8 +43,12 @@ try {
  [IO.File]::WriteAllText((Join-Path $install 'operator-data/binding.json'),'{"session":"synthetic","project":"PLC_A"}')
  $dataHashes=@{}
  foreach($file in Get-ChildItem (Join-Path $install 'operator-data') -File){$dataHashes[$file.Name]=(Get-FileHash $file.FullName).Hash}
- $state=Invoke-HostTransaction @args -Action Install -Package $p2
+ $state=Invoke-HostTransaction @args -Action Install -Package $p2 -PolicyStateRoot (Join-Path $root 'synthetic-system-profile') -MachineWide
  if ($state.previous -ne '1.0.0') { throw 'Update failed.' }
+ $upgradedState = Get-Content -LiteralPath (Join-Path $install 'state.json') -Raw | ConvertFrom-Json
+ if ($upgradedState.policyUserSid -cne $operatorSid -or $upgradedState.policyStateRoot -cne $operatorStateRoot) {
+  throw 'Machine-wide upgrade replaced the operator policy binding.'
+ }
  $failed=$false; try { Invoke-HostTransaction @args -Action Install -Package $p3 -InjectFailure after-stage | Out-Null } catch { $failed=$true }
  if (-not $failed -or (Get-Content (Join-Path $payload 'payload.txt')).Trim() -ne '1.1.0' -or (Test-Path (Join-Path $install 'versions/1.2.0'))) { throw 'Failed staging reserved a version or changed the installed payload.' }
  if (@(Get-ChildItem -LiteralPath $hostRoot -Directory -Filter '.assistant-stage-*').Count) { throw 'Failed staging left a partial payload.' }
@@ -52,7 +59,17 @@ try {
  try { $failed=$false; try { Invoke-HostTransaction @args -Action Rollback | Out-Null } catch { $failed=$true }; if (-not $failed) { throw 'Concurrent update accepted.' } } finally { $lock.Dispose() }
  $hostLock=[IO.File]::Open((Join-Path $hostRoot '.twincat-assistant-deployment.lock'),[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
  try { $failed=$false; try { Invoke-HostTransaction @args -Action Rollback | Out-Null } catch { $failed=$true }; if (-not $failed) { throw 'Concurrent host update accepted.' } } finally { $hostLock.Dispose() }
- $state=Invoke-HostTransaction @args -Action Rollback
+ $state = & {
+  param($transactionArguments)
+  function Start-PolicyRollback([string]$CurrentApplication,[string]$TargetApplication,[string]$StateRoot,[string]$InstallRoot) {
+   if ($StateRoot -cne $policy -or $InstallRoot -cne $install -or
+       $CurrentApplication -cne (Join-Path $install 'versions/1.1.0/application') -or
+       $TargetApplication -cne (Join-Path $install 'versions/1.0.0/application')) {
+    throw 'Unexpected policy rollback fixture input.'
+   }
+  }
+  Invoke-HostTransaction @transactionArguments -Action Rollback -PolicyStateRoot $policy
+ } $args
  if ($state.current -ne '1.0.0' -or (Get-Content (Join-Path $payload 'payload.txt')).Trim() -ne '1.0.0') { throw 'Rollback failed.' }
  if ((Get-Content (Join-Path $install 'operator-data/chat')).Trim() -ne 'preserved' -or (Get-Content $marker).Trim() -ne 'keep') { throw 'Operator data or marker content changed.' }
  foreach($name in $dataHashes.Keys){if((Get-FileHash (Join-Path $install ('operator-data/'+$name))).Hash -cne $dataHashes[$name]){throw 'Rollback changed chat/login/binding bytes'}}
@@ -64,7 +81,6 @@ try {
 
  $local = Join-Path $root 'local-app-data'
  $userData = Join-Path $local 'TwinCatAssistant'
- $policy = Join-Path $root 'custom-policy'
  $userFiles = @{
   (Join-Path $userData 'chats/session.json') = 'chat'
   (Join-Path $userData 'provider.json') = 'provider settings'
@@ -223,8 +239,21 @@ try {
   if (Test-Path -LiteralPath $pending) { throw 'Recovered uninstall left a pending journal.' }
   Invoke-TestUninstall
 
-  Invoke-HostTransaction @args -Action Install -Package $p1 | Out-Null
-  Invoke-TestUninstall
+  Invoke-HostTransaction @args -Action Install -Package $p1 -PolicyStateRoot (Join-Path $root 'synthetic-system-profile') -MachineWide | Out-Null
+  $freshState = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+  if ($freshState.PSObject.Properties['policyUserSid'] -or $freshState.PSObject.Properties['policyStateRoot']) {
+   throw 'Fresh machine-wide install persisted a policy rollback binding.'
+  }
+  $failure = $null
+  try { Invoke-HostTransaction @args -Action Rollback -PolicyStateRoot $policy | Out-Null }
+  catch { $failure = $_ }
+  if (!$failure -or $failure.Exception.Message -notlike '*Fresh machine-wide MSI installations do not record one*') {
+   throw "Expected unbound machine-wide rollback refusal, got '$failure'."
+  }
+  Invoke-HostTransaction @remove -Action Uninstall -MachineWide
+  if ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $payload)) { throw 'Machine-wide uninstall left installed files.' }
+  Assert-UserDataPreserved
+  Write-Host 'PASS: machine-wide upgrade preserved operator rollback and fresh machine-wide install refused policy rollback and uninstalled cleanly.'
 
   Invoke-HostTransaction @args -Action Install -Package $p1 | Out-Null
   Remove-Item -LiteralPath $payload -Recurse -Force

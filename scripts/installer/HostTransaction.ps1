@@ -701,8 +701,22 @@ function Remove-HostInstallation([string]$installRoot, [string]$hostRoot, [strin
         $root.Dispose()
     }
 }
+function Assert-PolicyRollbackOwner($State, [string]$PolicyStateRoot) {
+    if (-not $State -or -not $State.PSObject.Properties['policyUserSid'] -or -not $State.PSObject.Properties['policyStateRoot'] -or
+        -not $State.policyUserSid -or -not $State.policyStateRoot) {
+        throw 'Rollback requires a per-user policy binding. Fresh machine-wide MSI installations do not record one.'
+    }
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    try { $sid = $identity.User.Value } finally { $identity.Dispose() }
+    if ($State.policyUserSid -cne $sid -or
+        -not [string]::Equals($State.policyStateRoot,[IO.Path]::GetFullPath($PolicyStateRoot),[StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Rollback must use the same Windows user and native StateRoot recorded by the C1 installation.'
+    }
+}
+
 function Invoke-HostTransaction {
-    param([ValidateSet('Install','Rollback','Uninstall')][string]$Action,[string]$InstallRoot,[string]$HostRoot,[string]$Interop,[string]$Package,[object]$Target,[string]$InjectFailure,[string]$PolicyStateRoot)
+    param([ValidateSet('Install','Rollback','Uninstall')][string]$Action,[string]$InstallRoot,[string]$HostRoot,[string]$Interop,[string]$Package,[object]$Target,[string]$InjectFailure,[string]$PolicyStateRoot,[switch]$MachineWide)
+    if ($MachineWide -and $Action -eq 'Rollback') { throw 'MachineWide is supported for Install and Uninstall only.' }
     foreach ($p in @($InstallRoot,$HostRoot)) { if (-not [IO.Path]::IsPathRooted($p)) { throw 'Absolute paths required.' } }
     if ($Action -eq 'Uninstall') {
         if ($InstallRoot -notmatch '^[A-Za-z]:[\\/]') { throw 'An absolute local install root is required.' }
@@ -747,11 +761,31 @@ function Invoke-HostTransaction {
         if ($state -and ($state.current -cnotmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*$' -or $state.current.EndsWith('.'))) { throw 'Invalid installed version.' }
         if ($state -and ($state.hostRoot -cne $hostRoot -or $state.targetId -cne $Target.id)) { throw 'Installation belongs to another host.' }
         if ($Action -eq 'Rollback' -and $PolicyStateRoot) {
-            $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-            if (-not $state -or -not $state.PSObject.Properties['policyUserSid'] -or -not $state.PSObject.Properties['policyStateRoot'] -or
-                 $state.policyUserSid -cne $sid -or -not [string]::Equals($state.policyStateRoot,[IO.Path]::GetFullPath($PolicyStateRoot),[StringComparison]::OrdinalIgnoreCase)) {
-                throw 'Rollback must use the same Windows user and native StateRoot recorded by the C1 installation.'
+            Assert-PolicyRollbackOwner $state $PolicyStateRoot
+        }
+        $policyBinding = @{}
+        if ($MachineWide) {
+            if ($state -and ($state.PSObject.Properties['policyUserSid'] -or $state.PSObject.Properties['policyStateRoot'])) {
+                if (-not $state.PSObject.Properties['policyUserSid'] -or -not $state.PSObject.Properties['policyStateRoot'] -or
+                    $state.policyUserSid -isnot [string] -or $state.policyUserSid -notmatch '^S-1-(?:\d+-)*\d+\z' -or
+                    $state.policyStateRoot -isnot [string] -or -not [IO.Path]::IsPathRooted($state.policyStateRoot)) {
+                    throw 'Invalid installed policy rollback binding.'
+                }
+                Initialize-UninstallNative
+                $installVolume = [TwinCatAssistant.Installer.UninstallRoot]::ResolveVolumePath($installRoot)
+                $policyVolume = [TwinCatAssistant.Installer.UninstallRoot]::ResolveVolumePath($state.policyStateRoot)
+                $comparison = [StringComparison]::OrdinalIgnoreCase
+                if ($installVolume.Equals($policyVolume, $comparison) -or $installVolume.StartsWith($policyVolume + '\', $comparison) -or
+                    $policyVolume.StartsWith($installVolume + '\', $comparison)) {
+                    throw 'Install root overlaps the recorded policy StateRoot.'
+                }
+                $policyBinding.policyUserSid = $state.policyUserSid
+                $policyBinding.policyStateRoot = $state.policyStateRoot
             }
+        } elseif ($PolicyStateRoot) {
+            $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+            try { $policyBinding.policyUserSid = $identity.User.Value } finally { $identity.Dispose() }
+            $policyBinding.policyStateRoot = [IO.Path]::GetFullPath($PolicyStateRoot)
         }
         $versions = Join-Path $installRoot 'versions'
         if (-not (Test-Path $versions)) { New-Item -ItemType Directory $versions | Out-Null }
@@ -812,11 +846,7 @@ function Invoke-HostTransaction {
             if ($InjectFailure -eq 'after-swap') { throw 'Injected failure.' }
             $markerTime = (Get-Item -LiteralPath $marker).LastWriteTimeUtc
             (Get-Item -LiteralPath $marker).LastWriteTimeUtc = [DateTime]::UtcNow
-            $newState = @{ targetId=$Target.id;hostRoot=$hostRoot;current=$version;previous=$(if ($state) {$state.current} else {$null}) }
-            if ($PolicyStateRoot) {
-                $newState.policyUserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-                $newState.policyStateRoot = [IO.Path]::GetFullPath($PolicyStateRoot)
-            }
+            $newState = $policyBinding + @{ targetId=$Target.id;hostRoot=$hostRoot;current=$version;previous=$(if ($state) {$state.current} else {$null}) }
             $tempState = Join-Path $installRoot ('.state-' + [guid]::NewGuid().ToString('N'))
             [IO.File]::WriteAllText($tempState,($newState | ConvertTo-Json),[Text.UTF8Encoding]::new($false))
             if (Test-Path $statePath) { $bak = $tempState + '.bak'; [IO.File]::Replace($tempState,$statePath,$bak) } else { [IO.File]::Move($tempState,$statePath) }

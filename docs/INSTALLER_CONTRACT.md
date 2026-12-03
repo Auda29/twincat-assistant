@@ -85,17 +85,36 @@ The MSI stages the payload ZIP, installer scripts and setup metadata under
 `[CommonFiles64Folder]Auda29\TwinCAT Assistant\Setup`. Only SYSTEM and
 Administrators have access to that directory. The MSI stores `INSTALLROOT`
 and an explicitly selected `HOSTID` under `HKLM\SOFTWARE\Auda29\TwinCAT Assistant`.
-The default managed root is `[ProgramFiles64Folder]TwinCatAssistant`. The
-Windows Installer directory picker sets the managed root on a first install.
+The default managed root is `[ProgramFiles64Folder]TwinCatAssistant`. Explicit
+command-line properties and the Windows Installer directory picker take precedence
+over saved values.
 The host transaction owns the managed application and TwinCAT extension trees.
 
-The native WiX Util custom action runs the PowerShell transaction as SYSTEM.
-It reads the selections from HKLM and passes them as PowerShell parameters.
-Install expands the ZIP into a private directory. Uninstall runs from the
-staged scripts before Windows Installer removes them. Removing an older MSI
-during a major upgrade skips host uninstall so the installed application
-remains available as the previous version. MSI repair restores the staged
-setup files and leaves the managed application and extension as installed.
+The native WiX Util custom action runs Windows PowerShell as SYSTEM with
+`-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned`. The process policy
+permits local CAB-staged scripts without a Mark of the Web on clients with the
+default restricted policy. Group Policy `MachinePolicy` and `UserPolicy` take
+precedence. For example, `AllSigned` requires trusted installer script
+signatures. The wrapper restricts `PSModulePath` to Windows system modules.
+
+Install reads the HKLM selection and expands the ZIP into a private directory.
+The deferred host install runs after MSI files, selection and publication
+actions, immediately before `InstallFinalize`. A full uninstall first copies
+the validated selection and scripts into a SYSTEM/Administrators-only directory
+at `[CommonAppDataFolder]Auda29\TwinCAT Assistant\UninstallStage\[ProductCode]`.
+Rollback removes that copy if a later MSI action fails. MSI removes its
+registry selection, setup files and setup directory before invoking host
+uninstall from the private copy. The wrapper cleans up the private copy and
+empty staging parents. Windows Installer removes product registration during
+`InstallFinalize`. Removing an older MSI during a major upgrade skips host
+uninstall so the previous version stays available. MSI repair restores setup
+files and leaves the managed application and extension in place.
+
+An MSI upgrade over an operator-owned EXE installation preserves the recorded
+`policyUserSid` and `policyStateRoot` when the state root is separate from the
+installation. The original operator can use the EXE's policy-aware rollback
+with that Windows identity and state root. A fresh machine-wide MSI installation
+records neither field. Policy-aware EXE rollback requires that per-user binding.
 
 `ProductVersion` uses the numeric `FileVersion` from `native/IdeHost/Host.props`
 with the same numeric package-version fallback as the EXE. The full package
@@ -105,11 +124,14 @@ support beta-to-beta changes in the fourth field. Use the intended beta
 upgrade order. For command-line use and uninstall, see
 [MSI installation](INSTALLATION.md#windows-installer-msi).
 
-`Test-WindowsMsiPayload.ps1` checks package tables, extracts an administrative
-image with `msiexec /a`, then verifies the manifest, PE metadata and optional
-signatures. `Test-InstallerMsi.ps1` builds a synthetic MSI and exercises the
-wrapper separately with fixture scripts. Live MSI installation, upgrade,
-repair, uninstall and host loading require acceptance on a separate machine.
+`Test-WindowsMsiPayload.ps1` checks both administrative sequences and verifies
+the Binary table, including the Authenticode signatures and pinned hashes of
+the WiX UI and Util DLLs, before running `msiexec /a`. It then verifies the
+manifest, PE metadata and optional release signatures. The release build
+passes the same application manifest SHA-256 to both installer verifiers.
+`Test-InstallerMsi.ps1` builds a synthetic MSI and exercises the wrapper in
+fresh PowerShell processes. Live MSI installation, upgrade, repair, uninstall
+and host loading require acceptance on a separate machine.
 
 ## Packaged runtime selection
 
