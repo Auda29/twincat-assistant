@@ -12,7 +12,7 @@ Beta 15's packaged installation target is TcXaeShell 15 x86 / TwinCAT
 acceptance remains open. See [Windows acceptance](WINDOWS_ACCEPTANCE.md).
 
 Beta 15 setup is unsigned pending Authenticode signing provider onboarding.
-Close TcXaeShell before using **Uninstall** in the setup wizard or running
+Close TcXaeShell before using **Deinstallieren** (**Uninstall**) in the setup wizard or running
 `& $setup -Action Uninstall -InstallRoot '<managed installation directory>'`.
 Setup removes the managed installation and its IDE extension and preserves
 data under `%LOCALAPPDATA%\TwinCatAssistant`. See the
