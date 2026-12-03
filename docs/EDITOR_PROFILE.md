@@ -1,7 +1,7 @@
 # Profiles and native engineering
 
 Choose the profile in the chat composer. Analysis is the default.
-These profiles apply to TwinCAT Assistant 0.2.0 Beta 14 with Engineering MCP 0.7.0.
+These profiles apply to TwinCAT Assistant 0.2.0 Beta 15 with Engineering MCP 0.7.0.
 To use Editor or Debug, open a chat for the active PLC project in this
 Assistant window. With the PLC project selected in TwinCAT, click **+**
 in the Assistant to create a chat for that project. Selecting Editor or

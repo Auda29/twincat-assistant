@@ -84,7 +84,7 @@ test('only the exact earlier profile configuration is accepted; other changes st
   } finally { await rm(parent, { recursive: true, force: true }); }
 });
 
-test('managed Beta 6–13 global policies upgrade to Beta 14 with the same settings', async t => {
+test('managed Beta 6–13 global policies migrate in place with the same settings', async t => {
   const capturedBeta13 = previousOpenCodeConfigs({ knowledge: fixtureKnowledge, engineering: fixtureEngineering }, fixtureRuntime)
     .find(config => config.agents[ANALYSIS_PROFILE].system === BETA13_ANALYSIS_PROMPTS.profile[3]);
   assert.equal(policyHash(capturedBeta13), 'ba3738356f2275434c4fed0f5225f261ba1d4fdc45477dd2e36871da064fb310');
@@ -194,7 +194,7 @@ for (const [release, prompts, options, digest] of [
   ['Beta 6–12', BETA12_ANALYSIS_PROMPTS, { typedKnowledge: true }, 'eef23523a202f89ca45ca74131309f664031f2649f44a8cbf65219a84da34d7f'],
   ['Beta 13', BETA13_ANALYSIS_PROMPTS, { beta13: true }, 'b5f04937c1ebbdb9091dea5bd80acf582c39c85946dc096332545d9e8754bba3'],
 ]) {
-  test(`the exact ${release} project policy and PLC-only Engineering config migrate in place to Beta 14`, async () => {
+  test(`the exact ${release} project policy and PLC-only Engineering config migrate in place`, async () => {
     const f = await project();
     try {
       const { workspace } = f.first;

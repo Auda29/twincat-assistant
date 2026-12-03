@@ -1,6 +1,6 @@
 # Architecture and integration boundaries
 
-TwinCAT Assistant 0.2.0 Beta 14 embeds the source-built OpenChamber 2.1.1 interface in a native WPF/WebView2 host and uses OpenCode 2.0.23 for sessions, model access and MCP clients. The IDE host resolves the IDE, solution and exact PLC project. External processes provide Knowledge and Engineering services. See [Runtime integration](RUNTIME_INTEGRATION.md) and [installation](INSTALLATION.md) for build inputs and setup.
+TwinCAT Assistant 0.2.0 Beta 15 embeds the source-built OpenChamber 2.1.1 interface in a native WPF/WebView2 host and uses OpenCode 2.0.23 for sessions, model access and MCP clients. The IDE host resolves the IDE, solution and exact PLC project. External processes provide Knowledge and Engineering services. See [Runtime integration](RUNTIME_INTEGRATION.md) and [installation](INSTALLATION.md) for build inputs and setup.
 
 ```text
 TcXaeShell x86 / native host
@@ -51,4 +51,4 @@ TwinCAT 4026 and Shell64 are not enabled. An isolated Beta 12 run on a synthetic
 standard PLC project verified clean/unsaved project detection and a selective
 build with 0 errors and 0 warnings. Full installed-host workflows, diagnostic
 navigation, real-corpus typed extraction quality and performance remain open.
-See [Beta 14 release scope](releases/native-v0.2.0-beta.14.md) and [status](STATUS.md).
+See [Beta 15 release scope](releases/native-v0.2.0-beta.15.md) and [status](STATUS.md).

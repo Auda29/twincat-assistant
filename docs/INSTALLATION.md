@@ -1,15 +1,22 @@
 # Local development and operator setup
 
-For packaged installation, use the [Beta 14 release instructions](releases/native-v0.2.0-beta.14.md).
+For packaged installation, use the [Beta 15 release instructions](releases/native-v0.2.0-beta.15.md#installation-and-pinned-inputs).
 The commands below are for development checkouts, not prerequisites for using the EXE installer.
 
 Run the development commands at the repository root. Windows operator commands
 require the built native helper for safe JSON reads and Job Object ownership.
 Build it before running `init`, `doctor`, tests or `start` on Windows.
-Beta 14's packaged installation target is TcXaeShell 15 x86 / TwinCAT
+Beta 15's packaged installation target is TcXaeShell 15 x86 / TwinCAT
 3.1.4024.78 on Windows x64. The separate amd64 build is development groundwork;
 4026/Shell64 is not an enabled installer target. Full installed-host workflow
-acceptance remains open; see [Windows acceptance](WINDOWS_ACCEPTANCE.md).
+acceptance remains open. See [Windows acceptance](WINDOWS_ACCEPTANCE.md).
+
+Beta 15 setup is unsigned pending Authenticode signing provider onboarding.
+Close TcXaeShell before using **Uninstall** in the setup wizard or running
+`& $setup -Action Uninstall -InstallRoot '<managed installation directory>'`.
+Setup removes the managed installation and its IDE extension and preserves
+data under `%LOCALAPPDATA%\TwinCatAssistant`. See the
+[uninstall policy](CODE_SIGNING.md#system-changes-and-uninstall-instructions).
 
 Native chat builds require the locked root and `upstream` Node dependencies.
 `Build-Native.ps1` verifies and embeds the adapter against the pinned OpenChamber
@@ -30,7 +37,6 @@ chat after one-time [native chat configuration](NATIVE_CHAT.md#development-setup
 - .NET SDK `8.0.425` (see `global.json`; latest 8.0 patch roll-forward allowed).
 - Python 3.13 and `uv` for the knowledge upstream integration fixture.
 - Chromium installed through Playwright for production-panel contract tests.
-- Access to both private MCP repositories when cloning the pinned sources.
 
 | Dependency | Exact pin |
 | --- | --- |
@@ -82,7 +88,8 @@ $knowledge = .\scripts\Install-Knowledge.ps1
 $knowledge.KnowledgeExecutable
 ```
 
-This requires `gh` with access to the Knowledge repository and `uv`. The
+This uses `gh` to download the public Knowledge release assets and `uv` to
+create the isolated environment. The
 [release lock](../upstream/knowledge-lock.json) pins the 0.1.3 wheel, dependency
 requirements, tool schema, source receipt and checksums. The script verifies all downloaded artifacts,
 installs hashed dependencies and the wheel, and checks the CLI version, package version and embedded MIT license. The default path is

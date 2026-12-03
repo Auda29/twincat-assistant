@@ -8,7 +8,7 @@ Explain Structured Text, explore PLC project code and find relevant Beckhoff
 documentation in a docked chat window. TwinCAT Assistant connects the active
 project and POU to a conversation that you can return to later.
 
-**0.2.0 Beta 14 · Analysis, Editor and Debug**
+**0.2.0 Beta 15 · Analysis, Editor and Debug**
 
 [Get started](#getting-started) · [Documentation](docs/README.md) · [Releases](https://github.com/Auda29/twincat-assistant/releases)
 
@@ -35,6 +35,23 @@ Host and chat support German and English with a shared, saved language choice.
 
 The chat includes model selection, streamed responses, tool activity, code
 blocks and attachments. Model requests go to the provider you configure.
+
+## New in Beta 15
+
+Knowledge MCP **0.1.3** ships under MIT and runs directly through the bundled
+Python runtime in managed installations. The Assistant and Engineering
+repositories also use MIT. Managed Beta 6–14 installations support in-place
+upgrades and rollback, and standalone Knowledge executable configurations
+remain supported.
+
+Windows Setup adds **Uninstall** in the wizard and CLI. It removes the managed
+application and IDE extension while preserving chats, settings and Knowledge
+data. Setup includes installer hardening and a two-phase signing hook.
+Beta 15 installers are unsigned pending Authenticode provider onboarding.
+
+[Beta 15 release notes and verification](docs/releases/native-v0.2.0-beta.15.md) ·
+[Checksums](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.15/SHA256.txt) ·
+[Build provenance](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.15/BUILD_PROVENANCE.json)
 
 ## New in Beta 14
 
@@ -79,7 +96,7 @@ workflow acceptance remains open.
 
 ## Getting started
 
-Download the [latest Windows installer](https://github.com/Auda29/twincat-assistant/releases/latest)
+Download the [Beta 15 Windows installer](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.15/TwinCAT-Assistant-0.2.0-beta.15-x64-setup.exe)
 for TwinCAT 3.1.4024.78 / TcXaeShell 15 x86 on Windows x64. You also need
 .NET 8 runtime, WebView2 and access to a supported model provider. Documentation search uses the
 Knowledge MCP with a prepared corpus, which can be created from locally
@@ -88,7 +105,7 @@ installed Beckhoff InfoSys help.
 1. Close TcXaeShell, verify the downloaded setup checksum and double-click the
    EXE. Confirm UAC with your normal Windows account. The setup window handles
    installation and managed updates without Git, npm or compilation. See the
-   [Beta 14 release notes](docs/releases/native-v0.2.0-beta.14.md), and the separate
+   [Beta 15 installation instructions](docs/releases/native-v0.2.0-beta.15.md#installation-and-pinned-inputs) and the separate
    [migration notes for old unpackaged prototypes](docs/PROTOTYPE_PROFILE_MIGRATION_20261109.md).
 2. Open the TwinCAT Assistant tool window, connect your model provider and
    select a model in the chat.
@@ -140,13 +157,14 @@ two dedicated local MCP services.
 | Assistant Chat | Messages, input, attachments and conversation display | [OpenChamber](https://github.com/openchamber/openchamber) |
 | Assistant Core | Model providers, agent execution, MCP client and conversation storage | [OpenCode](https://github.com/anomalyco/opencode) |
 | Engineering MCP 0.7.0 | Saved project analysis and live IDE tools for Analysis, Build, Editor and Debug | [Released runtime and sources](https://github.com/Auda29/twincat-mcp-mono/releases/tag/engineering-v0.7.0) |
-| Knowledge MCP 0.1.2 | Nine documentation tools, including symbol/library/error lookup | [Released package](https://github.com/Auda29/twincat-knowledge-mcp/releases/tag/v0.1.2) |
+| Knowledge MCP 0.1.3 | Nine documentation tools, including symbol/library/error lookup | [Released package](https://github.com/Auda29/twincat-knowledge-mcp/releases/tag/v0.1.3) |
 
 Model execution and MCP processes run outside the IDE. Documentation, generated
 indexes and user project files are not bundled with the application.
 
 ## Documentation
 
+- [0.2.0 Beta 15 — Managed uninstall, Knowledge 0.1.3 and installer hardening](docs/releases/native-v0.2.0-beta.15.md)
 - [0.2.0 Beta 14 — Semantic cross-references, call hierarchy and profile stability](docs/releases/native-v0.2.0-beta.14.md)
 - [0.2.0 Beta 13 — Saved hardware and tasks, live IDE snapshots and Engineering 0.6.0](docs/releases/native-v0.2.0-beta.13.md)
 - [0.2.0 Beta 12 — Debug watches, source diffs and selective builds](docs/releases/native-v0.2.0-beta.12.md)

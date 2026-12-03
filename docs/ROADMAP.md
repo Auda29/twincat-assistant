@@ -18,16 +18,14 @@ x64.
 
 ## Current release and remaining work
 
-[Beta 14 (`native-v0.2.0-beta.14`)](releases/native-v0.2.0-beta.14.md) is the
-latest published release for TwinCAT 3.1.4024.78 with TcXaeShell 15 x86.
-Engineering MCP 0.7.0 adds semantic cross-references and call hierarchy for
-saved PLC source. The active project profile survives transient TwinCAT XAE
-online-mode events and resumes live permissions after WebView revalidation.
+[Beta 15 (`native-v0.2.0-beta.15`)](releases/native-v0.2.0-beta.15.md) targets
+TwinCAT 3.1.4024.78 with TcXaeShell 15 x86 and retains Engineering MCP 0.7.0.
+[Beta 14](releases/native-v0.2.0-beta.14.md) added semantic cross-references,
+call hierarchy and profile stability across transient TwinCAT XAE events.
 [Beta 13](releases/native-v0.2.0-beta.13.md) added saved hardware topology,
-I/O links and PLC tasks, plus live IDE Error List and Output pane snapshots and
-approval and diff dialog placement on the owning IDE monitor.
+I/O links and PLC tasks, plus live IDE snapshots and monitor-aware dialogs.
 
-Post-Beta-14 work for the next release:
+Beta 15 includes:
 
 - The Assistant, Engineering and Knowledge repositories use MIT licensing.
   The Assistant pins the MIT-licensed Knowledge MCP 0.1.3 wheel and starts it
@@ -55,7 +53,7 @@ Remaining work and exit gates:
   3.1.4024.78.
 - **Authenticode signing:** complete provider onboarding and verify signed
   release artifacts end to end. SignPath Foundation prequalification remains
-  open. Published Beta 14 installers are unsigned.
+  open. Beta 15 installers are unsigned pending provider onboarding.
 - **Knowledge acceptance:** verify typed extraction quality, citations and
   startup/search performance on a real operator corpus. Earlier local corpus
   measurements do not establish acceptance for the released typed tools.

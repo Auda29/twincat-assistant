@@ -1,5 +1,19 @@
 # Implementation status
 
+## Beta 15
+
+Application `0.2.0-beta.15` / native `0.2.0.21` pins the MIT-licensed
+Knowledge MCP 0.1.3 wheel and starts it through bundled Python. Managed Beta
+6–14 configurations can upgrade in place and roll back. Engineering MCP
+remains at 0.7.0.
+
+Windows Setup adds managed uninstall, preserves per-user data and refreshes
+the IDE extension cache. It also adds installer hardening and a two-phase
+signing hook. Beta 15 installers are unsigned pending provider onboarding.
+Installed-host workflow acceptance on TwinCAT 3.1.4024.78 remains open, and
+TwinCAT 4026 / Shell64 remains disabled. See the [Beta 15 release notes](releases/native-v0.2.0-beta.15.md)
+for verification.
+
 ## Beta 14
 
 Application `0.2.0-beta.14` / native `0.2.0.20` uses Engineering MCP 0.7.0
@@ -676,7 +690,7 @@ contracts and the portable .NET runner on Linux. A separate Windows job builds
 the JSON/Job Object helper and exercises operator/process-tree regressions plus
 the real pinned runtime's authenticated bootstrap. Shared dirty-evidence tests
 run on both. CI does not install TwinCAT, build/load the vendor-dependent VSIXs,
-clone private MCP repositories, or validate unsaved editors/model answers. A
+clone the MCP repositories, or validate unsaved editors/model answers. A
 green lifecycle job is not native acceptance. See
 [security audit](SECURITY_AUDIT.md) for release blockers.
 

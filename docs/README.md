@@ -9,6 +9,13 @@ then [Roadmap](ROADMAP.md) for remaining work and exit gates. [MVP](MVP.md)
 defines the full product requirements. Dated prototype and planning documents
 retain their historical scope; they do not override the current profile guide.
 
+## Beta 15
+
+[0.2.0 Beta 15](releases/native-v0.2.0-beta.15.md) adds managed uninstall,
+direct embedded Python launch for Knowledge MCP 0.1.3, MIT licensing and
+installer hardening. The Windows installer is unsigned pending signing provider
+onboarding. Installed-host acceptance remains open.
+
 ## Beta 14
 
 [0.2.0 Beta 14](releases/native-v0.2.0-beta.14.md) adds semantic cross-references
@@ -17,7 +24,7 @@ It also preserves the active engineering profile during transient IDE events.
 
 Engineering approvals and source diffs open on the [owning IDE monitor](ENGINEERING_DIALOG_PLACEMENT.md).
 
-## Previous release
+## Beta 12
 
 [0.2.0 Beta 12](releases/native-v0.2.0-beta.12.md) adopts Engineering MCP 0.5.13
 with Debug waits and watches, separate dynamic MCP server names,
@@ -32,7 +39,7 @@ acceptance and real-corpus quality/performance checks remain open.
 
 ## Start here
 
-- [Install Beta 14 and review verification](releases/native-v0.2.0-beta.14.md)
+- [Install Beta 15 and review verification](releases/native-v0.2.0-beta.15.md)
 - [Profiles and native approvals](EDITOR_PROFILE.md)
 - [Project chats and attachments](CHAT_INTEGRATION.md)
 - [Set up Beckhoff documentation search](KNOWLEDGE_SETUP.md)
@@ -40,7 +47,7 @@ acceptance and real-corpus quality/performance checks remain open.
 - [Windows release code signing](CODE_SIGNING.md)
 - [Current status](STATUS.md) and [remaining work](ROADMAP.md)
 
-The Beta 14 MCP inputs are Engineering 0.7.0 and Knowledge 0.1.2. The
+The Beta 15 MCP inputs are Engineering 0.7.0 and Knowledge 0.1.3. The
 [MCP-first integration record](MCP_P1_INTEGRATION_20261112.md) retains earlier
 private-development evidence.
 

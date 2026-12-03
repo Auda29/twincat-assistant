@@ -101,7 +101,7 @@ searches across separate clients, and 452 milliseconds to open a returned topic.
 Exactly one backend started. Full validation on a fresh runtime start remains
 an upstream cost; this change removes repeated loads within that runtime rather
 than bypassing package validation. These historical measurements do not establish
-the released Knowledge 0.1.2 typed extraction quality or performance on an
+typed extraction quality or performance for Knowledge MCP 0.1.3 on an
 operator corpus.
 
 ## Open investigation: slow Knowledge connection

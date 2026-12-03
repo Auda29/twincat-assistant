@@ -10,6 +10,7 @@ import { EMBEDDED_PYTHON, KNOWLEDGE_MODULE, LEGACY_KNOWLEDGE } from '../../src/k
 
 const exec = promisify(execFile);
 const cleanup = { recursive: true, force: true, maxRetries: 12, retryDelay: 200 };
+const { version: currentVersion } = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
 const helper = 'native/WindowsHost/bin/Release/net8.0-windows';
 const releases = [
   '7dc06ea636c201f42583de9b6a91e80f107ed61a',
@@ -74,7 +75,7 @@ async function packaged(application, version, entries, revision) {
   await createManifest(application, { version, architecture: process.arch });
 }
 
-test('Beta 6–14 profiles and project workspaces follow a launcher/Python round trip', {
+test(`Beta 6–14 profiles and project workspaces round-trip through ${currentVersion}`, {
   skip: process.platform !== 'win32', timeout: 360000,
 }, async t => {
   const parent = await mkdtemp(join(tmpdir(),'tc-knowledge-rollback-'));
@@ -88,9 +89,8 @@ test('Beta 6–14 profiles and project workspaces follow a launcher/Python round
       await t.test('Beta ' + beta, async () => {
         const installation = join(parent,'beta' + beta);
         const oldVersion = '0.2.0-beta.' + beta;
-        const newVersion = 'direct-python-fixture';
         const old = join(installation,'versions',oldVersion,'application');
-        const current = join(installation,'versions',newVersion,'application');
+        const current = join(installation,'versions',currentVersion,'application');
         const state = join(installation,'profile');
         const solution = join(installation,'Synthetic.sln');
         const project = join(installation,'Synthetic.plcproj');
@@ -107,14 +107,14 @@ test('Beta 6–14 profiles and project workspaces follow a launcher/Python round
           for (const path of [solution, project, owningProject]) await write(path, 'synthetic');
           await write(join(installation,'.assistant-install-root'), 'TwinCatAssistant installation v1');
           await packaged(old, oldVersion, [LEGACY_KNOWLEDGE, EMBEDDED_PYTHON, KNOWLEDGE_MODULE], revision);
-          await packaged(current, newVersion, [EMBEDDED_PYTHON, KNOWLEDGE_MODULE]);
+          await packaged(current, currentVersion, [EMBEDDED_PYTHON, KNOWLEDGE_MODULE]);
           await select(oldVersion, null);
           await run(old, `const { initializeState } = await source('state'); await initializeState(state,{}); console.log('{}');`);
           const before = await run(old, prepare, solution, project);
           const history = join(before.workspace,'synthetic-history.txt');
           await write(history, 'preserved');
 
-          await select(newVersion, oldVersion);
+          await select(currentVersion, oldVersion);
           assert.equal((await run(current, prepare, solution, project, owningProject)).workspace, before.workspace);
           assert.deepEqual(await run(current, inspect), {
             configurationCurrent: true, executable: join(current,EMBEDDED_PYTHON),
@@ -134,7 +134,7 @@ test('Beta 6–14 profiles and project workspaces follow a launcher/Python round
             await holdPolicyRollback({ state, target: args[0], installation: args[1] }, () => console.log('{}'));
           `, old, installation);
 
-          await select(oldVersion, newVersion);
+          await select(oldVersion, currentVersion);
           assert.deepEqual(await run(old, inspect), {
             configurationCurrent: true, executable: join(old,LEGACY_KNOWLEDGE),
           });
@@ -151,7 +151,7 @@ test('Beta 6–14 profiles and project workspaces follow a launcher/Python round
           const oldProjectArgs = beta >= 13 ? [solution, project, owningProject] : [solution, project];
           assert.equal((await run(old, prepare, ...oldProjectArgs)).workspace, before.workspace);
 
-          await select(newVersion, oldVersion);
+          await select(currentVersion, oldVersion);
           assert.equal((await run(current, prepare, solution, project, owningProject)).workspace, before.workspace);
           assert.deepEqual(await run(current, inspect), {
             configurationCurrent: true, executable: join(current,EMBEDDED_PYTHON),

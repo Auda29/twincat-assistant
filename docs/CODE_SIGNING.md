@@ -185,15 +185,16 @@ take precedence over the process preference.
 
 ### Signing status and team roles
 
-- **Current status:** Published Beta 14 installers are currently unsigned.
-  Signed releases will only be published after an approved Authenticode
-  signing provider is configured and verified end-to-end.
+- **Current status:** Beta 15 installers remain unsigned pending Authenticode
+  signing provider onboarding. SignPath Foundation prequalification is in
+  progress. Signed releases require end-to-end verification with the approved
+  provider.
 - **Maintainer and signing roles:** Niklas Wecker (`@Auda29`) is the project
   maintainer, copyright holder, author, reviewer and release approver (with
   multi-factor authentication enabled on GitHub). External pull requests are
   reviewed before merge.
 - **Signing scope:** Only TwinCAT Assistant-owned PE binaries and installer
-  scripts listed in [Signing order and boundaries](#signing-order-and-boundaries)
+  scripts listed in [Signing order and inventory](#signing-order-and-inventory)
   are signed. Bundled third-party runtimes and libraries (`node.exe`, CPython,
   `opencode.exe`, OpenChamber and the Microsoft-signed WebView2 SDK binaries)
   retain their upstream signatures and notices.
