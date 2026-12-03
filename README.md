@@ -126,6 +126,12 @@ compatibility and acceptance boundaries.
 For development builds, use the [development setup](docs/INSTALLATION.md) and
 [pinned source runtime guide](upstream/README.md).
 
+Windows release builds also produce `TwinCAT-Assistant-<version>-x64.msi`
+alongside the setup EXE. The MSI supports unattended `msiexec` deployment
+with `INSTALLROOT` and `HOSTID`, plus removal through Windows **Apps & Features**.
+See [MSI installation](docs/INSTALLATION.md#windows-installer-msi) and the
+[installer build contract](docs/INSTALLER_CONTRACT.md#windows-installer-package).
+
 ## Beta scope
 
 Analysis reads documentation, saved project code, PLC tasks, hardware topology and I/O links. A project chat can also use read-only live IDE source, Error List and Output snapshots. Editor discovers Structured Text

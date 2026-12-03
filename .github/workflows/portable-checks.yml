@@ -61,6 +61,12 @@ jobs:
           dotnet-version: '8.0.425'
       - name: Build locked Windows ownership and JSON helper
         run: dotnet build native/WindowsHost/WindowsHost.csproj --configuration Release /p:RestoreLockedMode=true --nologo
+      - name: Build and verify the WiX MSI against synthetic fixtures
+        shell: powershell
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: powershell.exe -NoProfile -File scripts/Test-InstallerMsi.ps1
       - name: Check explicit Engineering factory selection without IDE access
         shell: powershell
         run: powershell.exe -NoProfile -File scripts/Test-EngineeringFactory.ps1

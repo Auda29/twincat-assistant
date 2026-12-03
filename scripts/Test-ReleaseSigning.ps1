@@ -413,19 +413,21 @@ foreach ($file in $files) {
     $env:TWINCAT_ASSISTANT_SIGNING_CONFIG = $null
     Test-SignedInstallerEngineering $node $certificate
 
-    # Intercept gh before the unchanged publisher's first network call.
+    # Intercept gh before the publisher's first network call.
     $publishRoot = Join-Path $work 'publish fixture'
     $null = New-Item -ItemType Directory -Path $publishRoot
     $releaseVersion = (Get-Content -LiteralPath (Join-Path $repo 'package.json') -Raw | ConvertFrom-Json).version
     $commit = ('a' * 40)
     $releaseExe = Join-Path $publishRoot "TwinCAT-Assistant-$releaseVersion-x64-setup.exe"
     [IO.File]::Copy($setup, $releaseExe)
+    $releaseMsi = Join-Path $publishRoot "TwinCAT-Assistant-$releaseVersion-x64.msi"
+    [IO.File]::WriteAllText($releaseMsi, 'Synthetic MSI bytes for publisher checksum validation.')
     $provenance = Join-Path $publishRoot 'BUILD_PROVENANCE.json'
     @{
         version=$releaseVersion;sourceCommit=$commit
         signing=@{enabled=$true;mode='ExternalCommand';signerSubject='CN=Synthetic';signerThumbprint='synthetic';timestampAuthority='Synthetic TSA';signedArtifactsCount=$fixtureSignedArtifactCount}
     } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $provenance -Encoding UTF8
-    @($releaseExe,$provenance) | ForEach-Object {
+    @($provenance,$releaseExe,$releaseMsi) | ForEach-Object {
         (Get-FileHash -LiteralPath $_).Hash.ToLowerInvariant() + '  ' + [IO.Path]::GetFileName($_)
     } | Set-Content -LiteralPath (Join-Path $publishRoot 'SHA256.txt') -Encoding ASCII
     $mock = Join-Path $work 'mock-publisher.mjs'

@@ -1,5 +1,7 @@
 $installerScripts = @(
     'Invoke-Installer.ps1'
+    'Invoke-MsiTransaction.ps1'
+    'MsiPayload.ps1'
     'HostTransaction.ps1'
     'Inspect-HostInterop.ps1'
     'PackageContract.ps1'
@@ -35,6 +37,28 @@ function Assert-IdenticalEngineeringProviders([string[]]$Providers) {
         (Get-FileHash -LiteralPath $Providers[1] -Algorithm SHA256).Hash) {
         throw 'Packaged Engineering providers must have identical SHA-256 hashes.'
     }
+}
+
+function Get-ReleaseNumericVersion([string]$Version) {
+    function Get-NumericVersion([string]$Value, [string]$Pattern) {
+        if ($Value -notmatch $Pattern) { return }
+        $parts = foreach ($index in 1..4) {
+            $number = 0
+            if ($Matches.ContainsKey($index) -and (![int]::TryParse($Matches[$index], [ref]$number) -or $number -gt 65534)) { return }
+            $number
+        }
+        if (@($parts).Count -eq 4) { $parts -join '.' }
+    }
+    $numeric = $null
+    $props = Join-Path $PSScriptRoot '../native/IdeHost/Host.props'
+    if (Test-Path -LiteralPath $props -PathType Leaf) {
+        [xml]$xml = Get-Content -LiteralPath $props -Raw
+        $fileVersion = $xml.SelectSingleNode('/Project/PropertyGroup/FileVersion')
+        if ($fileVersion) { $numeric = Get-NumericVersion $fileVersion.InnerText '^([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)$' }
+    }
+    if (!$numeric) { $numeric = Get-NumericVersion $Version '^([0-9]+)\.([0-9]+)\.([0-9]+)(?:[-+].+)?$' }
+    if (!$numeric) { $numeric = '0.0.0.0' }
+    $numeric
 }
 
 function Assert-ReleaseVersionInfo([string]$Path) {

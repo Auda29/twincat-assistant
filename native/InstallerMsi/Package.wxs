@@ -1,0 +1,82 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="TwinCAT Assistant" Manufacturer="Auda29" Version="$(var.ProductVersion)"
+           ProductCode="$(var.ProductCode)" UpgradeCode="D457BAC6-065A-4597-8585-3F81517AC503"
+           Scope="perMachine" InstallerVersion="500">
+    <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer TwinCAT Assistant is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="none" />
+
+    <Icon Id="AssistantIcon" SourceFile="$(var.SetupIcon)" />
+    <Property Id="ARPPRODUCTICON" Value="AssistantIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Auda29/twincat-assistant" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/Auda29/twincat-assistant" />
+    <Property Id="ASSISTANTPACKAGEVERSION" Value="$(var.PackageVersion)" />
+    <Property Id="INSTALLROOT" Secure="yes" />
+    <Property Id="HOSTID" Secure="yes" />
+    <Property Id="SAVEDINSTALLROOT" Secure="yes">
+      <RegistrySearch Id="FindInstallRoot" Root="HKLM" Key="SOFTWARE\Auda29\TwinCAT Assistant"
+                      Name="InstallRoot" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="SAVEDHOSTID" Secure="yes">
+      <RegistrySearch Id="FindHostId" Root="HKLM" Key="SOFTWARE\Auda29\TwinCAT Assistant"
+                      Name="HostId" Type="raw" Bitness="always64" />
+    </Property>
+    <!-- Reload the original selection before resolving directories on upgrade and repair. -->
+    <SetProperty Id="INSTALLROOT" Value="[SAVEDINSTALLROOT]" Before="CostFinalize" Condition="SAVEDINSTALLROOT" />
+    <SetProperty Id="HOSTID" Value="[SAVEDHOSTID]" Before="CostFinalize" Condition="SAVEDINSTALLROOT" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <!-- UI/property only. HostTransaction owns everything under this path. -->
+      <Directory Id="INSTALLROOT" Name="TwinCatAssistant" />
+    </StandardDirectory>
+    <StandardDirectory Id="CommonFiles64Folder">
+      <Directory Id="Auda29Directory" Name="Auda29">
+        <Directory Id="AssistantCommonDirectory" Name="TwinCAT Assistant">
+          <Directory Id="SetupDirectory" Name="Setup" />
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+
+    <ComponentGroup Id="SetupFiles" Directory="SetupDirectory">
+      <Component Id="InstallSelection">
+        <CreateFolder>
+          <PermissionEx Sddl="D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" />
+        </CreateFolder>
+        <RegistryValue Root="HKLM" Key="SOFTWARE\Auda29\TwinCAT Assistant"
+                       Name="InstallRoot" Type="string" Value="[INSTALLROOT]" KeyPath="yes" />
+      </Component>
+      <Component Id="HostSelection" Condition="HOSTID">
+        <RegistryValue Root="HKLM" Key="SOFTWARE\Auda29\TwinCAT Assistant"
+                       Name="HostId" Type="string" Value="[HOSTID]" KeyPath="yes" />
+      </Component>
+      <Component>
+        <File Id="MsiTransactionScript" Source="$(var.StagingDirectory)\Invoke-MsiTransaction.ps1" />
+      </Component>
+      <Files Include="$(var.StagingDirectory)\*">
+        <Exclude Files="$(var.StagingDirectory)\Invoke-MsiTransaction.ps1" />
+      </Files>
+    </ComponentGroup>
+    <Feature Id="AssistantSetup" Title="TwinCAT Assistant">
+      <ComponentGroupRef Id="SetupFiles" />
+    </Feature>
+
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLROOT" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <!-- WiX v5 uses WixQuietExec in the native 64-bit Util binary. The
+         selections travel through HKLM, so the command contains only MSI-owned paths. -->
+    <SetProperty Id="InstallHost" Sequence="execute" Before="InstallHost"
+                 Condition='NOT Installed AND NOT REINSTALL AND NOT REMOVE'
+                 Value='&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -File &quot;[#MsiTransactionScript]&quot; -Action Install -ReadMsiSelection' />
+    <SetProperty Id="UninstallHost" Sequence="execute" Before="UninstallHost"
+                 Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
+                 Value='&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -File &quot;[#MsiTransactionScript]&quot; -Action Uninstall -ReadMsiSelection' />
+    <CustomAction Id="InstallHost" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="UninstallHost" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="no" Return="check" />
+    <InstallExecuteSequence>
+      <Custom Action="InstallHost" Before="InstallFinalize" Condition='NOT Installed AND NOT REINSTALL AND NOT REMOVE' />
+      <Custom Action="UninstallHost" Before="RemoveRegistryValues" Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

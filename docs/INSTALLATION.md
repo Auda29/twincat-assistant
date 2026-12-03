@@ -1,7 +1,7 @@
 # Local development and operator setup
 
 For packaged installation, use the [Beta 15 release instructions](releases/native-v0.2.0-beta.15.md#installation-and-pinned-inputs).
-The commands below are for development checkouts, not prerequisites for using the EXE installer.
+The development commands below apply to source checkouts.
 
 Run the development commands at the repository root. Windows operator commands
 require the built native helper for safe JSON reads and Job Object ownership.
@@ -17,6 +17,30 @@ Close TcXaeShell before using **Deinstallieren** (**Uninstall**) in the setup wi
 Setup removes the managed installation and its IDE extension and preserves
 data under `%LOCALAPPDATA%\TwinCatAssistant`. See the
 [uninstall policy](CODE_SIGNING.md#system-changes-and-uninstall-instructions).
+
+## Windows Installer (MSI)
+
+Release builds also produce `TwinCAT-Assistant-<version>-<arch>.msi`. Close
+TcXaeShell, verify the release checksum and open the MSI to choose the managed
+installation directory. The default is `C:\Program Files\TwinCatAssistant`.
+The active Windows PowerShell policy must permit the installer scripts to run
+under Local System.
+
+For unattended installation, run `msiexec` from an elevated prompt and use the
+actual release filename. Omit `HOSTID` if exactly one supported host is present.
+
+~~~powershell
+msiexec.exe /i "TwinCAT-Assistant-<version>-x64.msi" /qn /norestart INSTALLROOT="D:\Applications\TwinCatAssistant" HOSTID="tcxaeshell:TcXaeShell\15.0" /l*v "C:\Logs\assistant-msi.log"
+~~~
+
+For subsequent MSI upgrades, the installer reuses the saved root and host
+selection. To remove an MSI installation, close TcXaeShell and select
+**TwinCAT Assistant → Uninstall** in Windows **Apps & Features**. An elevated
+prompt can also use `msiexec.exe /x "TwinCAT-Assistant-<version>-x64.msi" /qn /norestart`.
+Uninstall uses the same saved selection and preserves per-user data under
+`%LOCALAPPDATA%\TwinCatAssistant`.
+
+## Development setup
 
 Native chat builds require the locked root and `upstream` Node dependencies.
 `Build-Native.ps1` verifies and embeds the adapter against the pinned OpenChamber

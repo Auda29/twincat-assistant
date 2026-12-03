@@ -13,6 +13,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . "$PSScriptRoot/ReleaseSigningConfig.ps1"
 . "$PSScriptRoot/ReleaseTimestamp.ps1"
+. "$PSScriptRoot/ReleaseMsiSignature.ps1"
 
 function Find-SignTool {
     if ($config['SignToolPath']) {
@@ -43,6 +44,7 @@ function Invoke-SigningTool([string]$Tool, [string[]]$Arguments) {
 }
 
 function Read-EmbeddedSignature([string]$File) {
+    if ([IO.Path]::GetExtension($File) -ieq '.msi') { return ,(Read-MsiEmbeddedSignature $File) }
     if ([IO.Path]::GetExtension($File) -ieq '.ps1') {
         $source = [IO.File]::ReadAllText($File)
         $block = [regex]::Match($source, '(?m)^# SIG # Begin signature block\r?\n((?:# [A-Za-z0-9+/=]+\r?\n)+)# SIG # End signature block\s*\z')
@@ -157,8 +159,8 @@ if (!$result.enabled) { return $result }
 Add-Type -AssemblyName System.Security
 $files = @(foreach ($file in $Path) {
     $item = Get-Item -LiteralPath $file
-    if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Extension -notin @('.exe','.dll','.ps1')) {
-        throw "Expected a regular release PE or PowerShell script: $file"
+    if ($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Extension -notin @('.exe','.dll','.ps1','.msi')) {
+        throw "Expected a regular release PE, PowerShell script or MSI: $file"
     }
     $item.FullName
 })

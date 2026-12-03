@@ -35,10 +35,12 @@ authority, and the number of signed artifacts.
    and eliminates the Knowledge launcher compilation with `csc.exe`. The
    application manifest still covers the shipped Python runtime. Sign the locally built
    `TwinCatMcp.Engineering.Host.dll` before writing its local SHA-256 receipt and
-   Engineering input manifest. Sign the eight staged installer scripts before
-   creating the ZIP that the bootstrap embeds.
+   Engineering input manifest. Sign the staged installer scripts before
+   linking either installer format.
 
    - `Invoke-Installer.ps1`
+   - `Invoke-MsiTransaction.ps1`
+   - `MsiPayload.ps1`
    - `HostTransaction.ps1`
    - `Inspect-HostInterop.ps1`
    - `PackageContract.ps1`
@@ -53,10 +55,13 @@ authority, and the number of signed artifacts.
    `runtime/mcp/engineering/native/host` and `host/x86`. Both copies count toward
    the signed artifact total.
 
-3. **After linking.** Sign `TwinCAT-Assistant-<version>-x64-setup.exe` after
-   the compiler embeds the payload ZIP. Reopen the finished EXE to verify
-   the payload, PE metadata and required signatures. Generate `SHA256.txt`
-   from the final EXE and release provenance.
+3. **After linking.** Sign both `TwinCAT-Assistant-<version>-x64-setup.exe`
+   and `TwinCAT-Assistant-<version>-x64.msi`. The MSI verifier reads the embedded
+   Authenticode CMS from the OLE DigitalSignature stream and applies the same
+   signer, SHA-256 digest and RFC 3161 timestamp checks used for the EXE.
+   The release verifies the embedded payload and staged signatures by extracting
+   each format. It aggregates both results in release provenance and hashes the
+   final EXE, MSI and provenance in `SHA256.txt`.
 
 Authenticode changes the file bytes. Signing after a manifest or receipt
 has recorded a file invalidates its SHA-256 entry. The upstream Engineering ZIP
@@ -138,8 +143,8 @@ certificate profile. The metadata JSON supplied to the plugin contains
 
 ### SignPath Foundation on GitHub Actions
 
-Configure SignPath for the trusted GitHub workflow and for the exact PE and
-PowerShell artifact formats in the two passes. Provide a runner-side wrapper
+Configure SignPath for the trusted GitHub workflow and for the PE, MSI and
+PowerShell artifact formats. Provide a runner-side wrapper
 that submits each staged batch with the approved project, artifact configuration
 and signing policy. Pass GitHub run and commit information through the provider's
 trusted-build integration. Supply the API token and any required client
@@ -179,6 +184,10 @@ extracted scripts and the separate interop inspector under `AllSigned` and
 execution, before changing the launch option. Group Policy continues to
 take precedence over the process preference.
 
+The MSI uses the active Windows PowerShell execution policy in the SYSTEM
+context. Its non-interactive process requires a policy that permits its scripts
+and, under `AllSigned`, a publisher trusted in that context.
+
 [Windows PowerShell 5.1 execution policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-5.1)
 
 ## Code signing policy, privacy, and uninstall
@@ -193,8 +202,8 @@ take precedence over the process preference.
   maintainer, copyright holder, author, reviewer and release approver (with
   multi-factor authentication enabled on GitHub). External pull requests are
   reviewed before merge.
-- **Signing scope:** Only TwinCAT Assistant-owned PE binaries and installer
-  scripts listed in [Signing order and inventory](#signing-order-and-inventory)
+- **Signing scope:** TwinCAT Assistant-owned PE binaries, installer scripts
+  and the MSI listed in [Signing order and inventory](#signing-order-and-inventory)
   are signed. Bundled third-party runtimes and libraries (`node.exe`, CPython,
   `opencode.exe`, OpenChamber and the Microsoft-signed WebView2 SDK binaries)
   retain their upstream signatures and notices.
@@ -224,6 +233,13 @@ The installer writes to:
    extension cache on next start.
 3. Per-user runtime data, logs and settings under
    `%LOCALAPPDATA%\TwinCatAssistant`.
+4. For MSI installations, a protected setup directory under
+   `C:\Program Files\Common Files\Auda29\TwinCAT Assistant` and the saved install
+   selection under `HKLM\SOFTWARE\Auda29\TwinCAT Assistant`.
+
+For MSI installations, close TcXaeShell and uninstall **TwinCAT Assistant**
+from Windows **Apps & Features**. See [MSI installation](INSTALLATION.md#windows-installer-msi)
+for the equivalent unattended command.
 
 Close TcXaeShell and run the Setup Wizard that offers **Deinstallieren**.
 Select the managed installation directory and click **Deinstallieren**.

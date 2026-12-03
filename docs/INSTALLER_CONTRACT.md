@@ -1,9 +1,10 @@
 # Windows installer and integration contract
 
-The versioned executable is built on Windows from an absolute staging directory:
+Both Windows installer formats are built from the same absolute application staging directory.
 
 ```powershell
 .\scripts\Build-WindowsInstaller.ps1 -PackageDirectory C:\staging\application -OutputDirectory C:\staging\installer
+.\scripts\Build-WindowsMsiInstaller.ps1 -PackageDirectory C:\staging\application -OutputDirectory C:\staging\installer
 ```
 
 The package uses the schema in `a56eb368`: `{schemaVersion:1,version,
@@ -71,6 +72,44 @@ removes the owned extension and all installed versions, and updates the host
 marker even when the extension was already removed. It skips application
 package and .NET 8 runtime validation and preserves per-user data and policy
 state. See [uninstall instructions](CODE_SIGNING.md#system-changes-and-uninstall-instructions).
+
+## Windows Installer package
+
+The per-machine package is named `TwinCAT-Assistant-<version>-<arch>.msi`.
+The builder uses the WiX Toolset 5.0.2 SDK and locked UI and Util NuGet
+extensions with .NET SDK 8.0.425. Supply `-DotNetRoot` to select an SDK
+directory, or use `DOTNET_ROOT` or the `dotnet.exe` on `PATH`. No machine-wide
+WiX installation is required.
+
+The MSI stages the payload ZIP, installer scripts and setup metadata under
+`[CommonFiles64Folder]Auda29\TwinCAT Assistant\Setup`. Only SYSTEM and
+Administrators have access to that directory. The MSI stores `INSTALLROOT`
+and an explicitly selected `HOSTID` under `HKLM\SOFTWARE\Auda29\TwinCAT Assistant`.
+The default managed root is `[ProgramFiles64Folder]TwinCatAssistant`. The
+Windows Installer directory picker sets the managed root on a first install.
+The host transaction owns the managed application and TwinCAT extension trees.
+
+The native WiX Util custom action runs the PowerShell transaction as SYSTEM.
+It reads the selections from HKLM and passes them as PowerShell parameters.
+Install expands the ZIP into a private directory. Uninstall runs from the
+staged scripts before Windows Installer removes them. Removing an older MSI
+during a major upgrade skips host uninstall so the installed application
+remains available as the previous version. MSI repair restores the staged
+setup files and leaves the managed application and extension as installed.
+
+`ProductVersion` uses the numeric `FileVersion` from `native/IdeHost/Host.props`
+with the same numeric package-version fallback as the EXE. The full package
+version is in `ASSISTANTPACKAGEVERSION`. Windows Installer compares the first
+three numeric fields, so the major upgrade rule includes equal versions to
+support beta-to-beta changes in the fourth field. Use the intended beta
+upgrade order. For command-line use and uninstall, see
+[MSI installation](INSTALLATION.md#windows-installer-msi).
+
+`Test-WindowsMsiPayload.ps1` checks package tables, extracts an administrative
+image with `msiexec /a`, then verifies the manifest, PE metadata and optional
+signatures. `Test-InstallerMsi.ps1` builds a synthetic MSI and exercises the
+wrapper separately with fixture scripts. Live MSI installation, upgrade,
+repair, uninstall and host loading require acceptance on a separate machine.
 
 ## Packaged runtime selection
 

@@ -1,0 +1,12 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <OutputType>Package</OutputType>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode>true</RestoreLockedMode>
+    <DefineConstants>$(DefineConstants);ProductVersion=$(ProductVersion);ProductCode=$(ProductCode);PackageVersion=$(PackageVersion);StagingDirectory=$(StagingDirectory);SetupIcon=$(MSBuildThisFileDirectory)..\..\scripts\installer\assets\setup.ico;LicenseRtf=$(MSBuildThisFileDirectory)License.rtf</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="[5.0.2]" />
+    <PackageReference Include="WixToolset.Util.wixext" Version="[5.0.2]" />
+  </ItemGroup>
+</Project>

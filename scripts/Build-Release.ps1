@@ -50,6 +50,7 @@ try {
  Step 'native chat startup' { node scripts/test-native-chat-startup.mjs }
  Step 'installer recovery and data preservation' { & powershell.exe -NoProfile -File scripts/Test-InstallerFixture.ps1 }
  Step 'installer wizard' { & powershell.exe -NoProfile -STA -File scripts/Test-InstallerWizard.ps1 }
+ Step 'MSI installer regression' { & powershell.exe -NoProfile -File scripts/Test-InstallerMsi.ps1 -DotNetRoot $DotNetRoot }
  $engineering=Join-Path $BuildDirectory 'release-engineering'
  Step 'Engineering source' { git clone https://github.com/Auda29/twincat-mcp-mono.git $engineering }
  Step 'Engineering pin' { git -C $engineering checkout --detach $engineeringLock.revision }
@@ -82,15 +83,20 @@ try {
  $app=Join-Path $BuildDirectory 'release-application'
  Step 'application package' { node scripts/build-application-package.mjs $app $inputRoot }
  Step 'packaged runtime and both MCPs' { node scripts/test-built-application.mjs $app }
- Step 'installer' { & scripts/Build-WindowsInstaller.ps1 @signingOptions -PackageDirectory $app -OutputDirectory $output }
- $exe=Get-ChildItem -LiteralPath $output -Filter '*.exe'|Select-Object -First 1
+ Step 'EXE installer' { & scripts/Build-WindowsInstaller.ps1 @signingOptions -PackageDirectory $app -OutputDirectory $output }
+ Step 'MSI installer' { & scripts/Build-WindowsMsiInstaller.ps1 @signingOptions -PackageDirectory $app -OutputDirectory $output -DotNetRoot $DotNetRoot }
+ $exe=Join-Path $output "TwinCAT-Assistant-$version-x64-setup.exe"
+ $msi=Join-Path $output "TwinCAT-Assistant-$version-x64.msi"
  $signatureReport = [IO.Path]::GetTempFileName()
+ $payloadSignatures = @()
  try {
-  $verifyArguments = @('-InstallerPath',$exe.FullName,'-SignatureReportPath',$signatureReport)
+  $verifyArguments = @('-SignatureReportPath',$signatureReport)
   if ($nativeSigning.enabled) { $verifyArguments += '-RequireSigned' }
-  if ($signingOptions.SigningConfig) { $verifyArguments += @('-SigningConfig',$signingOptions.SigningConfig) }
-  Step 'actual EXE extraction' { & powershell.exe -NoProfile -NonInteractive -File scripts/Test-WindowsInstallerPayload.ps1 @verifyArguments }
-  $payloadSignatures = Get-Content -LiteralPath $signatureReport -Raw | ConvertFrom-Json
+  if ($signingOptions.ContainsKey('SigningConfig')) { $verifyArguments += @('-SigningConfig',$signingOptions.SigningConfig) }
+  Step 'actual EXE extraction' { & powershell.exe -NoProfile -NonInteractive -File scripts/Test-WindowsInstallerPayload.ps1 -InstallerPath $exe @verifyArguments }
+  $payloadSignatures += Get-Content -LiteralPath $signatureReport -Raw | ConvertFrom-Json
+  Step 'MSI administrative extraction' { & powershell.exe -NoProfile -NonInteractive -File scripts/Test-WindowsMsiPayload.ps1 -InstallerPath $msi @verifyArguments }
+  $payloadSignatures += Get-Content -LiteralPath $signatureReport -Raw | ConvertFrom-Json
  } finally { Remove-Item -LiteralPath $signatureReport -Force }
  $signing = @{
   enabled=$nativeSigning.enabled;mode=$nativeSigning.mode
@@ -107,6 +113,6 @@ try {
  $provenance=Join-Path $output 'BUILD_PROVENANCE.json'
  $taskBuildKind=if($env:GITHUB_RUN_ID){'trusted-windows-source-build'}else{'local-windows-source-build'}
  @{version=$version;sourceCommit=$source;runId=$env:GITHUB_RUN_ID;buildKind=$taskBuildKind;checks=@($taskCompletedSteps);manifestSha256=(Get-FileHash (Join-Path $app 'application-manifest.json')).Hash.ToLowerInvariant();realHostInstallation=$false;realProviderLogin=$false;signing=$signing}|ConvertTo-Json -Depth 4|Set-Content -LiteralPath $provenance -Encoding UTF8
- @($exe.FullName,$provenance)|ForEach-Object{(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant()+'  '+[IO.Path]::GetFileName($_)}|Set-Content (Join-Path $output 'SHA256.txt') -Encoding ASCII
+ @($provenance,$exe,$msi)|ForEach-Object{(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant()+'  '+[IO.Path]::GetFileName($_)}|Set-Content (Join-Path $output 'SHA256.txt') -Encoding ASCII
  Write-Host "Release candidate: $output"
 }finally{$env:DOTNET_ROOT=$previousDotNetRoot;Pop-Location}
