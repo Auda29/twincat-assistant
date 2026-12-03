@@ -182,7 +182,10 @@ Build prerequisites and test commands are documented in the
 source checkouts stay outside tracked files.
 
 Reused components retain their upstream licenses and copyright notices.
-This repository does not yet specify a project license.
+TwinCAT Assistant is licensed under the [MIT License](LICENSE). See the
+[code signing, privacy and uninstall policy](docs/CODE_SIGNING.md#code-signing-policy-privacy-and-uninstall)
+for signing status, system changes, external provider privacy boundaries and
+removal steps.
 
 TwinCAT Assistant is an independent project and is not an official Beckhoff
 product.

@@ -178,3 +178,59 @@ execution, before changing the launch option. Group Policy continues to
 take precedence over the process preference.
 
 [Windows PowerShell 5.1 execution policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-5.1)
+
+## Code signing policy, privacy, and uninstall
+
+### Signing status and team roles
+
+- **Current status:** Published Beta 14 installers are currently unsigned.
+  Signed releases will only be published after an approved Authenticode
+  signing provider is configured and verified end-to-end.
+- **Maintainer and signing roles:** Niklas Wecker (`@Auda29`) is the project
+  maintainer, copyright holder, author, reviewer and release approver (with
+  multi-factor authentication enabled on GitHub). External pull requests are
+  reviewed before merge.
+- **Signing scope:** Only TwinCAT Assistant-owned PE binaries and installer
+  scripts listed in [Signing order and boundaries](#signing-order-and-boundaries)
+  are signed. Bundled third-party runtimes and libraries (`node.exe`, CPython,
+  `opencode.exe`, OpenChamber and the Microsoft-signed WebView2 SDK binaries)
+  retain their upstream signatures and notices.
+
+### Privacy and external services
+
+- **No telemetry:** TwinCAT Assistant collects no analytics or telemetry.
+- **Local tools:** Saved-project analysis, Knowledge search and IDE reads run
+  locally against your project files, local InfoSys corpus and local TwinCAT
+  XAE session.
+- **Configured model providers:** When you connect an external AI model
+  provider (such as OpenAI, Anthropic or Google) and confirm source-code
+  disclosure, chat prompts, attached snapshots and tool outputs included in
+  the conversation are sent to that provider under the provider's own privacy
+  policy and terms.
+
+### System changes and uninstall instructions
+
+The installer writes to:
+
+1. The chosen managed application directory (default:
+   `C:\Program Files\TwinCatAssistant`), including `.assistant-install-root`,
+   `state.json` and versioned `versions\<version>\` payloads.
+2. The TwinCAT XAE Shell x86 extension directory
+   (`C:\Program Files (x86)\Beckhoff\TcXaeShell\Common7\IDE\Extensions\TwinCatAssistant.Native.X86`)
+   and updates `extensions.configurationchanged` so TcXaeShell refreshes its
+   extension cache on next start.
+3. Per-user runtime data, logs and settings under
+   `%LOCALAPPDATA%\TwinCatAssistant`.
+
+To completely uninstall TwinCAT Assistant:
+
+1. Close all running `TcXaeShell.exe` instances.
+2. From an elevated Administrator prompt, remove the TcXaeShell extension
+   folder `C:\Program Files (x86)\Beckhoff\TcXaeShell\Common7\IDE\Extensions\TwinCatAssistant.Native.X86`
+   and update the modification timestamp of
+   `C:\Program Files (x86)\Beckhoff\TcXaeShell\Common7\IDE\Extensions\extensions.configurationchanged`
+   (for example: `(Get-Item '...\extensions.configurationchanged').LastWriteTimeUtc = [DateTime]::UtcNow`).
+3. Remove the managed application directory (`C:\Program Files\TwinCatAssistant`).
+4. Optionally remove user state, chats and installer logs by deleting
+   `%LOCALAPPDATA%\TwinCatAssistant`.
+
