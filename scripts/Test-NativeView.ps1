@@ -324,7 +324,7 @@ try {
     $taskLanguage = $taskAssembly.GetType('TwinCatAssistant.Native.HostText').GetMethod('SetLanguage',[Reflection.BindingFlags]'Static,NonPublic,Public')
     $taskLanguage.Invoke($null,@('en'))
     Assert-View ([Windows.Automation.AutomationProperties]::GetName($taskAttachRow) -eq 'Attach active block as snapshot' -and
-        [Windows.Automation.AutomationProperties]::GetHelpText($taskAttachRow) -eq 'Queues the current version for the next message. It reaches the model when you send.') 'existing overflow row translates its name and help text'
+        [Windows.Automation.AutomationProperties]::GetHelpText($taskAttachRow) -eq 'Queues the active object snapshot for the next message. If it exceeds the attachment limit, queues a reference to the saved object.') 'existing overflow row translates its name and help text'
     $taskLanguage.Invoke($null,@('de'))
     (Get-ViewField '_menuPopup').IsOpen = $false
     (Get-ViewField '_diagnostics').Visibility = [Windows.Visibility]::Visible

@@ -169,7 +169,11 @@ namespace TwinCatAssistant.Native
                 if (!JustClosed(_previewClosedAt)) _previewPopup.IsOpen = !_previewPopup.IsOpen && _chatActive != null;
             };
             _previewPopup.Closed += (sender, args) => _previewClosedAt = DateTime.UtcNow;
-            _menuPopup.Closed += (sender, args) => _menuClosedAt = DateTime.UtcNow;
+            _menuPopup.Closed += (sender, args) =>
+            {
+                _menuClosedAt = DateTime.UtcNow;
+                _snapshotMenuRow = default;
+            };
             _statusChip.Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { _statusDot, _statusText } };
             _historyButton = IconButton("history", HostText.Get("H008"), OpenHistoryAsync);
             _newChatButton = IconButton("plus", HostText.Get("H009"), NewProjectChatAsync);
@@ -383,6 +387,8 @@ namespace TwinCatAssistant.Native
                         _viewHold.Start();
                     }
 
+                    if (_menuPopup.IsOpen)
+                        RefreshSnapshotMenuRow();
                     return;
                 }
 

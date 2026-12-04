@@ -73,9 +73,11 @@ OpenChamber defaults to German unless a language preference already exists.
 4. Click the object pill to preview Structured Text locally. The compact header
    shows the object, project and change status beside History, New chat and
    More actions. Choose **Attach active block as snapshot** under **More actions**
-   to stage the current snapshot as a visible composer
-   reference. Its text includes identity, revision, provenance and the warning
-   that the exact unsaved editor buffer is not verified. **Attaching** means
+   to queue the active object snapshot for the next message as a visible
+   composer reference. The snapshot includes identity, revision and provenance.
+   The exact unsaved editor buffer is unverified. If the snapshot exceeds the
+   attachment limit, the host queues an identity reference. Engineering MCP
+   reads the saved object from disk when the tool is called. **Attaching** means
    staging is pending, **Queued** confirms a staged revision, and
    **Attach snapshot again** is available for a submitted revision.
    **Update attached snapshot** indicates a changed source revision.

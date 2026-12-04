@@ -4,7 +4,7 @@
   <data name="OpenProjectAndAttachSnapshot" xml:space="preserve"><value>Projektchat öffnen und Snapshot anhängen</value></data>
   <data name="RefreshAttachedSnapshot" xml:space="preserve"><value>Angehängten Snapshot aktualisieren</value></data>
   <data name="AttachSnapshotAgain" xml:space="preserve"><value>Snapshot erneut anhängen</value></data>
-  <data name="AttachSnapshotDetail" xml:space="preserve"><value>Merkt den aktuellen Stand für die nächste Nachricht vor. Erst beim Absenden wird er an das Modell übertragen.</value></data>
+  <data name="AttachSnapshotDetail" xml:space="preserve"><value>Merkt den Snapshot des aktiven Bausteins für die nächste Nachricht vor. Überschreitet er das Anhanglimit, wird eine Referenz auf den gespeicherten Baustein vorgemerkt.</value></data>
   <data name="AttachSnapshotNeedsObject" xml:space="preserve"><value>Öffne einen ST-Baustein, um ihn anzuhängen.</value></data>
   <data name="H000" xml:space="preserve"><value>Anhängen</value><comment>native/IdeHost/ChatIntegration.cs:352</comment></data>
   <data name="H001" xml:space="preserve"><value>Wird angehängt</value><comment>native/IdeHost/ChatIntegration.cs:352</comment></data>

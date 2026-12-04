@@ -297,6 +297,58 @@ try {
         (Field '_browser').Visibility -eq [Windows.Visibility]::Visible -and
         (Field '_splash').Visibility -eq [Windows.Visibility]::Collapsed) 'hidden WebView initializes and authenticates, then reveals chat and bar together'
     Assert-Integration (Snapshot-MenuState).Item4 'opening a POU creates and binds its project chat automatically'
+    # Drive native selection readback synchronously on the dispatcher while the
+    # real popup is open. The browser composer is left untouched.
+    $taskLiveSelection = Field '_chatSelection'
+    $taskLiveSnapshot = Field '_chatActive'
+    $taskPreviousChips = $taskLiveSelection.attachments
+    $taskPreviousAttachmentState = $taskLiveSelection.attachmentState
+    $taskLivePopup = Field '_menuPopup'
+    $taskRenderBinding = $taskControl.GetType().GetMethod('RenderChatBinding',$taskFlags)
+    $taskMenuClick = [Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent)
+    $taskLiveChip = New-Object TwinCatAssistant.Native.ChatAttachment
+    $taskLiveChip.reference = [TwinCatAssistant.Native.ChatContextPolicy]::ReferenceId($taskLiveSnapshot)
+    $taskLiveChip.revision = [TwinCatAssistant.Native.ChatContextPolicy]::Revision($taskLiveSnapshot)
+    $taskMenuIcon = $taskAssembly.GetType('TwinCatAssistant.Native.AssistantTheme').GetMethod('Icon')
+    try {
+        $taskLiveSelection.attachments = @($taskLiveChip)
+        $taskLiveSelection.attachmentState = 'staging'
+        (Field '_moreButton').RaiseEvent($taskMenuClick)
+        $taskLiveRow = (Field '_menuItems').Children[4]
+        $taskLiveIcon = $taskLiveRow.Content.Children[0]
+        $taskLiveTitle = $taskLiveRow.Content.Children[1].Children[0]
+        $taskLiveDetail = $taskLiveRow.Content.Children[1].Children[1]
+        Assert-Integration ($taskLivePopup.IsOpen -and -not $taskLiveRow.IsEnabled -and
+            $taskLiveTitle.Text -like 'Wird angeh*ngt' -and $taskLiveDetail.Visibility -eq [Windows.Visibility]::Collapsed -and
+            $taskLiveIcon.Data.ToString() -eq $taskMenuIcon.Invoke($null,@('attach')).ToString() -and
+            [Windows.Automation.AutomationProperties]::GetName($taskLiveRow) -eq $taskLiveTitle.Text -and
+            [Windows.Automation.AutomationProperties]::GetHelpText($taskLiveRow) -eq '') 'open overflow shows the busy snapshot action'
+
+        $taskLiveSelection.attachmentState = 'staged'
+        $taskRenderBinding.Invoke($taskControl,@())
+        Assert-Integration ($taskLivePopup.IsOpen -and [object]::ReferenceEquals($taskLiveRow,(Field '_menuItems').Children[4]) -and
+            -not $taskLiveRow.IsEnabled -and $taskLiveTitle.Text -eq 'Vorgemerkt' -and
+            $taskLiveDetail.Visibility -eq [Windows.Visibility]::Visible -and $taskLiveDetail.Text -like '*FB_Motor*vorgemerkt*' -and
+            $taskLiveIcon.Data.ToString() -eq $taskMenuIcon.Invoke($null,@('check')).ToString() -and
+            [Windows.Automation.AutomationProperties]::GetName($taskLiveRow) -eq $taskLiveTitle.Text -and
+            [Windows.Automation.AutomationProperties]::GetHelpText($taskLiveRow) -eq $taskLiveDetail.Text) 'open overflow updates the existing busy row to queued'
+
+        $taskLiveSelection.attachments = $taskPreviousChips
+        $taskLiveSelection.attachmentState = $taskPreviousAttachmentState
+        $taskRenderBinding.Invoke($taskControl,@())
+        Assert-Integration ($taskLivePopup.IsOpen -and $taskLiveRow.IsEnabled) 'open overflow enables attachment after removal'
+        Set-Field '_chatActive' $null
+        $taskRenderBinding.Invoke($taskControl,@())
+        Assert-Integration ($taskLivePopup.IsOpen -and [object]::ReferenceEquals($taskLiveRow,(Field '_menuItems').Children[4]) -and
+            -not $taskLiveRow.IsEnabled -and $taskLiveDetail.Text -like '*ffne einen ST-Baustein*' -and
+            [Windows.Automation.AutomationProperties]::GetHelpText($taskLiveRow) -eq $taskLiveDetail.Text) 'open overflow disables the existing attach row when the object becomes unavailable'
+    } finally {
+        $taskLivePopup.IsOpen = $false
+        Set-Field '_chatActive' $taskLiveSnapshot
+        $taskLiveSelection.attachments = $taskPreviousChips
+        $taskLiveSelection.attachmentState = $taskPreviousAttachmentState
+        $taskRenderBinding.Invoke($taskControl,@())
+    }
     if ((JS '!!window.__twinCatSource') -eq 'true') {
         $taskDirty = [Activator]::CreateInstance($taskAssembly.GetType('TwinCatAssistant.Native.DirtyAssessment'))
         $global:taskIntegrationSnapshot.Dirty = $taskDirty

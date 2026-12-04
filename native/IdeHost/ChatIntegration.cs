@@ -6,6 +6,7 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shapes;
@@ -59,6 +60,8 @@ namespace TwinCatAssistant.Native
         private readonly HashSet<string> _consentAttempted = new HashSet<string>(StringComparer.Ordinal);
         private string _noticeText, _noticeTone, _noticeActionLabel;
         private Action _noticeAction;
+        private (Button button, ShapePath icon, TextBlock title, TextBlock detail) _snapshotMenuRow;
+        private string _snapshotMenuIcon;
 
         private void InitializeChatIntegration(string credentialDirectory)
         {
@@ -446,6 +449,9 @@ namespace TwinCatAssistant.Native
                     LayoutSidebar();
                 }
 
+                if (_menuPopup.IsOpen)
+                    RefreshSnapshotMenuRow();
+
                 if (_moreButton == null || _disposed || _holdingView)
                     return;
                 RenderKnowledge();
@@ -642,6 +648,7 @@ namespace TwinCatAssistant.Native
                     return;
                 }
 
+                _snapshotMenuRow = default;
                 _menuItems.Children.Clear();
                 var ready = _chatAdapterReady && _chatSelection?.authenticated == true && !_chatActionPending;
                 // Chat: actions and the one disclosure preference.
@@ -651,7 +658,9 @@ namespace TwinCatAssistant.Native
                 MenuRow("copy", HostText.Get("H101"), HostText.Get("H102"), exportReady, () => ExportThreadAsync(false));
                 MenuRow("download", HostText.Get("H103"), HostText.Get("H104"), exportReady, () => ExportThreadAsync(true));
                 var snapshot = SnapshotMenuState();
-                MenuRow(snapshot.icon, snapshot.label, snapshot.detail, snapshot.enabled, AttachClickAsync);
+                _snapshotMenuRow = MenuRow(snapshot.icon, snapshot.label, snapshot.detail ?? "", snapshot.enabled, AttachClickAsync, closeOnClick: false);
+                _snapshotMenuIcon = snapshot.icon;
+                _snapshotMenuRow.detail.Visibility = snapshot.detail == null ? Visibility.Collapsed : Visibility.Visible;
                 MenuRow("attach", HostText.Get("H105"), HostText.Get("H106"), true, ToggleAutoAttachAsync, MenuSwitch(_chatPreferences.AutoAttach));
                 MenuRow("debug", HostText.Get("AutoDebugLabel"), HostText.Get("AutoDebugDetail"), true, ToggleAutoDebugAsync, MenuSwitch(_chatPreferences.AutoDebug));
                 // Model providers: a single choice among the connected ones.
@@ -735,7 +744,9 @@ namespace TwinCatAssistant.Native
 
         // Menu row: icon (or radio), label with an optional muted detail line,
         // and an optional trailing switch or status. Labels wrap, never clip.
-        private void MenuRow(string icon, string label, string detail, bool enabled, Func<Task> action, UIElement trailing = null, UIElement leading = null)
+        private (Button button, ShapePath icon, TextBlock title, TextBlock detail) MenuRow(
+            string icon, string label, string detail, bool enabled, Func<Task> action,
+            UIElement trailing = null, UIElement leading = null, bool closeOnClick = true)
         {
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
@@ -753,9 +764,10 @@ namespace TwinCatAssistant.Native
             var title = new TextBlock { Text = label, FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
             title.SetResourceReference(TextBlock.ForegroundProperty, "Tc.Foreground");
             text.Children.Add(title);
+            TextBlock sub = null;
             if (detail != null)
             {
-                var sub = new TextBlock { Text = detail, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 0) };
+                sub = new TextBlock { Text = detail, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 0) };
                 sub.SetResourceReference(TextBlock.ForegroundProperty, "Tc.Muted");
                 text.Children.Add(sub);
             }
@@ -768,13 +780,39 @@ namespace TwinCatAssistant.Native
                 Grid.SetColumn(trail, 2);
                 grid.Children.Add(trail);
             }
-            var row = AsyncButton(null, async () => { _menuPopup.IsOpen = false; await action(); });
+            var row = AsyncButton(null, async () => { if (closeOnClick) _menuPopup.IsOpen = false; await action(); });
             row.SetResourceReference(StyleProperty, "Tc.MenuRow");
             row.Content = grid;
             row.IsEnabled = enabled;
-            System.Windows.Automation.AutomationProperties.SetName(row, label);
-            if (detail != null) System.Windows.Automation.AutomationProperties.SetHelpText(row, detail);
+            AutomationProperties.SetName(row, label);
+            if (detail != null) AutomationProperties.SetHelpText(row, detail);
             _menuItems.Children.Add(row);
+            return (row, leading as ShapePath, title, sub);
+        }
+
+        private void RefreshSnapshotMenuRow()
+        {
+            var (button, icon, title, detail) = _snapshotMenuRow;
+            if (button == null) return;
+            var snapshot = SnapshotMenuState();
+            if (_snapshotMenuIcon != snapshot.icon)
+            {
+                icon.Data = AssistantTheme.Icon(snapshot.icon);
+                _snapshotMenuIcon = snapshot.icon;
+            }
+            if (title.Text != snapshot.label)
+            {
+                title.Text = snapshot.label;
+                AutomationProperties.SetName(button, snapshot.label);
+            }
+            var detailText = snapshot.detail ?? "";
+            if (detail.Text != detailText)
+            {
+                detail.Text = detailText;
+                AutomationProperties.SetHelpText(button, detailText);
+            }
+            detail.Visibility = snapshot.detail == null ? Visibility.Collapsed : Visibility.Visible;
+            button.IsEnabled = snapshot.enabled;
         }
 
         private void MenuSeparator()
@@ -1200,7 +1238,12 @@ namespace TwinCatAssistant.Native
         private async Task AttachClickAsync()
         {
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-            if (!SnapshotMenuState().enabled) return;
+            if (!SnapshotMenuState().enabled)
+            {
+                RenderChatBinding();
+                return;
+            }
+            _menuPopup.IsOpen = false;
             if (!HasCurrentChatBinding())
             {
                 if (_chatSelection?.IsSelected != true || (_mcpEnabled && !SameDirectory(_chatSelection.directory, _projectWorkspace))) { await NewChatAsync(false); }

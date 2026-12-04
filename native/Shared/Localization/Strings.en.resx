@@ -4,7 +4,7 @@
   <data name="OpenProjectAndAttachSnapshot" xml:space="preserve"><value>Open project chat and attach snapshot</value></data>
   <data name="RefreshAttachedSnapshot" xml:space="preserve"><value>Update attached snapshot</value></data>
   <data name="AttachSnapshotAgain" xml:space="preserve"><value>Attach snapshot again</value></data>
-  <data name="AttachSnapshotDetail" xml:space="preserve"><value>Queues the current version for the next message. It reaches the model when you send.</value></data>
+  <data name="AttachSnapshotDetail" xml:space="preserve"><value>Queues the active object snapshot for the next message. If it exceeds the attachment limit, queues a reference to the saved object.</value></data>
   <data name="AttachSnapshotNeedsObject" xml:space="preserve"><value>Open an ST object to attach it.</value></data>
   <data name="H000" xml:space="preserve"><value>Attach</value><comment>native/IdeHost/ChatIntegration.cs:352</comment></data>
   <data name="H001" xml:space="preserve"><value>Attaching</value><comment>native/IdeHost/ChatIntegration.cs:352</comment></data>
