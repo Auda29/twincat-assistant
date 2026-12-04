@@ -10,14 +10,16 @@ namespace TwinCatAssistant.Native
     internal sealed class SourceBatchItem
     {
         internal readonly string Target, Op, Section, Source, Revision, BeforeText, ProposedText, Baseline;
+        internal readonly string PreviewId, ProposedDigest;
         internal readonly IReadOnlyDictionary<string, object> Creation;
         internal readonly int? ParentBatchIndex;
 
-        internal SourceBatchItem(string target, string section, string source, string revision, string before,
-            string proposed, string baseline)
+        internal SourceBatchItem(string previewId, string target, string section, string source, string revision,
+            string before, string proposed, string baseline, string proposedDigest)
         {
             Op = "edit"; Target = target; Section = section; Source = source; Revision = revision;
             BeforeText = before; ProposedText = proposed; Baseline = baseline;
+            PreviewId = previewId; ProposedDigest = proposedDigest;
         }
 
         internal SourceBatchItem(string target, Dictionary<string, object> creation, string baseline, int? parentBatchIndex)
@@ -33,6 +35,31 @@ namespace TwinCatAssistant.Native
         private const int ReviewLimit = 1024 * 1024;
         internal const int SourceTextLimit = 65536;
         internal const string AutomationSource = "automationInterface", LiveBufferSource = "liveBuffer";
+        private static readonly HashSet<string> ElementaryTypes = Words(
+            @"BIT BOOL BYTE WORD DWORD LWORD SINT USINT INT UINT DINT UDINT LINT ULINT REAL LREAL
+              STRING WSTRING TIME LTIME DATE DATE_AND_TIME DT TIME_OF_DAY TOD PVOID UXINT XINT XWORD
+              LDATE LDATE_AND_TIME LDT LTIME_OF_DAY LTOD");
+        // Keep the IEC and TwinCAT keywords in sync with AutomationSourceCreation.
+        private static readonly HashSet<string> Keywords = Words(
+            @"ABS ABSTRACT ACOS ACTION ADD ADR AND AND_THEN ANDN ANY ANY_BIT ANY_DATE ANY_DERIVED ANY_ELEMENTARY ANY_INT
+              ANY_MAGNITUDE ANY_NUM ANY_REAL ANY_SIGNED ANY_STRING ANY_UNSIGNED ARRAY ASIN AT ATAN BITADR BY
+              CAL CALC CALCN CASE CLASS CONFIGURATION CONSTANT CONTINUE COS CYCLE DELETE DIV DO ELSE ELSIF
+              END_ACTION END_CASE END_CLASS END_CONFIGURATION END_FOR END_FUNCTION END_FUNCTION_BLOCK
+              END_IF END_INTERFACE END_METHOD END_NAMESPACE END_PROGRAM END_PROPERTY END_REPEAT END_RESOURCE
+              END_STEP END_STRUCT END_TRANSITION END_TYPE END_UNION END_VAR END_WHILE EQ EXIT EXP EXPT
+              EXTENDS FALSE FINAL FOR FUNCTION FUNCTION_BLOCK GE GT IF IMPLEMENTS INDEXOF INITIAL_STEP
+              INTERFACE INTERNAL JMP JMPC JMPCN LD LDN LE LN LOG LT MAX METHOD MIN MOD MOVE MUL MUX NAMESPACE
+              NE NEW NON_RETAIN NOT NULL OF ON OR OR_ELSE ORN OVERRIDE PARAMS PERSISTENT POINTER PRIVATE PROGRAM
+              PROPERTY PROTECTED PUBLIC R READ_ONLY READ_WRITE REFERENCE REPEAT RESOURCE RET RETAIN RETC
+              RETCN RETURN ROL ROR S SEL SHL SHR SIN SIZEOF SQRT ST STEP STN STRUCT SUB SUPER TAN TASK
+              THEN THIS TO TRANSITION TRUE TRUNC TYPE UNION UNTIL VAR VAR_ACCESS VAR_CONFIG VAR_EXTERNAL
+              VAR_GLOBAL VAR_INST VAR_IN_OUT VAR_INPUT VAR_OUTPUT VAR_STAT VAR_TEMP WHILE WITH XOR XORN
+              __CATCH __DELETE __ENDTRY __FINALLY __ISVALIDREF __NEW __QUERYINTERFACE __QUERYPOINTER __TRY __UXINT __XINT __XWORD");
+
+        private static HashSet<string> Words(string values)
+        {
+            return new HashSet<string>(values.Split((char[])null, StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
+        }
 
         private static JavaScriptSerializer ReviewJson()
         {
@@ -90,7 +117,7 @@ namespace TwinCatAssistant.Native
                         || !EngineeringAction.IsDigest(revision) || !Equals(revision, spec["projectRevision"])
                         || before == null || after == null || before.IndexOf('\0') >= 0 || after.IndexOf('\0') >= 0) return null;
 
-                    items[index] = new SourceBatchItem(objectId, section, source, revision, before, after, baseline);
+                    items[index] = new SourceBatchItem(previewId, objectId, section, source, revision, before, after, baseline, proposed);
                     canonical[index] = new { index, op, previewId, objectId, section, source, baselineDigest = baseline,
                         proposedDigest = proposed, projectRevision = revision, beforeText = before, proposedText = after };
                 }
@@ -137,13 +164,24 @@ namespace TwinCatAssistant.Native
             return status == "conflict" || status == "refused" || status == "unsupported";
         }
 
-        internal static int VerifyBatchReceipt(Guid id, IReadOnlyList<SourceBatchItem> items, string status, object result)
+        internal static int VerifyBatchReceipt(Guid id, IReadOnlyList<SourceBatchItem> items, Dictionary<string, object> envelope)
         {
+            var status = EditorText(envelope, "status", 32);
             var success = status == "succeeded";
             if (!success && !IsDefiniteBatchFailure(status)) throw new InvalidOperationException("Unknown source batch outcome.");
-            // Some refusals, such as an expiry before execution, have no receipt.
-            if (!success && result == null) return 0;
+            envelope.TryGetValue("result", out var result);
+            // MCP rejects build evidence on source responses.
+            if (envelope.ContainsKey("buildOperationId")
+                || (envelope.TryGetValue("provenance", out var provenance) && provenance is Dictionary<string, object> observed
+                    && observed.ContainsKey("buildOperationId"))
+                || (envelope.TryGetValue("output", out var output) && output != null)
+                || (envelope.TryGetValue("diagnostics", out var diagnostics)
+                    && (!(diagnostics is object[] entries) || entries.Length != 0)))
+                throw new InvalidOperationException("Unexpected build evidence in source batch response.");
+            // The provider checks expiry again after approval and before execution.
+            if (result == null && status == "refused" && EditorText(envelope, "error", 64) == "approval_expired") return 0;
             if (!(result is Dictionary<string, object> receipt)
+                || receipt.ContainsKey("buildOperationId")
                 || EditorText(receipt, "batchOperationId", 36) != id.ToString("D")
                 || !receipt.TryGetValue("totalCount", out var total) || !Equals(total, items.Count)
                 || !receipt.TryGetValue("appliedCount", out var count) || !(count is int applied)
@@ -152,13 +190,53 @@ namespace TwinCatAssistant.Native
                 || !receipt.TryGetValue("results", out var results) || !(results is object[] rows) || rows.Length != items.Count)
                 throw new InvalidOperationException("Unverified source batch receipt.");
 
+            var journals = new HashSet<string>(StringComparer.Ordinal);
+            var xmlPostImages = new Dictionary<string, string>(StringComparer.Ordinal);
             for (var index = 0; index < rows.Length; index++)
             {
+                var item = items[index];
                 var expectedStatus = index < applied ? "succeeded" : index == applied ? status : "skipped";
                 if (!(rows[index] is Dictionary<string, object> row)
                     || !row.TryGetValue("index", out var reportedIndex) || !Equals(reportedIndex, index)
-                    || EditorText(row, "op", 6) != items[index].Op || EditorText(row, "status", 32) != expectedStatus)
+                    || EditorText(row, "op", 6) != item.Op || EditorText(row, "status", 32) != expectedStatus)
                     throw new InvalidOperationException("Unverified source batch item receipt.");
+
+                row.TryGetValue("journalOperationId", out var journal);
+                if (journal != null && (!EditorUuid(journal as string) || !journals.Add((string)journal)))
+                    throw new InvalidOperationException("Invalid or duplicate source batch journal.");
+
+                if (item.Op == "create")
+                {
+                    if (EditorText(row, "targetPath", 512) != item.Target || !Equals(EditorText(row, "kind", 16), item.Creation["kind"]))
+                        throw new InvalidOperationException("Unverified source batch creation receipt.");
+                    continue;
+                }
+
+                var baseline = EditorText(row, "baselineDigest", 64);
+                var proposed = EditorText(row, "proposedDigest", 64);
+                if (EditorText(row, "previewId", 36) != item.PreviewId
+                    || (row.TryGetValue("objectId", out var objectId) && !Equals(objectId, item.Target))
+                    || (row.TryGetValue("source", out var source) && !Equals(source, item.Source))
+                    || (row.TryGetValue("section", out var section) && !Equals(section, item.Section))
+                    || (row.ContainsKey("baselineDigest") && !EngineeringAction.IsDigest(baseline))
+                    || (row.ContainsKey("proposedDigest") && !EngineeringAction.IsDigest(proposed)))
+                    throw new InvalidOperationException("Unverified source batch edit receipt.");
+                if (expectedStatus != "succeeded") continue;
+                if (journal == null || baseline == null || proposed == null)
+                    throw new InvalidOperationException("Missing source batch edit evidence.");
+
+                // MCP uses receipt object IDs to chain whole-buffer hashes for XML edits.
+                string file = null, predecessor = null;
+                if (item.Source == LiveBufferSource)
+                {
+                    if (source == null || objectId == null)
+                        throw new InvalidOperationException("Missing live buffer receipt identity.");
+                    file = item.Target.Split('|')[0].ToLowerInvariant();
+                    xmlPostImages.TryGetValue(file, out predecessor);
+                }
+                if (baseline != (predecessor ?? item.Baseline) || (predecessor == null && proposed != item.ProposedDigest))
+                    throw new InvalidOperationException("Source batch edit receipt digest mismatch.");
+                if (file != null) xmlPostImages[file] = proposed;
             }
             return applied;
         }
@@ -184,10 +262,10 @@ namespace TwinCatAssistant.Native
             var hasSet = args.TryGetValue("createSet", out var set);
             var memberWithAccess = kind == "method" || kind == "property";
             if (!EngineeringAction.IsCreateKind(kind) || kind != EditorText(args, "kind", 16)
-                || !EditorTreePath(target) || !EditorTreePath(parent) || !EditorSourceIdentifier(name) || target != parent + "^" + name
+                || !EditorTreePath(target) || !EditorTreePath(parent) || !ValidSourceName(name) || target != parent + "^" + name
                 || args.Keys.Except(new[] { "parentPath", "name", "kind", "returnType", "access", "createGet", "createSet",
                     "declarationText", "implementationText", extraKey }, StringComparer.Ordinal).Any()
-                || (args.ContainsKey("returnType") ? (!memberWithAccess && kind != "fun") || !EditorSourceIdentifier(returnType) : kind == "fun" || kind == "property")
+                || (args.ContainsKey("returnType") ? (!memberWithAccess && kind != "fun") || !ValidSourceReturnType(returnType) : kind == "fun" || kind == "property")
                 || (args.ContainsKey("access") && (!memberWithAccess || (access != "PUBLIC" && access != "PRIVATE" && access != "PROTECTED" && access != "INTERNAL")))
                 || ((hasGet || hasSet) && kind != "property") || (hasGet && !(get is bool)) || (hasSet && !(set is bool))
                 || (args.ContainsKey("declarationText") && (kind == "action" || declaration == null || declaration.IndexOf('\0') >= 0))
@@ -206,6 +284,12 @@ namespace TwinCatAssistant.Native
 
         private static bool EditorSourceIdentifier(string value)
         { return value != null && Regex.IsMatch(value, @"\A[A-Za-z_][A-Za-z0-9_]{0,63}\z", RegexOptions.CultureInvariant); }
+
+        private static bool ValidSourceName(string value)
+        { return EditorSourceIdentifier(value) && !Keywords.Contains(value) && !ElementaryTypes.Contains(value); }
+
+        private static bool ValidSourceReturnType(string value)
+        { return EditorSourceIdentifier(value) && (ElementaryTypes.Contains(value) || !Keywords.Contains(value)); }
 
         internal static bool EditorTreePath(string value)
         {

@@ -325,8 +325,7 @@ namespace TwinCatAssistant.Native
                     MarkEditorUnknown(request);
                     return;
                 }
-                envelope.TryGetValue("result", out var receipt);
-                var applied = VerifyBatchReceipt(request.Id, request.Batch, status, receipt);
+                var applied = VerifyBatchReceipt(request.Id, request.Batch, envelope);
                 EngineeringSourceGuard.Reconcile(request.Id);
                 _sourceStatus.Text = status == "succeeded" ? HostText.Format("EngineeringSourceBatchDone", applied)
                     : applied > 0 ? HostText.Format("EngineeringSourceBatchPartial", applied, request.Batch.Count, BatchFailureStatus(status))

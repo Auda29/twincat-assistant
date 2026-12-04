@@ -35,7 +35,8 @@ internal static class SourceBatchApprovalTests
     {
         var fixture = Fixture();
         var accepted = fixture.Verify();
-        Check(accepted?.Count == 4 && accepted[0].Target == ObjectId && accepted[0].ProposedText == Code,
+        Check(accepted?.Count == 4 && accepted[0].Target == ObjectId && accepted[0].ProposedText == Code
+            && accepted[0].PreviewId == Preview && accepted[0].ProposedDigest == Proposed,
             "Ordered edit content survives the exact provider payload");
         Check(accepted[2].ParentBatchIndex == 1 && accepted[2].Baseline == null && Equals(accepted[2].Creation["access"], "PUBLIC")
             && Equals(accepted[2].Creation["createGet"], true) && Equals(accepted[2].Creation["createSet"], false),
@@ -88,41 +89,138 @@ internal static class SourceBatchApprovalTests
         twoEdits.Rows[3]["source"] = "liveBuffer";
         Check(twoEdits.Verify()?[3].Source == "liveBuffer", "Accept a supported live XML edit in a mixed batch");
 
-        var single = Copy(fixture.Specs[2]);
-        single.Remove("op");
-        single["approvalExpiresUtc"] = "2026-12-04T10:00:00Z";
-        var singlePayload = Json.Serialize(new { parentPath = Owner, name = "Ready", kind = "property",
-            returnType = "BOOL", access = "PUBLIC", createGet = true, createSet = false,
-            declarationText = (string)null, implementationText = (string)null });
-        Check(SourceApprovalPayload.ValidateSourceCreation(single, Owner + "^Ready", "property", singlePayload,
-            EngineeringAction.HashRequest(singlePayload)) != null, "Single creation still accepts the exact provider payload");
+        foreach (var test in new[] {
+            (Name: "Ready", ReturnType: "BOOL", Valid: true),
+            (Name: "BOOL", ReturnType: "BOOL", Valid: false),
+            (Name: "END_IF", ReturnType: "BOOL", Valid: false),
+            (Name: "Ready", ReturnType: "END_IF", Valid: false),
+        })
+        {
+            var creation = Fixture();
+            var target = Owner + "^" + test.Name;
+            creation.Rows[2]["name"] = creation.Specs[2]["name"] = test.Name;
+            creation.Rows[2]["returnType"] = creation.Specs[2]["returnType"] = test.ReturnType;
+            creation.Rows[2]["targetPath"] = target;
+            var description = $"name {test.Name} and return type {test.ReturnType}";
+            Check((creation.Verify() != null) == test.Valid, "Validate batch creation with " + description);
+
+            var single = Copy(creation.Specs[2]);
+            single.Remove("op");
+            single["approvalExpiresUtc"] = "2026-12-04T10:00:00Z";
+            var singlePayload = Json.Serialize(new { parentPath = Owner, name = test.Name, kind = "property",
+                returnType = test.ReturnType, access = "PUBLIC", createGet = true, createSet = false,
+                declarationText = (string)null, implementationText = (string)null });
+            Check((SourceApprovalPayload.ValidateSourceCreation(single, target, "property", singlePayload,
+                EngineeringAction.HashRequest(singlePayload)) != null) == test.Valid, "Validate single creation with " + description);
+        }
     }
 
     private static void VerifyReceipts()
     {
-        var items = Fixture().Verify();
+        var fixture = Fixture();
+        var items = fixture.Verify();
         var id = Guid.NewGuid();
-        Dictionary<string, object> Receipt(string status, int applied)
-        {
-            return Parse(new { batchOperationId = id.ToString("D"), totalCount = items.Count, appliedCount = applied,
-                failedIndex = status == "succeeded" ? (int?)null : applied, results = items.Select((item, index) => new {
-                    index, op = item.Op, status = index < applied ? "succeeded" : index == applied ? status : "skipped"
-                }).ToArray() });
-        }
-        Check(SourceApprovalPayload.VerifyBatchReceipt(id, items, "succeeded", Receipt("succeeded", 4)) == 4, "Full success receipt");
-        Check(SourceApprovalPayload.VerifyBatchReceipt(id, items, "conflict", Receipt("conflict", 2)) == 2, "Verified partial prefix");
-        Check(SourceApprovalPayload.VerifyBatchReceipt(id, items, "refused", Receipt("refused", 0)) == 0, "Failure at first item");
-        Check(SourceApprovalPayload.VerifyBatchReceipt(id, items, "refused", null) == 0, "Pre-execution refusal");
+        Check(VerifyReceipt(items, id, "succeeded", Receipt(fixture, id, "succeeded", 4)) == 4, "Full success receipt");
+        Check(VerifyReceipt(items, id, "conflict", Receipt(fixture, id, "conflict", 2)) == 2, "Verified partial prefix");
+        Check(VerifyReceipt(items, id, "refused", Receipt(fixture, id, "refused", 0)) == 0, "Failure at first item");
+        var expired = Parse(new { status = "refused", error = "approval_expired", result = (object)null });
+        Check(SourceApprovalPayload.VerifyBatchReceipt(id, items, expired) == 0, "Pre-execution expiry with a null receipt");
+        expired.Remove("result");
+        Check(SourceApprovalPayload.VerifyBatchReceipt(id, items, expired) == 0, "Pre-execution expiry without a receipt");
+        RejectReceipt(items, id, "conflict", null, "receiptless conflict");
+        RejectReceipt(items, id, "unsupported", null, "receiptless unsupported");
+        RejectReceipt(items, id, "refused", null, "receiptless refusal without an error");
+        RejectReceipt(items, id, "refused", null, "receiptless refusal with a different error", "approval_required");
         foreach (var key in new[] { "batchOperationId", "totalCount", "appliedCount", "failedIndex", "results" })
         {
-            var corrupt = Receipt("succeeded", 4);
+            var corrupt = Receipt(fixture, id, "succeeded", 4);
             corrupt.Remove(key);
             RejectReceipt(items, id, "succeeded", corrupt, "missing " + key);
         }
-        var wrongItem = Receipt("conflict", 2);
-        ((Dictionary<string, object>)((object[])wrongItem["results"])[3])["status"] = "succeeded";
+        var wrongItem = Receipt(fixture, id, "conflict", 2);
+        ReceiptRow(wrongItem, 3)["status"] = "succeeded";
         RejectReceipt(items, id, "conflict", wrongItem, "success after a failure");
-        RejectReceipt(items, id, "unknown", Receipt("unknown", 1), "unknown outcome with a reported prefix");
+        RejectReceipt(items, id, "unknown", Receipt(fixture, id, "unknown", 1), "unknown outcome with a reported prefix");
+        var unexpectedBuild = Receipt(fixture, id, "succeeded", 4);
+        unexpectedBuild["buildOperationId"] = id.ToString("D");
+        RejectReceipt(items, id, "succeeded", unexpectedBuild, "unexpected build ownership in the receipt");
+
+        foreach (var test in new (int Index, string Key, object Replacement)[] {
+            (0, "index", 1), (0, "op", "create"),
+            (0, "previewId", null), (0, "previewId", OtherPreview),
+            (0, "baselineDigest", null), (0, "baselineDigest", Proposed),
+            (0, "proposedDigest", null), (0, "proposedDigest", Baseline), (0, "proposedDigest", Proposed.ToUpperInvariant()),
+            (0, "journalOperationId", null), (0, "journalOperationId", Guid.Empty.ToString("D")),
+            (0, "journalOperationId", Preview.ToUpperInvariant()),
+            (0, "objectId", @"C:\fixture\Other.TcPOU|Other"), (0, "source", "liveBuffer"), (0, "section", "declaration"),
+            (1, "targetPath", "POUs^FB_Different"), (1, "kind", "prg"), (1, "kind", "pou"),
+        })
+        {
+            var corrupt = Receipt(fixture, id, "succeeded", 4);
+            var row = ReceiptRow(corrupt, test.Index);
+            if (test.Replacement == null) row.Remove(test.Key);
+            else row[test.Key] = test.Replacement;
+            RejectReceipt(items, id, "succeeded", corrupt, $"invalid row {test.Index} {test.Key}");
+        }
+        var failed = Receipt(fixture, id, "refused", 0);
+        ReceiptRow(failed, 0).Remove("previewId");
+        RejectReceipt(items, id, "refused", failed, "failed edit missing its preview");
+        failed = Receipt(fixture, id, "refused", 0);
+        ReceiptRow(failed, 0)["baselineDigest"] = null;
+        RejectReceipt(items, id, "refused", failed, "failed edit with an invalid optional digest");
+        var skipped = Receipt(fixture, id, "refused", 0);
+        ReceiptRow(skipped, 1)["kind"] = "prg";
+        RejectReceipt(items, id, "refused", skipped, "skipped create with a different kind");
+
+        // The second XML edit has a different object ID and differently cased file
+        // moniker, and two intervening creation rows do not break its hash chain.
+        fixture.Rows[0]["objectId"] = @"C:\fixture\POUs\Main.TcPOU|first|Main";
+        fixture.Rows[0]["source"] = "liveBuffer";
+        fixture.Rows[3] = Copy(fixture.Rows[0], 3);
+        fixture.Specs[3] = Copy(fixture.Specs[0]);
+        fixture.Rows[3]["objectId"] = @"c:\FIXTURE\pous\main.tcpou|second|Main";
+        fixture.Rows[3]["previewId"] = fixture.Specs[3]["previewId"] = OtherPreview;
+        items = fixture.Verify();
+        var chained = Receipt(fixture, id, "succeeded", 4);
+        RejectReceipt(items, id, "succeeded", chained, "chained baseline using the original digest");
+        var lastEdit = ReceiptRow(chained, 3);
+        lastEdit["baselineDigest"] = Proposed;
+        lastEdit["proposedDigest"] = new string('d', 64);
+        Check(VerifyReceipt(items, id, "succeeded", chained) == 4, "Accept the preceding live-buffer post-image as the chained baseline");
+        lastEdit["journalOperationId"] = ReceiptRow(chained, 0)["journalOperationId"];
+        RejectReceipt(items, id, "succeeded", chained, "duplicate edit journal IDs");
+        lastEdit["journalOperationId"] = OtherPreview;
+        ReceiptRow(chained, 2)["journalOperationId"] = OtherPreview;
+        RejectReceipt(items, id, "succeeded", chained, "duplicate journals across edit and create rows");
+    }
+
+    private static Dictionary<string, object> Receipt(ReviewFixture fixture, Guid id, string status, int applied)
+    {
+        var rows = fixture.Rows.Select((item, index) =>
+        {
+            var row = Parse(new { index, op = item["op"], status = index < applied ? "succeeded" : index == applied ? status : "skipped" });
+            var fields = Equals(item["op"], "edit")
+                ? new[] { "previewId", "objectId", "section", "source", "baselineDigest", "proposedDigest" }
+                : new[] { "targetPath", "kind" };
+            foreach (var field in fields) row[field] = item[field];
+            if (Equals(item["op"], "edit")) row["journalOperationId"] = index < applied ? Guid.NewGuid().ToString("D") : null;
+            return row;
+        }).ToArray();
+        return Parse(new { batchOperationId = id.ToString("D"), totalCount = rows.Length, appliedCount = applied,
+            failedIndex = status == "succeeded" ? (int?)null : applied, results = rows });
+    }
+
+    private static Dictionary<string, object> ReceiptRow(Dictionary<string, object> receipt, int index)
+    {
+        return (Dictionary<string, object>)((object[])receipt["results"])[index];
+    }
+
+    private static int VerifyReceipt(IReadOnlyList<SourceBatchItem> items, Guid id, string status, object receipt, string error = null)
+    {
+        var envelope = new Dictionary<string, object> { { "status", status } };
+        if (error != null) envelope.Add("error", error);
+        if (receipt != null) envelope.Add("result", receipt);
+        return SourceApprovalPayload.VerifyBatchReceipt(id, items, envelope);
     }
 
     private static void VerifyDialog()
@@ -205,9 +303,9 @@ internal static class SourceBatchApprovalTests
         return copy;
     }
 
-    private static void RejectReceipt(IReadOnlyList<SourceBatchItem> items, Guid id, string status, object receipt, string name)
+    private static void RejectReceipt(IReadOnlyList<SourceBatchItem> items, Guid id, string status, object receipt, string name, string error = null)
     {
-        try { SourceApprovalPayload.VerifyBatchReceipt(id, items, status, receipt); }
+        try { VerifyReceipt(items, id, status, receipt, error); }
         catch (InvalidOperationException) { checks++; return; }
         throw new Exception("Invalid receipt accepted: " + name);
     }
