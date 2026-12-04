@@ -45,9 +45,9 @@ verified retained payload and refuses one with a missing launcher.
 
 Open the TwinCAT Assistant tool window from **TwinCAT → TwinCAT Assistant** or
 **View → Other Windows → TwinCAT Assistant**. Both placements use the same
-command and icon. The menu resource uses merge revision 3.
-Beta 15 source also declares revision 3. Reloading the updated menu on an
-installed Beta 15 upgrade still needs live verification.
+command and icon. The menu resource advances from revision `3` in Beta 15 to
+revision `4` in Beta 16 so upgraded TcXaeShell installations are eligible to
+re-merge the updated menu table. A live Beta 15 upgrade still needs verification.
 
 ## Installation and pinned inputs
 

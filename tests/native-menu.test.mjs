@@ -36,7 +36,7 @@ test('native assistant button also appears in the TwinCAT menu', async () => {
 test('native menu retains its resource name and advances the merge revision', async () => {
   const packageSource = await source('AssistantPackage.cs');
   const revision = Number(packageSource.match(/\[ProvideMenuResource\("Menus\.ctmenu",\s*(\d+)\)\]/)?.[1]);
-  assert.ok(revision >= 3, 'an installed version-2 menu must be eligible for remerge');
+  assert.ok(revision >= 4, 'Beta 16 must advance the menu revision beyond Beta 15 so TcXaeShell can re-merge the menu on upgrade');
   const hostProps = await source('Host.props');
   assert.match(hostProps, /<ResourceName>Menus\.ctmenu<\/ResourceName>/);
   const fileVersion = hostProps.match(/<FileVersion>([\d.]+)<\/FileVersion>/)?.[1];
