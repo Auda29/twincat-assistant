@@ -11,8 +11,16 @@ Managed Beta 6–14 profiles can migrate to bundled Python when the previous
 Knowledge launcher is missing. Rollback retains full payload validation.
 Engineering MCP remains at 0.7.0 and Knowledge MCP at 0.1.3.
 
-Installed-host acceptance on TwinCAT 3.1.4024.78 remains open. TwinCAT 4026 /
-Shell64 remains disabled. See the [Beta 16 release notes](releases/native-v0.2.0-beta.16.md)
+Installed-host acceptance on TwinCAT 3.1.4024.78 remains open. An initial live
+smoke check on 2026-12-04 confirmed the MSI upgrade from Beta 15, the
+**TwinCAT → TwinCAT Assistant** menu entry (merge revision 4), forward chat
+migration after a missing Beta 13 Knowledge launcher, Knowledge MCP 0.1.3 via
+bundled Python, Debug `ads_live` reads and Editor approval/diff dialogs.
+Open observation: two parallel first-use Knowledge MCP calls
+(`tc_find_symbols` and `tc_search`) hit the 30 s tool-call timeout
+(`timeout: 30000`) against a cold local InfoSys SQLite index before subsequent
+warm calls (`tc_search`, `tc_get_topic`) succeeded. TwinCAT 4026 / Shell64
+remains disabled. See the [Beta 16 release notes](releases/native-v0.2.0-beta.16.md)
 for verification.
 
 ## Beta 15
