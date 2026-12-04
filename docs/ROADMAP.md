@@ -45,8 +45,13 @@ Remaining work and exit gates:
   release artifacts end to end. SignPath Foundation prequalification remains
   open. Both Beta 16 installers are unsigned pending provider onboarding.
 - **Knowledge acceptance:** verify typed extraction quality, citations and
-  startup/search performance on a real operator corpus. Earlier local corpus
-  measurements do not establish acceptance for the released typed tools.
+  startup/search performance on a real operator corpus (including the Beta 16
+  observation where two parallel cold queries hit the 30 s tool-call timeout
+  before warm queries succeeded). Earlier local corpus measurements do not
+  establish acceptance for the released typed tools.
+- **Multi-object Editor workflows:** reduce approval friction for full-POU
+  rewrites and multi-object refactorings via staged change-sets and/or an
+  opt-in chat-scoped autopilot mode (see tradeoff analysis below).
 - **TwinCAT 4026 / TcXaeShell64:** keep the installation target disabled until
   extension loading, editor/context behavior, chat, both MCPs and engineering
   operations pass on the exact real host. Full Visual Studio 2022 integration
@@ -54,6 +59,36 @@ Remaining work and exit gates:
 - **Inline completion:** remains unimplemented. Define its editor support,
   context/disclosure contract, latency and explicit accept/discard behavior
   before implementation.
+
+### Planned Editor evolution: multi-object changes and approval modes
+
+Today's Editor profile approves every section edit (`declaration` and
+`implementation` separately), object creation and selective PLC build through
+an individual native dialog (90-second expiry). That model is well suited for
+small targeted edits, but refactoring several POUs or rewriting complete
+function blocks can require 8–10 consecutive confirmations.
+
+Two candidate designs address larger multi-object workflows, and they combine
+cleanly into a two-stage rollout:
+
+| Dimension | Option A — Staged Change-Set | Option B — Chat-Scoped Autopilot |
+| --- | --- | --- |
+| **How it works** | Collects all planned ST edits and object creations in memory; presents one consolidated multi-file diff dialog for a single approval. | After one opt-in chat consent, applies ST edits, creations and selective builds autonomously, fixing compiler errors until green, then presents a consolidated keep / roll-back-all review. |
+| **Disk impact before approval** | None — cancelling leaves the PLC project untouched. | Writes project files during the run so TwinCAT can compile; relies on a full session rollback to undo cleanly. |
+| **Mid-run TwinCAT compiler loop** | Not possible before apply (TwinCAT builds real project files, not in-memory buffers). | Full edit → build → fix loop against the real TwinCAT compiler. |
+| **Prerequisites & engineering risk** | Moderate: multi-file diff UI, batched transaction ordering and conflict checks at apply time. | High: durable rollback covering edits, newly created objects and `.plcproj` state; explicit save-before-build contract (`unsaved_project_changes`); strict dirty-editor and iteration bounds. |
+| **Safety boundaries** | Same hard boundaries as today (no delete, rename, download, activation or online writes). | Same hard boundaries remain non-negotiable (no delete of pre-existing objects, no download, activation or online writes). |
+
+**Recommended two-stage / hybrid progression:**
+
+1. **Stage 1 — Consolidated Change-Set (Option A) with optional post-apply build:**
+   eliminates repetitive per-section/per-object clicks with zero pre-approval
+   disk mutation and establishes the shared multi-file diff review window.
+2. **Stage 2 — Opt-in Chat-Scoped Autopilot (Option B) reusing Stage 1's review UI:**
+   builds on durable creation + `.plcproj` rollback, explicit save-before-build
+   consent and bounded edit–build–fix loops, using the same consolidated
+   end-of-run diff dialog for final "Keep" or "Roll back all" sign-off.
+   Per-step approval remains the default mode.
 
 The original priority list below remains the product scope. Items 5 (Editor)
 and 6 (localization) now ship in the x86 beta, with the acceptance limits above;
