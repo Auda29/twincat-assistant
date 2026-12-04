@@ -38,14 +38,7 @@ namespace TwinCatAssistant.Native
         private readonly Border _statusChip = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 2, 9, 2), Margin = new Thickness(6, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
         private readonly Ellipse _statusDot = new Ellipse { Width = 7, Height = 7, Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center };
         private readonly TextBlock _statusText = new TextBlock { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
-        private Button _historyButton, _newChatButton, _attachPouButton, _moreButton;
-        private readonly ShapePath _attachIcon = new ShapePath { Width = 16, Height = 16, StrokeThickness = 1.6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, Margin = new Thickness(0, 0, 6, 0) };
-        private readonly TextBlock _attachLabel = new TextBlock { FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
-        // Every label the attach button shows (see RenderChatBinding). Hidden
-        // copies reserve the widest one, so a state change neither resizes the
-        // button nor moves the history, new-chat and overflow buttons.
-        private static readonly string[] AttachLabels = { HostText.Get("H000"), HostText.Get("H001"), HostText.Get("H002"), HostText.Get("H003"), HostText.Get("H004") };
-        private readonly Grid _attachLabelSizers = new Grid { IsHitTestVisible = false };
+        private Button _historyButton, _newChatButton, _moreButton;
         // Banner: at most one actionable message, only when something needs attention.
         private readonly Border _banner = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(12, 7, 8, 7), Visibility = Visibility.Collapsed };
         private readonly TextBlock _bannerText = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
@@ -180,37 +173,24 @@ namespace TwinCatAssistant.Native
             _statusChip.Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { _statusDot, _statusText } };
             _historyButton = IconButton("history", HostText.Get("H008"), OpenHistoryAsync);
             _newChatButton = IconButton("plus", HostText.Get("H009"), NewProjectChatAsync);
-            _attachPouButton = AsyncButton(null, AttachClickAsync);
-            _attachPouButton.SetResourceReference(StyleProperty, "Tc.PrimaryButton");
-            foreach (var label in AttachLabels)
-                _attachLabelSizers.Children.Add(new TextBlock { Text = label, FontSize = _attachLabel.FontSize, Visibility = Visibility.Hidden,
-                    Margin = new Thickness(_attachIcon.Width + 6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
-            _attachPouButton.Content = new Grid { Children = { _attachLabelSizers,
-                new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Children = { _attachIcon, _attachLabel } } } };
-            _attachPouButton.SetBinding(System.Windows.Automation.AutomationProperties.NameProperty, new System.Windows.Data.Binding("Text") { Source = _attachLabel });
-            _attachIcon.SetBinding(Shape.StrokeProperty, new System.Windows.Data.Binding("Foreground") { Source = _attachPouButton });
-            _attachLabel.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { Source = _attachPouButton });
-            _attachPouButton.Margin = new Thickness(6, 0, 2, 0);
             _moreButton = IconButton("more", HostText.Get("H012"), async () => {
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
                 ToggleMenu();
             });
-            var separator = new Border { Width = 1, Height = 18, Margin = new Thickness(4, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center };
-            separator.SetResourceReference(Border.BackgroundProperty, "Tc.Border");
             var row = new Grid();
-            foreach (var width in new[] { new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto, GridLength.Auto })
+            foreach (var width in new[] { new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto })
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
             var column = 0;
-            // Auto column first: the chip keeps its width and the POU button
-            // trims (project name before object name) on narrow tool windows.
+            // The chip keeps its width while the POU button trims its text.
             var left = new Grid();
             left.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             left.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             left.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.0001, GridUnitType.Star) });
             Grid.SetColumn(_statusChip, 1);
             left.Children.Add(_pouButton); left.Children.Add(_statusChip);
-            foreach (UIElement element in new UIElement[] { left, _historyButton, _newChatButton, separator, _attachPouButton, _moreButton, _menuPopup })
-            { Grid.SetColumn(element, Math.Min(column++, 6)); row.Children.Add(element); }
+            foreach (UIElement element in new UIElement[] { left, _historyButton, _newChatButton, _moreButton })
+            { Grid.SetColumn(element, column++); row.Children.Add(element); }
+            row.Children.Add(_menuPopup);
             row.Children.Add(_previewPopup);
             _strip.Child = row;
             _strip.SizeChanged += (sender, args) => FitStrip(args.NewSize.Width);
@@ -258,16 +238,13 @@ namespace TwinCatAssistant.Native
             _banner.SetResourceReference(Border.BorderBrushProperty, "Tc.Border");
         }
 
-        // Narrow tool windows keep the POU name readable: the attach label and
-        // then the chip text collapse to icons with tooltips.
+        // Keep the status text visible until space is needed for the POU name.
         private void FitStrip(double width)
         {
-            _attachLabel.Visibility = width < 460 ? Visibility.Collapsed : Visibility.Visible;
-            _attachLabelSizers.Visibility = _attachLabel.Visibility;
-            _attachIcon.Margin = width < 460 ? new Thickness(0) : new Thickness(0, 0, 6, 0);
-            _statusText.Visibility = width < 380 ? Visibility.Collapsed : Visibility.Visible;
-            _statusDot.Margin = width < 380 ? new Thickness(0) : new Thickness(0, 0, 5, 0);
-            _statusChip.Padding = width < 380 ? new Thickness(6) : new Thickness(8, 2, 9, 2);
+            var compact = width < 320;
+            _statusText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            _statusDot.Margin = compact ? new Thickness(0) : new Thickness(0, 0, 5, 0);
+            _statusChip.Padding = compact ? new Thickness(6) : new Thickness(8, 2, 9, 2);
         }
 
         // A click on the toggle button first closes a StaysOpen=false popup;
@@ -433,6 +410,7 @@ namespace TwinCatAssistant.Native
                 if (snapshot == null)
                     _previewPopup.IsOpen = false;
                 _pouButton.ToolTip = snapshot == null ? (object)(HostText.DisplayStatus(reason) ?? HostText.Get("H018")) : HostText.Format("H019", new object[] { Environment.NewLine, snapshot.Identity.IdeProcessId, Environment.NewLine, snapshot.Identity.SolutionFile, Environment.NewLine, snapshot.Identity.ProjectFile, Environment.NewLine, snapshot.Identity.TreePath });
+                System.Windows.Automation.AutomationProperties.SetName(_pouButton, snapshot == null ? _objectName.Text : _previewTitle.Text);
                 RenderChatBinding();
                 KickAutomation();
             }

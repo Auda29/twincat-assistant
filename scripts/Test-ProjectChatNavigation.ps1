@@ -3,7 +3,7 @@
 # the WPF tool window instead of creating a separate mouse-capturing popup.
 function Test-ProjectChatNavigation {
     Set-Snapshot 'PLC_A' 'bRun := TRUE; // navigation fixture'
-    Wait-Native { (Field '_chatSelection').IsSelected -and (Field '_attachPouButton').IsEnabled -and (Field '_chatBinding').ProjectFile.EndsWith('PLC_A.plcproj') } 'project navigation fixture returns to PLC_A'
+    Wait-Native { (Field '_chatSelection').IsSelected -and (Snapshot-MenuState).Item4 -and (Field '_chatBinding').ProjectFile.EndsWith('PLC_A.plcproj') } 'project navigation fixture returns to PLC_A'
     $taskA=(Field '_chatSelection').sessionId
     $taskControl.GetType().GetMethod('CloseProjectChats',$taskFlags).Invoke($taskControl,@()) | Out-Null
     Invoke-Chat 'OpenHistoryAsync'
@@ -106,7 +106,7 @@ function Test-ProjectChatNavigation {
     # draft store. This checks draft ownership, without synthesizing keystrokes.
     JS 'window.__twinCatSource.stores.input.getState().setPendingInputText("Entwurf Projektchat A","replace")' | Out-Null
     Wait-JS 'document.querySelector("[data-testid=chat-input]")?.textContent.includes("Entwurf Projektchat A")'
-    (Field '_attachPouButton').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    Invoke-SnapshotMenu
     Wait-Native { (Field '_chatSelection').attachments.Length -gt 0 -and -not (Field '_chatSelection').manualAttachmentPending } 'manual snapshot is staged before switching conversations'
     $taskReference=(Field '_chatSelection').attachments[0].reference
     Open-FixtureHistory
@@ -165,6 +165,7 @@ function Test-ProjectChatNavigation {
     $taskStale=$taskControl.GetType().GetMethod('SelectPickerChatAsync',$taskFlags).Invoke($taskControl,[object[]]@($taskScope,$taskA))
     try { Await-Task $taskStale | Out-Null; throw 'A stale project action was accepted.' } catch [System.OperationCanceledException] { }
     Wait-Native { (Field '_chatBinding').ProjectFile.EndsWith('PLC_B.plcproj') } 'stale project picker cannot redirect the newly active PLC'
+    Assert-Integration ((JS ("!window.__twinCatSource.contextTexts("+($taskA | ConvertTo-Json -Compress)+")[0]?.includes('TwinCAT IDE context')")) -eq 'true') 'a foreign chat cannot read the active project metadata'
     Await-Task ($taskControl.GetType().GetMethod('NewChatAsync',$taskFlags).Invoke($taskControl,[object[]]@($true))) | Out-Null
     Wait-Native { (Field '_chatBinding').IsGeneral } 'a general conversation can still be created from the host menu'
     $taskGeneral=(Field '_chatSelection').sessionId
@@ -185,6 +186,17 @@ function Test-ProjectChatNavigation {
     Wait-Native { (Field '_chatSelection').sessionId -eq $taskGeneral -and (Field '_chatBinding').IsGeneral } 'general history can reopen its existing conversation while a PLC is active'
     Open-FixtureHistory
     Assert-Integration (@(Picker-Entries | Where-Object { $_.id -eq $taskGeneral }).Count -eq 0 -and (Picker-Entries).Count -eq 2) 'the clock still shows only the current PLC when a general chat is selected'
+    Assert-Integration ((JS '!window.__twinCatSource.contextTexts(window.__twinCatChat.state().sessionId)[0]?.includes("TwinCAT IDE context")') -eq 'true') 'a general chat receives no active-object metadata even with a POU open'
+    Wait-Native { (Field '_chatBinding').IsGeneral -and (Snapshot-MenuState).Item4 } 'explicit snapshot action can bind a general chat'
+    Assert-Integration ((Snapshot-MenuState).Item2 -like '*Projekt*binden*' -or
+        (Snapshot-MenuState).Item2 -like 'Projektchat *ffnen*') 'overflow describes the project transition before attaching'
+    Invoke-SnapshotMenu
+    Wait-Native { -not (Field '_chatBinding').IsGeneral -and (Field '_chatBinding').ProjectFile.EndsWith('PLC_A.plcproj') -and
+        (Field '_chatSelection').attachments.Length -gt 0 } 'overflow explicitly opens or binds project chat and stages its snapshot'
+    if (-not $McpSettingsPath) {
+        Assert-Integration ((Field '_chatSelection').sessionId -eq $taskGeneral) 'explicit binding keeps a general chat in the same workspace'
+    }
+    Open-FixtureHistory
     Invoke-PickerAction 'SelectAsync' @($taskA)
     Wait-Native { (Field '_chatSelection').sessionId -eq $taskA } 'return from a general conversation to its active project'
     Open-FixtureHistory

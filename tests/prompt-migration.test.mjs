@@ -9,11 +9,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { ANALYSIS_PROFILE, DEBUG_PROFILE, EDITOR_PROFILE, PREVIOUS_ANALYSIS_PROMPTS, analysisSystemPrompt } from '../src/agent-prompts.mjs';
-import { createOpenCodeConfig, previousOpenCodeConfigs, previousPolicyConfig } from '../src/config.mjs';
+import { createOpenCodeConfig, previousBeta16OpenCodeConfig, previousFocusOpenCodeConfig, previousOpenCodeConfigs, previousPolicyConfig } from '../src/config.mjs';
 import { initializeState, inspectState } from '../src/state.mjs';
 import { upgradeProfileConfiguration } from '../src/profile-update.mjs';
 import { prepareLaunch } from '../src/launcher.mjs';
-import { prepareNativeProject } from '../src/native-mcp.mjs';
+import { prepareNativeProject, previousProjectPolicies } from '../src/native-mcp.mjs';
 
 const json = value => JSON.stringify(value, null, 2) + '\n';
 const settings = { provider: 'openai', sourceCodeDisclosureAccepted: true };
@@ -21,12 +21,6 @@ const fixtureBase = resolve('tests/fixtures');
 const fixtureKnowledge = { executable: join(fixtureBase, 'knowledge.exe') };
 const fixtureEngineering = { entrypoint: join(fixtureBase, 'engineering.mjs'), config: join(fixtureBase, 'engineering.json') };
 const fixtureRuntime = { node: 'legacy-node', knowledgeClient: 'legacy-client' };
-
-function beta16Timeouts(config) {
-  const previous = structuredClone(config);
-  Object.assign(previous.mcp.servers.knowledge.timeout, { catalog: 15000, execution: 30000 });
-  return previous;
-}
 
 function policyHash(config) {
   const normalize = (_, value) => typeof value === 'string' && value.startsWith(fixtureBase)
@@ -107,14 +101,16 @@ test('managed Beta 6–16 global policies migrate in place with the same setting
       readOnly: true, engineering: { enabled: true, backend: 'configuredProjectFiles' },
     }));
     const [, beta6, beta9, beta10, beta11, beta12, beta13] = previousOpenCodeConfigs(scoped);
-    const beta16 = beta16Timeouts(createOpenCodeConfig(scoped));
-    for (const [release, previous] of Object.entries({ beta6, 'Beta 7–9': beta9, beta10, beta11, beta12, beta13, 'Beta 14–16': beta16 })) {
+    const beta16 = previousBeta16OpenCodeConfig(scoped, {});
+    const beforeFocus = previousFocusOpenCodeConfig(scoped, {});
+    for (const [release, previous] of Object.entries({ beta6, 'Beta 7–9': beta9, beta10, beta11, beta12, beta13, 'Beta 14–16': beta16, 'Before active-object focus': beforeFocus })) {
       await t.test(release, async () => {
         const root = join(parent, release, 'operator-state');
         const paths = await initializeState(root, scoped);
         await writeFile(paths.configPath, json(previous));
         const before = await readFile(paths.settingsPath);
-        assert.deepEqual(previous.mcp.servers.knowledge.timeout, { startup: 600000, catalog: 15000, execution: 30000 });
+        const [catalog, execution] = previous === beforeFocus ? [60000, 90000] : [15000, 30000];
+        assert.deepEqual(previous.mcp.servers.knowledge.timeout, { startup: 600000, catalog, execution });
         assert.equal((await inspectState(root)).configurationCurrent, false);
         assert.equal(await upgradeProfileConfiguration(root), true);
         assert.deepEqual(JSON.parse(await readFile(paths.configPath)), createOpenCodeConfig(scoped));
@@ -165,13 +161,19 @@ test('earlier project configurations including Beta 16 upgrade in place, preserv
 
     // Interrupted Beta 16 upgrade: journal written, configuration still the earlier one.
     const settingsValue = JSON.parse(receipt).settings;
-    await writeFile(config, json(beta16Timeouts(current)));
+    const earlier = previousProjectPolicies({ ...settingsValue, engineering: {
+      ...settingsValue.engineering, config: join(f.first.workspace, 'engineering.json'),
+    } }, {});
+    await writeFile(config, json(earlier.at(-2)));
     await writeFile(join(f.first.workspace, '.configuration.json'), JSON.stringify({ version: 1,
       solution: JSON.parse(receipt).solution, project: JSON.parse(receipt).project, before: settingsValue, after: settingsValue }));
     await prepareNativeProject(f.request);
     assert.deepEqual(JSON.parse(await readFile(config, 'utf8')), current);
     assert.deepEqual(current.mcp.servers.knowledge.timeout, { startup: 600000, catalog: 60000, execution: 90000 });
     await assert.rejects(readFile(join(f.first.workspace, '.configuration.json')), { code: 'ENOENT' });
+    await writeFile(config, json(earlier.at(-1)));
+    await prepareNativeProject(f.request);
+    assert.deepEqual(JSON.parse(await readFile(config, 'utf8')), current);
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 

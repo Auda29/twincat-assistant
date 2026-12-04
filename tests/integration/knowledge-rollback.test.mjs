@@ -24,6 +24,7 @@ const releases = [
   '60b3f037ed98c4631234de5f3a23e632c186aea0',
   '41a5a79e80f33baadb6afd383f43fd087c795834',
   '2ac20981aaa9d16d2bf7b184dcc063c2b026e46b',
+  '5704ba83c5966f327cf9b16797030c46dfe238e5',
 ];
 
 const imports = `
@@ -77,7 +78,7 @@ async function packaged(application, version, entries, revision) {
   await createManifest(application, { version, architecture: process.arch });
 }
 
-test('Beta 6–16 profiles and project workspaces round-trip through the current policy', {
+test('Beta 6–16 and the policy before active-object focus round-trip through the current policy', {
   skip: process.platform !== 'win32', timeout: 360000,
 }, async t => {
   const parent = await mkdtemp(join(tmpdir(),'tc-knowledge-rollback-'));
@@ -87,11 +88,12 @@ test('Beta 6–16 profiles and project workspaces round-trip through the current
       recursive: true, filter: path => !path.split(/[\\/]/).includes('.bin'),
     });
     for (const [index, revision] of releases.entries()) {
-      const beta = index + 6;
-      await t.test('Beta ' + beta, async () => {
+      const beforeFocus = index === 11;
+      const beta = beforeFocus ? 16 : index + 6;
+      await t.test(beforeFocus ? 'Policy before active-object focus' : 'Beta ' + beta, async () => {
         const installation = join(parent,'beta' + beta);
         const oldVersion = '0.2.0-beta.' + beta;
-        const candidateVersion = oldVersion === currentVersion ? currentVersion + '+timeout-test' : currentVersion;
+        const candidateVersion = oldVersion === currentVersion ? currentVersion + '+policy-test' : currentVersion;
         const oldEntry = beta >= 15 ? EMBEDDED_PYTHON : LEGACY_KNOWLEDGE;
         const old = join(installation,'versions',oldVersion,'application');
         const current = join(installation,'versions',candidateVersion,'application');
@@ -117,6 +119,12 @@ test('Beta 6–16 profiles and project workspaces round-trip through the current
           const before = await run(old, prepare, solution, project);
           const history = join(before.workspace,'synthetic-history.txt');
           await write(history, 'preserved');
+          const policyPaths = [join(state, 'config', 'opencode.json'), join(before.workspace, 'opencode.json')];
+          const promptTexts = async () => Promise.all(policyPaths.map(async path => {
+            const { agents } = JSON.parse(await readFile(path, 'utf8'));
+            return Object.fromEntries(Object.entries(agents).map(([id, agent]) => [id, agent.system]));
+          }));
+          const releasedPrompts = await promptTexts();
 
           const assertTimeouts = async (catalog, execution) => {
             for (const dir of [join(state, 'config'), before.workspace]) {
@@ -124,10 +132,12 @@ test('Beta 6–16 profiles and project workspaces round-trip through the current
               assert.deepEqual(mcp.servers.knowledge.timeout, { startup: 600000, catalog, execution });
             }
           };
-          await assertTimeouts(15000, 30000);
+          const priorTimeouts = beforeFocus ? [60000, 90000] : [15000, 30000];
+          await assertTimeouts(...priorTimeouts);
           await select(candidateVersion, oldVersion);
           assert.equal((await run(current, prepare, solution, project, owningProject)).workspace, before.workspace);
           await assertTimeouts(60000, 90000);
+          assert.match((await promptTexts())[1]['twincat-readonly'], /Read the source directly before asking for an attachment/);
           assert.deepEqual(await run(current, inspect), {
             configurationCurrent: true, executable: join(current,EMBEDDED_PYTHON),
           });
@@ -147,7 +157,8 @@ test('Beta 6–16 profiles and project workspaces round-trip through the current
           `, old, installation);
 
           await select(oldVersion, candidateVersion);
-          await assertTimeouts(15000, 30000);
+          await assertTimeouts(...priorTimeouts);
+          assert.deepEqual(await promptTexts(), releasedPrompts);
           assert.deepEqual(await run(old, inspect), {
             configurationCurrent: true, executable: join(old,oldEntry),
           });

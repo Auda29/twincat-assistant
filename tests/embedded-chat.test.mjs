@@ -193,6 +193,26 @@ test('consent choices retain connected providers hidden by policy and expose no 
   assert.ok(!JSON.stringify(choices).includes('private'));
 });
 
+test('native permission validates change states and rejects IDE metadata in general chat', () => {
+  const contexts = [];
+  const { adapter } = fixture({ source: { setContext: (...args) => contexts.push(args) } });
+  const expected = { sessionId: 'session-one', epoch: 0, documentId: 'fixture-document', contextKey: 'one' };
+  const context = { project: 'PLC_A', object: 'FB_Motor', treePath: 'POUs^FB_Motor' };
+  for (const changes of ['saved', 'unsaved', 'unknown']) {
+    assert.equal(adapter.permit({ ...expected, context: { ...context, changes } }), true);
+    assert.equal(contexts.at(-1)[1].changes, changes);
+  }
+  for (const changes of ['dirty', null, { state: 'saved' }]) {
+    assert.throws(() => adapter.permit({ ...expected, context: { ...context, changes } }), /Invalid native context metadata/);
+    assert.equal(contexts.at(-1)[1], null);
+  }
+  const general = { ...expected, contextKey: 'general' };
+  assert.equal(adapter.permit(general), true);
+  assert.equal(contexts.at(-1)[1], null);
+  assert.throws(() => adapter.permit({ ...general, context }), /Invalid native context metadata/);
+  assert.equal(contexts.at(-1)[1], null);
+});
+
 test('composer removal clears staged state while successful submission is a separate observation', () => {
   let references = [], submitted = [];
   const contexts = [];

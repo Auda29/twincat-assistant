@@ -78,6 +78,18 @@ function Await-Task($Task) {
 }
 function Field([string]$Name) { $taskControl.GetType().GetField($Name,$taskFlags).GetValue($taskControl) }
 function Set-Field([string]$Name,$Value) { $taskControl.GetType().GetField($Name,$taskFlags).SetValue($taskControl,$Value) }
+function Snapshot-MenuState { $taskControl.GetType().GetMethod('SnapshotMenuState',$taskFlags).Invoke($taskControl,@()) }
+function Invoke-SnapshotMenu {
+    # Use the actual overflow row, including its click and close behavior.
+    Pump 320
+    (Field '_moreButton').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+    $taskAction = Snapshot-MenuState
+    $taskRow = @((Field '_menuItems').Children | Where-Object {
+        $_ -is [Windows.Controls.Button] -and [Windows.Automation.AutomationProperties]::GetName($_) -eq $taskAction.Item2
+    })
+    Assert-Integration ((Field '_menuPopup').IsOpen -and $taskRow.Count -eq 1 -and $taskRow[0].IsEnabled) 'overflow has an enabled explicit snapshot action'
+    $taskRow[0].RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+}
 function Invoke-Chat([string]$Name) { Await-Task ($taskControl.GetType().GetMethod($Name,$taskFlags).Invoke($taskControl,@())) | Out-Null }
 function JS([string]$Code) { Await-Task ($taskBrowser.CoreWebView2.ExecuteScriptAsync($Code)) }
 function Wait-JS([string]$Code,[int]$Seconds=25) {
@@ -94,7 +106,7 @@ function Wait-Native([scriptblock]$Condition,[string]$Name,[int]$Seconds=40) {
         Pump 250
     } while ([DateTime]::UtcNow -lt $taskDeadline)
     Write-Output ('BANNER '+(Field '_bannerText').Text+' | STATUS '+(Field '_chatStatus').Text+' | MODEL '+(Field '_modelStatus').Text)
-    Write-Output ('ATTACH '+(Field '_attachLabel').Text+' enabled='+(Field '_attachPouButton').IsEnabled+' selection='+((New-Object System.Web.Script.Serialization.JavaScriptSerializer).Serialize((Field '_chatSelection'))))
+    Write-Output ('ATTACH '+(Snapshot-MenuState).Item2+' enabled='+(Snapshot-MenuState).Item4+' selection='+((New-Object System.Web.Script.Serialization.JavaScriptSerializer).Serialize((Field '_chatSelection'))))
     Write-Output ('COMPOSER '+(JS 'JSON.stringify({state:window.__twinCatChat?.state(),composer:window.__twinCatSource?.composer(window.__twinCatChat?.state().sessionId)})'))
     throw ('Native automation did not reach: '+$Name)
 }
@@ -225,7 +237,8 @@ try {
     }
     $taskStartupClock=[Diagnostics.Stopwatch]::StartNew()
     Await-Task ($taskSession.StartAsync($taskConfig,$taskPort,$taskPassword)) | Out-Null
-    $taskControl = [Activator]::CreateInstance($taskAssembly.GetType('TwinCatAssistant.Native.AssistantControl'))
+    $taskConstructor = $taskAssembly.GetType('TwinCatAssistant.Native.AssistantControl').GetConstructor($taskFlags,$null,[type[]]@([string]),$null)
+    $taskControl = $taskConstructor.Invoke([object[]]@([string](Join-Path $taskRoot 'credential')))
     $taskInitialPreferences = [Activator]::CreateInstance($taskAssembly.GetType('TwinCatAssistant.Native.NativeChatPreferences'),[object[]]@([string](Join-Path $taskRoot 'initial-preferences')))
     Set-Field '_chatPreferences' $taskInitialPreferences
     Set-Field '_chatBrowserProfile' (Join-Path $taskRoot 'browser')
@@ -233,7 +246,10 @@ try {
     Set-Field '_chatBindings' ($taskStoreType.GetConstructor([type[]]@([string])).Invoke([object[]]@([string](Join-Path $taskRoot 'bindings'))))
     $taskWorkspaceValue = Join-Path $taskConfig.StateRoot 'workspace'
     Set-Field '_chatWorkspace' ([Func[string]]{ return $taskWorkspaceValue }.GetNewClosure())
-    Set-Field '_chatConfiguration' ([Func[TwinCatAssistant.Native.NativeChatConfiguration]]{ return $taskConfig }.GetNewClosure())
+    # Configuration loads on a .NET worker that has no PowerShell runspace.
+    $taskConfigurationConstant = [Linq.Expressions.Expression]::Constant($taskConfig)
+    $taskConfigurationType = [Func[TwinCatAssistant.Native.NativeChatConfiguration]]
+    Set-Field '_chatConfiguration' ([Linq.Expressions.Expression]::Lambda($taskConfigurationType,$taskConfigurationConstant,[Linq.Expressions.ParameterExpression[]]@()).Compile())
     $taskCredentialsType = $taskAssembly.GetType('TwinCatAssistant.Native.NativeChatCredentials')
     $taskCredentials = $taskCredentialsType.GetConstructor([type[]]@([string])).Invoke([object[]]@([string](Join-Path $taskRoot 'credential')))
     $taskCredentials.Save($taskPassword)
@@ -245,7 +261,7 @@ try {
     (Field '_port').Text = [string]$taskPort
     Set-Snapshot 'PLC_A'
     Assert-Integration ((Field '_strip').Visibility -eq [Windows.Visibility]::Collapsed -and
-        (Field '_browser').Visibility -eq [Windows.Visibility]::Hidden -and
+        -not (Field '_browser').IsHitTestVisible -and
         (Field '_splash').Visibility -eq [Windows.Visibility]::Visible) 'before startup only the native TwinCAT Assistant loading screen is shown'
     # Read an actual 0.1.9 binding keyed by its old listener origin, then
     # rebind the same session after that IDE has exited and the port changed.
@@ -276,11 +292,22 @@ try {
     Assert-Integration ($taskBrowser.CoreWebView2 -and (Field '_autoConnectAttempted')) 'opening the native window connects chat without a separate connect click'
     Wait-JS "window.__twinCatInstall==='ready' && window.__twinCatChat.state().authenticated"
     Assert-Integration ((JS 'document.body.innerText.includes("Unlock OpenChamber")') -eq 'false') 'native sign-in authenticates without showing the password screen'
-    Wait-Native { (Field '_attachPouButton').IsEnabled -and (Field '_chatSelection').IsSelected -and (Field '_browser').Visibility -eq [Windows.Visibility]::Visible } 'automatic project chat for PLC_A' $(if($KnowledgeStateSource){600}else{40})
+    Wait-Native { (Snapshot-MenuState).Item4 -and (Field '_chatSelection').IsSelected -and (Field '_browser').Visibility -eq [Windows.Visibility]::Visible } 'automatic project chat for PLC_A' $(if($KnowledgeStateSource){600}else{40})
     Assert-Integration ((Field '_strip').Visibility -eq [Windows.Visibility]::Visible -and
         (Field '_browser').Visibility -eq [Windows.Visibility]::Visible -and
         (Field '_splash').Visibility -eq [Windows.Visibility]::Collapsed) 'hidden WebView initializes and authenticates, then reveals chat and bar together'
-    Assert-Integration (Field '_attachPouButton').IsEnabled 'opening a POU creates and binds its project chat automatically'
+    Assert-Integration (Snapshot-MenuState).Item4 'opening a POU creates and binds its project chat automatically'
+    if ((JS '!!window.__twinCatSource') -eq 'true') {
+        $taskDirty = [Activator]::CreateInstance($taskAssembly.GetType('TwinCatAssistant.Native.DirtyAssessment'))
+        $global:taskIntegrationSnapshot.Dirty = $taskDirty
+        foreach ($taskCase in @(@('known-clean','saved'),@('known-dirty','unsaved'),@('unknown','unknown'))) {
+            $taskDirty.State = $taskCase[0]
+            Invoke-Chat 'PermitCurrentChatAsync'
+            $taskHeader = (JS 'window.__twinCatSource.contextTexts(window.__twinCatChat.state().sessionId)[0]') | ConvertFrom-Json
+            Assert-Integration ($taskHeader -match '(?m)^Active object: FB_Motor$' -and
+                $taskHeader -match ('(?m)^Changes: '+$taskCase[1]+'$') -and $taskHeader -notmatch 'bRun :=') "native metadata reaches the matching chat with $($taskCase[1]) and no source"
+        }
+    }
     if ((JS '!!window.__twinCatSource') -eq 'true') {
         # Do not let an already-running poll publish the old readiness value
         # after the synthetic presentation delay has been installed.
@@ -291,10 +318,10 @@ try {
         $taskControl.GetType().GetMethod('ResetLoading',$taskFlags).Invoke($taskControl,@())
         Invoke-Chat 'PollChatSelectionAsync'
         Assert-Integration ((Field '_chatAdapterReady') -and
-            (Field '_browser').Visibility -eq [Windows.Visibility]::Hidden -and
+            -not (Field '_browser').IsHitTestVisible -and
             (Field '_splash').Visibility -eq [Windows.Visibility]::Visible) 'authenticated mounted chat still waits for committed history readiness'
         JS 'window.__twinCatSource.presentationReady=window.__fixturePresentation;delete window.__fixturePresentation' | Out-Null
-        Wait-Native { (Field '_browser').Visibility -eq [Windows.Visibility]::Visible } 'history readiness releases startup presentation'
+        Wait-Native { (Field '_browser').IsHitTestVisible } 'history readiness releases startup presentation'
         (Field '_chatHealth').Start()
     }
     # Simulate the gap between adapter installation and React mounting its chat.
@@ -307,7 +334,7 @@ try {
     $taskControl.GetType().GetMethod('ResetLoading',$taskFlags).Invoke($taskControl,@())
     Invoke-Chat 'PollChatSelectionAsync'
     Assert-Integration ((JS 'window.__twinCatChat.state().ready && window.__twinCatChat.state().authenticated') -eq 'true' -and
-        (Field '_strip').Visibility -eq [Windows.Visibility]::Collapsed -and (Field '_browser').Visibility -eq [Windows.Visibility]::Hidden) 'adapter readiness without a mounted chat keeps the loading screen visible'
+        (Field '_strip').Visibility -eq [Windows.Visibility]::Collapsed -and -not (Field '_browser').IsHitTestVisible) 'adapter readiness without a mounted chat keeps the loading screen visible'
     JS 'for(const {e,test,draft} of window.__fixtureChatMarkers){if(test)e.setAttribute("data-testid",test);if(draft)e.classList.add("oc-draft-center")}delete window.__fixtureChatMarkers' | Out-Null
     Wait-Native { (Field '_strip').Visibility -eq [Windows.Visibility]::Visible } 'chat presentation after mounting' 15
     (Field '_chatHealth').Start()
@@ -370,7 +397,7 @@ console.log(JSON.stringify({ backendStarts: status.backendStarts, backendConnect
         Wait-JS ("window.__twinCatInstall==='ready' && window.__twinCatChat.state().authenticated && window.__twinCatChat.state().documentId!=="+$taskThemeDocument)
         Wait-JS '["#1e63b8","#3d8bfd"].includes(window.__twinCatChat.state().theme?.primary)'
         Wait-Native { -not (Field '_chatActionPending') -and -not (Field '_automating') -and
-            (Field '_attachPouButton').IsEnabled -and
+            (Snapshot-MenuState).Item4 -and
             (Field '_chatSelection').sessionId -eq $taskThemeSession } 'project binding after cached-theme reload'
         Assert-Integration (@('#1e63b8','#3d8bfd') -contains ((JS 'window.__twinCatChat.state().theme?.primary') | ConvertFrom-Json)) 'canonical theme overrides an old browser cache after reload'
     }
@@ -378,20 +405,20 @@ console.log(JSON.stringify({ backendStarts: status.backendStarts, backendConnect
     Assert-Integration ((Field '_strip').Background.ToString() -eq ('#FF'+$taskThemeBackground.Substring(1).ToUpperInvariant())) 'the native bar follows the TwinCAT chat theme'
     $taskAgentColors = (JS '(()=>{const probe=document.createElement("span");probe.style.color="var(--primary)";document.body.append(probe);const p=getComputedStyle(probe).color;probe.remove();const a=[...document.querySelectorAll(".model-controls__agent-label")].map(e=>getComputedStyle(e).color);return JSON.stringify({p,a})})()') | ConvertFrom-Json | ConvertFrom-Json
     Assert-Integration (@($taskAgentColors.a).Count -gt 0 -and (@($taskAgentColors.a) | Where-Object { $_ -ne $taskAgentColors.p }).Count -eq 0) 'the read-only agent is shown in the TwinCAT accent color'
-    Invoke-Chat 'AttachClickAsync'; Pump 800
+    Invoke-SnapshotMenu; Pump 800
     Assert-Integration ((JS 'document.body.innerText.includes("FB_Motor / PLC_A")') -eq 'true') 'explicit native attach produces a real upstream composer chip'
     Invoke-Chat 'PollChatSelectionAsync'
-    Assert-Integration ((Field '_attachLabel').Text -eq 'Vorgemerkt' -and -not (Field '_attachPouButton').IsEnabled) 'attach button reports the staged revision'
+    Assert-Integration ((Snapshot-MenuState).Item2 -eq 'Vorgemerkt' -and -not (Snapshot-MenuState).Item4) 'overflow action reports the staged revision'
     Wait-Native { @((Field '_chatSelection').attachments).Count -eq 1 } 'composer chip readback'
     Assert-Integration (@((Field '_chatSelection').attachments)[0].reference.StartsWith('FB_Motor@PLC_A#')) 'composer reference retains exact POU identity'
     if ((JS '!!window.__twinCatSource') -eq 'true') {
         Assert-Integration ((JS 'window.__twinCatChat.state().attachmentState') -eq '"staged"') 'source contract confirms the actual composer reference'
     }
     JS 'document.querySelector(''div[title="FB_Motor / PLC_A"] button[aria-label]'').click()' | Out-Null
-    Wait-Native { (Field '_attachPouButton').IsEnabled } 'native attach button follows composer removal'
+    Wait-Native { (Snapshot-MenuState).Item4 } 'overflow action follows composer removal'
     Assert-Integration ((Field '_chatSelection').attachmentState -eq 'none' -and @((Field '_chatSelection').attachments).Count -eq 0) 'removing the composer chip clears the staged observation'
-    Invoke-Chat 'AttachClickAsync'; Pump 800
-    Wait-Native { (Field '_attachLabel').Text -eq 'Vorgemerkt' } 'the removed revision can be staged again'
+    Invoke-SnapshotMenu; Pump 800
+    Wait-Native { (Snapshot-MenuState).Item2 -eq 'Vorgemerkt' } 'the removed revision can be staged again'
     Assert-Integration ((JS '[...document.querySelectorAll("[role=dialog]")].some(e=>e.innerText.includes("Add project directory"))') -eq 'false') 'private chat workspace avoids the generic first-run project picker'
     Assert-Integration ((Field '_bannerText').Text.Contains('Modellanbieter') -and (Field '_banner').Visibility -eq [Windows.Visibility]::Visible) 'missing provider is explained with one action'
     JS "window.__fixtureProviderConnected=false;fetch('/api/integration/openai/connect/key',{method:'POST',headers:{'content-type':'application/json','x-opencode-directory':encodeURIComponent(window.__twinCatChat.state().directory),'x-opencode-directory-encoding':'uri'},body:JSON.stringify({key:'synthetic-not-a-real-api-key'})}).then(r=>window.__fixtureProviderConnected=r.status===204)" | Out-Null
@@ -449,7 +476,7 @@ console.log(JSON.stringify({ backendStarts: status.backendStarts, backendConnect
     $taskBindings = @(Get-ChildItem (Join-Path $taskRoot 'bindings') -Filter '*.json')
     Assert-Integration ($taskBindings.Count -eq 1 -and -not (Get-Content $taskBindings[0].FullName -Raw).Contains('synthetic context fixture')) 'persistent thread binding contains metadata but no source'
     Set-Snapshot 'PLC_B'
-    Wait-Native { (Field '_chatSelection').sessionId -ne $taskFirstSession -and (Field '_attachPouButton').IsEnabled } 'automatic switch to a PLC_B chat'
+    Wait-Native { (Field '_chatSelection').sessionId -ne $taskFirstSession -and (Snapshot-MenuState).Item4 } 'automatic switch to a PLC_B chat'
     Assert-Integration ((Field '_chatBinding').ProjectFile.EndsWith('PLC_B.plcproj')) 'switching PLC projects opens a separate chat for the new project'
     JS ("window.__fixturePrompt=null;fetch('/api/session/"+$taskFirstSession+"/message',{method:'POST',headers:{'content-type':'application/json'},body:'{}'}).then(r=>window.__fixturePrompt=r.status)") | Out-Null
     Wait-JS 'window.__fixturePrompt!==null'
@@ -458,9 +485,10 @@ console.log(JSON.stringify({ backendStarts: status.backendStarts, backendConnect
     $taskSelectionJson = (New-Object Web.Script.Serialization.JavaScriptSerializer).Serialize($taskFirstSession)
     JS ("window.__twinCatChat.selectSession("+$taskSelectionJson+")") | Out-Null
     Pump 800; Invoke-Chat 'PollChatSelectionAsync'; Invoke-Chat 'BindCurrentChatAsync'
-    Assert-Integration (-not (Field '_attachPouButton').IsEnabled -and (Field '_chatSelection').sessionId -eq $taskFirstSession) 'an existing project thread cannot be silently rebound to another PLC'
+    Assert-Integration (-not (Snapshot-MenuState).Item4 -and (Field '_chatSelection').sessionId -eq $taskFirstSession) 'an existing project thread cannot be silently rebound to another PLC'
     Assert-Integration ((Field '_bannerText').Text.Contains('PLC_A') -and (Field '_statusText').Text.Contains('PLC_A')) 'a foreign project chat is explained as read-only'
     if ((JS '!!window.__twinCatSource') -eq 'true') {
+        Assert-Integration ((JS '!window.__twinCatSource.contextTexts(window.__twinCatChat.state().sessionId)[0]?.includes("TwinCAT IDE context")') -eq 'true') 'foreign project chat receives no active-object metadata'
         JS ("window.__twinCatChat.selectSession("+(New-Object Web.Script.Serialization.JavaScriptSerializer).Serialize($taskSecondSession)+")") | Out-Null
         Wait-Native { (Field '_chatSelection').sessionId -eq $taskSecondSession -and $taskControl.GetType().GetMethod('CanPromptCurrentChat',$taskFlags).Invoke($taskControl,@()) } 'restore PLC_B before testing a failed project history read'
         JS 'window.__fixtureSessions=window.__twinCatSource.sessions;window.__twinCatSource.sessions=async()=>{throw new Error("synthetic history outage")}' | Out-Null
@@ -482,7 +510,7 @@ console.log(JSON.stringify({ backendStarts: status.backendStarts, backendConnect
     $taskDocumentBeforeReload = JS 'window.__twinCatChat.state().documentId'
     $script:taskReloadWasHidden = $false
     $taskReloadObserver = [EventHandler[Microsoft.Web.WebView2.Core.CoreWebView2NavigationStartingEventArgs]] {
-        $script:taskReloadWasHidden = (Field '_browser').Visibility -eq [Windows.Visibility]::Hidden -and
+        $script:taskReloadWasHidden = -not (Field '_browser').IsHitTestVisible -and
             (Field '_strip').Visibility -eq [Windows.Visibility]::Collapsed -and
             (Field '_splash').Visibility -eq [Windows.Visibility]::Visible
     }
@@ -558,7 +586,7 @@ console.log(JSON.stringify({ backendStarts: status.backendStarts, backendConnect
     $taskAutoChip = @((Field '_chatSelection').attachments)[0]
     Assert-Integration ($taskAutoChip.id -eq 'Aktiver Baustein' -and $taskAutoChip.reference.StartsWith('FB_Pump@PLC_A#') -and
         (JS '[...document.querySelectorAll("form div[title]")].filter(e=>e.title.includes("FB_Motor")).length===0') -eq 'true') 'switching POUs replaces the automatically attached chip in place instead of adding one'
-    Assert-Integration ((Field '_attachLabel').Text -eq 'Vorgemerkt' -and (Field '_historyButton').IsEnabled) 'automatic attachment leaves the bar enabled and reports the active POU as attached'
+    Assert-Integration ((Snapshot-MenuState).Item2 -eq 'Vorgemerkt' -and (Field '_historyButton').IsEnabled) 'automatic attachment leaves the bar enabled and reports the active POU as attached'
     if ((JS '!!window.__twinCatSource') -eq 'true') {
         Wait-JS '[...document.querySelectorAll("button")].some(b=>b.textContent.trim()==="Beibehalten")'
         JS '[...document.querySelectorAll("button")].find(b=>b.textContent.trim()==="Beibehalten").click()' | Out-Null
@@ -596,7 +624,7 @@ console.log(JSON.stringify({ backendStarts: status.backendStarts, backendConnect
     $global:taskIntegrationSnapshot = $null
     $taskControl.GetType().GetMethod('RenderContext',$taskFlags).Invoke($taskControl,[object[]]@($null,'Synthetic unsupported editor'))
     Invoke-Chat 'PollChatSelectionAsync'
-    Assert-Integration ($taskControl.GetType().GetMethod('CanPromptCurrentChat',$taskFlags).Invoke($taskControl,@()) -and -not (Field '_attachPouButton').IsEnabled) 'project chat stays usable without a supported POU editor while native source attachment stays disabled'
+    Assert-Integration ($taskControl.GetType().GetMethod('CanPromptCurrentChat',$taskFlags).Invoke($taskControl,@()) -and -not (Snapshot-MenuState).Item4) 'project chat stays usable without a supported POU editor while native source attachment stays disabled'
     Assert-Integration ((Field '_objectName').Text -eq 'PLC_A') 'project identity stays visible for a DUT or another unsupported editor'
     $global:taskIntegrationProject = $null
     $taskControl.GetType().GetMethod('RenderProjectContext',$taskFlags).Invoke($taskControl,[object[]]@($null,'Synthetic no-project state'))
@@ -606,12 +634,16 @@ console.log(JSON.stringify({ backendStarts: status.backendStarts, backendConnect
     Invoke-Chat 'NewProjectChatAsync'; Invoke-Chat 'PollChatSelectionAsync'
     Assert-Integration ((Field '_chatBinding').IsGeneral) 'a general chat can be started without any active ST editor'
     Assert-Integration ($taskControl.GetType().GetMethod('CanPromptCurrentChat',$taskFlags).Invoke($taskControl,@())) 'general chat accepts normal conversation without a project wizard'
-    Assert-Integration (-not (Field '_attachPouButton').IsEnabled) 'general chat does not authorize native source disclosure'
+    Assert-Integration (-not (Snapshot-MenuState).Item4) 'general chat does not authorize native source disclosure'
     if ($McpSettingsPath) {
         Wait-JS "window.__twinCatChat.state().mcp.some(s=>s.name==='knowledge') && !window.__twinCatChat.state().mcp.some(s=>s.name==='engineering')"
         Assert-Integration $true 'a general chat has Knowledge tools and no engineering server'
     }
     Set-Snapshot 'PLC_A'
+    if ((JS '!!window.__twinCatSource') -eq 'true') {
+        Invoke-Chat 'PermitCurrentChatAsync'
+        Assert-Integration ((JS '!window.__twinCatSource.contextTexts(window.__twinCatChat.state().sessionId)[0]?.includes("TwinCAT IDE context")') -eq 'true') 'opening a POU leaves an unbound general chat without active-object metadata'
+    }
     JS ("window.__twinCatChat.selectSession("+$taskSelectionJson+")") | Out-Null
     Pump 800
     # Return to the existing project chat and clear fixture chips/overlays before

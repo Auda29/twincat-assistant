@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import { verifyManifest } from '../scripts/application-manifest.mjs';
 import { applicationRoot, requirePackage, verifyPackageIfPresent } from './package-integrity.mjs';
 import { readJsonFile, statePaths, inspectState } from './state.mjs';
-import { createOpenCodeConfig, previousBeta16OpenCodeConfig, previousOpenCodeConfigs, previousPolicyConfig, validateSettings } from './config.mjs';
+import { createOpenCodeConfig, previousBeta16OpenCodeConfig, previousFocusOpenCodeConfig, previousOpenCodeConfigs, previousPolicyConfig, validateSettings } from './config.mjs';
 import { ANALYSIS_PROFILE, analysisSystemPrompt } from './agent-prompts.mjs';
 import { owningTwinCatProjectPath, previousProjectPolicies, savedEngineeringConfig, verifiedTwinCatProject } from './native-mcp.mjs';
 import { C0_ANALYSIS_PROMPTS } from './analysis-prompts-c0.mjs';
@@ -39,9 +39,11 @@ const LEGACY_BETA_POLICIES = new Map([
 ]);
 // Beta 15 and 16 shipped the same generator and embedded Knowledge entrypoint.
 const BETA16_CONFIG = '653dead6b630be8674e692edf6100873d069476c94ea08004631a325e106af41';
+const BEFORE_FOCUS_CONFIG = '16ca61b13cdedede8f57a58fba299d369a97248b1a1c62fdf1e96a493d4089bd';
 const C0_COMPATIBLE_CONFIGS = new Set([
  BETA16_CONFIG,
- '16ca61b13cdedede8f57a58fba299d369a97248b1a1c62fdf1e96a493d4089bd',
+ BEFORE_FOCUS_CONFIG,
+ 'c46a9e68c6af976455eb64f455fcd4c5ce7e757eee3cd3ecc0f69ed8099c5fe3',
 ]);
 const hash = text => createHash('sha256').update(text).digest('hex');
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
@@ -77,9 +79,9 @@ export async function verifyRollbackTarget(target, installation) {
  const targetHash = hash(await source(target,'config'));
  let policy = LEGACY_BETA_POLICIES.get(targetHash);
  if (targetEntry === EMBEDDED_PYTHON) {
-   if (targetHash !== BETA16_CONFIG && targetHash !== hash(await source(applicationRoot,'config')))
+   if (targetHash !== BETA16_CONFIG && targetHash !== BEFORE_FOCUS_CONFIG && targetHash !== hash(await source(applicationRoot,'config')))
      throw new Error('Unknown embedded Knowledge target policy');
-   policy = { owningProject: true, legacyKnowledgeTimeouts: targetHash === BETA16_CONFIG };
+   policy = { owningProject: true, legacyKnowledgeTimeouts: targetHash === BETA16_CONFIG, beforeFocus: targetHash === BEFORE_FOCUS_CONFIG };
  } else if (!policy) {
    for(const [name,digest] of Object.entries(C0_SOURCES)) if(hash(await source(target,name))!==digest) throw new Error('Unknown C0 target capability');
    if (!C0_COMPATIBLE_CONFIGS.has(hash(await source(applicationRoot,'config'))))
@@ -108,8 +110,11 @@ function targetConfiguration(settings, { target, policy }, project = false) {
  const run = runtime(target);
  if (project && policy.project !== undefined) return previousProjectPolicies(settings, run)[policy.project];
  if (!project && policy.profile !== undefined) return previousOpenCodeConfigs(settings, run)[policy.profile];
- const config = policy.legacyKnowledgeTimeouts ? previousBeta16OpenCodeConfig(settings, run) : createOpenCodeConfig(settings, run);
- return project ? projectConfig(config, analysisSystemPrompt({ knowledge:true, engineering:true, project:true })) : config;
+ const generate = policy.legacyKnowledgeTimeouts ? previousBeta16OpenCodeConfig
+   : policy.beforeFocus ? previousFocusOpenCodeConfig : createOpenCodeConfig;
+ const config = generate(settings, run);
+ const activeObjectFocus = !policy.legacyKnowledgeTimeouts && !policy.beforeFocus;
+ return project ? projectConfig(config, analysisSystemPrompt({ knowledge:true, engineering:true, project:true }, { activeObjectFocus })) : config;
 }
 function c0(settings, project) {
  return C0_ANALYSIS_PROMPTS[project?'project':'profile'][project?Number(Boolean(settings.knowledge)):2*Number(Boolean(settings.knowledge))+Number(Boolean(settings.engineering))];

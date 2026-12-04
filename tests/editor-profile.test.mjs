@@ -41,8 +41,9 @@ test('historical Analysis prompts and complete C2 and Beta 6 configurations keep
     const settings = { ...(knowledge && { knowledge: { executable: resolve('tests/fixtures/knowledge.exe') } }),
       ...(engineering && { engineering: { entrypoint: resolve('tests/fixtures/engineering.mjs'), config: resolve('tests/fixtures/engineering.json') } }) };
     const history = previousOpenCodeConfigs(settings, { node: 'legacy-node', knowledgeClient: 'legacy-client' });
-    assert.equal(digest(JSON.stringify(history.at(-1), normalize)), known[index]);
-    assert.equal(history.at(-1).agents[EDITOR_PROFILE], undefined);
+    const c2 = history.findLast(config => config.agents[ANALYSIS_PROFILE].system === C2_ANALYSIS_PROMPTS.profile[index]);
+    assert.equal(digest(JSON.stringify(c2, normalize)), known[index]);
+    assert.equal(c2.agents[EDITOR_PROFILE], undefined);
     assert.equal(digest(JSON.stringify(history[1], normalize)), beta6[index++]);
     assert.equal(history[1].agents[DEBUG_PROFILE], undefined);
   }

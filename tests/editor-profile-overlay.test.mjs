@@ -63,6 +63,31 @@ function approve(api, profile = 'twincat-editor') {
   assert.equal(api.twinCatSource.ackProfileRequest('a', request.id), true);
 }
 
+test('active-object metadata exposes only the scoped identity and observed change state', async () => {
+  const { api, sendPolicy } = await makeBridge();
+  api.twinCatSource.activate();
+  api.publishTwinCatView('a', 'C:/project', true);
+  for (const changes of ['saved', 'unsaved', 'unknown', undefined]) {
+    api.twinCatSource.setContext('a', { ...context, changes }, 'exact-project');
+    const [header] = api.twinCatContextTexts('a');
+    assert.match(header, /^TwinCAT IDE context, metadata only/);
+    assert.match(header, /\nActive object: A\n/);
+    assert.ok(header.includes('\nChanges: ' + (changes ?? 'unknown') + '\n'));
+    assert.match(header, /does not verify the unsaved editor buffer/);
+  }
+  for (const invalid of [{ changes: 'dirty' }, { changes: null }, { changes: true }, { implementation: 'secret ST' }]) {
+    assert.throws(() => api.twinCatSource.setContext('a', { ...context, ...invalid }));
+  }
+  const policy = sendPolicy();
+  for (const [session, directory] of [['general', 'C:/project'], ['a', 'C:/foreign']]) {
+    const [text] = policy.contextTexts(session, policy.profileForChat(session, directory), policy.isSelectedChat(session, directory));
+    assert.match(text, /^Active profile: Analysis/);
+    assert.doesNotMatch(text, /metadata only|PLC project:|Active object:|Changes:/);
+  }
+  api.twinCatSource.setContext('a', null);
+  assert.doesNotMatch(api.twinCatContextTexts('a')[0], /metadata only|Changes:/);
+});
+
 test('Editor requires native enable on the exact committed chat and revokes on identity changes', async () => {
   const { api, select } = await makeBridge();
   assert.deepEqual(names(api.twinCatSelectableAgents(agents)), names(agents));

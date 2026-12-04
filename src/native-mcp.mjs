@@ -3,7 +3,7 @@ import { lstat, mkdir, open, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readJsonFile, inspectState } from './state.mjs';
-import { createOpenCodeConfig, previousBeta16OpenCodeConfig, previousPolicyConfig, validateSettings } from './config.mjs';
+import { createOpenCodeConfig, previousBeta16OpenCodeConfig, previousFocusOpenCodeConfig, previousPolicyConfig, validateSettings } from './config.mjs';
 import { ANALYSIS_PROFILE, previousAnalysisPrompts, analysisSystemPrompt } from './agent-prompts.mjs';
 import { BETA12_ANALYSIS_PROMPTS } from './analysis-prompts-beta12.mjs';
 import { BETA13_ANALYSIS_PROMPTS } from './analysis-prompts-beta13.mjs';
@@ -109,9 +109,9 @@ export function savedEngineeringConfig({ project, twincatProject }) {
   };
 }
 
-function projectConfiguration({ mcp, agents }) {
+function projectConfiguration({ mcp, agents }, activeObjectFocus = true) {
   // Provider and default model belong to the protected global profile.
-  const agent = { ...agents[ANALYSIS_PROFILE], system: analysisSystemPrompt({ knowledge: true, engineering: true, project: true }) };
+  const agent = { ...agents[ANALYSIS_PROFILE], system: analysisSystemPrompt({ knowledge: true, engineering: true, project: true }, { activeObjectFocus }) };
   return { mcp, agents: { [ANALYSIS_PROFILE]: agent } };
 }
 
@@ -124,7 +124,8 @@ export function previousProjectPolicies(settings, runtime) {
     ...typedPrompts.map(system => previousPolicyConfig(settings, runtime, system, { typedKnowledge: true })),
     previousPolicyConfig(settings, runtime, BETA13_ANALYSIS_PROMPTS.project[index], { beta13: true }),
   ].map(({ mcp, agents }) => ({ mcp, agents }));
-  if (settings.knowledge) historical.push(projectConfiguration(previousBeta16OpenCodeConfig(settings, runtime)));
+  if (settings.knowledge) historical.push(projectConfiguration(previousBeta16OpenCodeConfig(settings, runtime), false));
+  historical.push(projectConfiguration(previousFocusOpenCodeConfig(settings, runtime), false));
   return historical;
 }
 

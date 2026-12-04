@@ -26,11 +26,15 @@ internal static class HostTextTests
         {
             HostText.SetLanguage("de");
             var saved = HostText.Get("H060");
+            var attachSnapshot = HostText.Get("AttachActiveSnapshot");
+            var bindSnapshot = HostText.Get("BindAndAttachSnapshot");
             var userTitle = new string(saved.ToCharArray());
             var code = "\tIF Sprache = 'Deutsch' THEN\r\n\tEND_IF";
             var message = HostText.Format("H050", code);
             HostText.SetLanguage("en");
             Check(HostText.Get("H060") == "Saved", "English native label");
+            Check(HostText.Description(attachSnapshot)!.Render() == "Attach active block as snapshot"
+                && HostText.Description(bindSnapshot)!.Render() == "Bind chat to PLC project and attach snapshot", "English snapshot menu actions");
             Check(HostText.Description(saved)!.Render() == "Saved", "An existing UI label resolves the new language");
             Check(HostText.Description(userTitle) == null && userTitle == "Gespeichert", "An identical user title is never treated as a UI resource");
             Check(HostText.Description(message)!.Render().Contains(code, StringComparison.Ordinal), "Code parameter stays byte-identical across a language switch");
@@ -38,6 +42,8 @@ internal static class HostTextTests
             Check(HostText.Culture.Name == "en-US", "English number/date culture");
             HostText.SetLanguage("de");
             Check(HostText.Get("H060") == "Gespeichert" && HostText.Culture.Name == "de-DE", "German round trip");
+            Check(HostText.Description(attachSnapshot)!.Render() == "Aktuellen Baustein als Snapshot anhängen"
+                && HostText.Description(bindSnapshot)!.Render() == "Chat an SPS-Projekt binden und Snapshot anhängen", "German snapshot menu actions");
             Check(HostText.DisplayStatus("Shell executable version 16.0 differs from the alpha target.").Contains("16.0", StringComparison.Ordinal), "Host-version diagnostic keeps its dynamic value");
             Check(HostText.DisplayStatus("TwinCAT 3.1.4024.79 is not a verified build of the alpha target.").StartsWith("TwinCAT 3.1.4024.79 ist", StringComparison.Ordinal), "Host-build diagnostic is localized without translating its version");
             Check(HostText.Description(message)!.Render().Contains(code, StringComparison.Ordinal), "German round trip retains source parameter");

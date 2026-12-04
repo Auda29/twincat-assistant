@@ -318,10 +318,12 @@ namespace TwinCatAssistant.Native
         }
         private object ChatContextMetadata(ActiveEditorSnapshot active, NativeProjectIdentity project)
         {
+            var changes = active?.Dirty?.State == "known-dirty" ? "unsaved"
+                : active?.Dirty?.State == "known-clean" ? "saved" : "unknown";
             return new { project = ProjectName(project.ProjectFile), @object = active?.ObjectName,
                 treePath = active?.Identity?.TreePath, sourceKind = active?.SourceKind,
                 objectKind = active?.ObjectKind, owner = active?.OwnerName, member = active?.MemberPath,
-                reference = active == null ? null : ChatContextPolicy.ReferenceId(active) };
+                changes, reference = active == null ? null : ChatContextPolicy.ReferenceId(active) };
         }
 
         // One pass of automatic steps. Attachment retries are bounded and
@@ -438,13 +440,13 @@ namespace TwinCatAssistant.Native
             ThreadHelper.ThrowIfNotOnUIThread();
             try
             {
-                if (_attachPouButton != null && !_disposed)
+                if (_moreButton != null && !_disposed)
                 {
                     RenderLoading();
                     LayoutSidebar();
                 }
 
-                if (_attachPouButton == null || _disposed || _holdingView)
+                if (_moreButton == null || _disposed || _holdingView)
                     return;
                 RenderKnowledge();
                 // Automatic attachment runs quietly; only operator actions disable the bar.
@@ -454,21 +456,8 @@ namespace TwinCatAssistant.Native
                 _historyButton.IsEnabled = ready;
                 _newChatButton.IsEnabled = ready;
                 _newChatButton.ToolTip = identity == null ? HostText.Get("H047") : HostText.Format("H048", new object[] { ProjectName(identity.ProjectFile) });
-                // Attach button: the one explicit disclosure action.
-                var revision = ChatContextPolicy.Revision(_chatActive);
                 var chip = HasCurrentChatBinding() ? ActiveChip() : null;
-                // Keep one auto-chip, but do not claim it is staged until the input
-                // queue or the original composer confirms its exact POU revision.
-                var autoPending = _chatPreferences.AutoAttach && revision != null && chip?.revision != revision && HasCurrentChatBinding() && (_autoAttaching || _autoAttachment.CanAttempt(AutoAttachmentKey(revision), DateTime.UtcNow));
-                var attachedCurrent = revision != null && chip?.revision == revision;
-                var staging = autoPending || (attachedCurrent && _chatSelection.attachmentState == "staging");
-                var reference = _chatActive?.Identity == null ? null : ChatContextPolicy.ReferenceId(_chatActive);
-                var submittedCurrent = !attachedCurrent && reference != null && revision != null && HasCurrentChatBinding() && _chatSelection.submittedAttachments?.Any(item => item?.reference == reference && item.revision == revision) == true;
-                var stale = !attachedCurrent && chip != null;
-                _attachPouButton.IsEnabled = ready && _chatActive?.Identity != null && !foreign && !attachedCurrent && !staging && _chatSelection?.IsSelected == true && _chatSelection.presentationReady;
-                _attachLabel.Text = staging ? HostText.Get("H001") : attachedCurrent ? HostText.Get("H002") : submittedCurrent ? HostText.Get("H003") : stale ? HostText.Get("H004") : HostText.Get("H000");
-                _attachIcon.Data = AssistantTheme.Icon(attachedCurrent ? "check" : stale ? "refresh" : "attach");
-                _attachPouButton.ToolTip = _chatActive?.Identity == null ? HostText.Format("H049", new object[] { _attachLabel.Text }) : attachedCurrent ? HostText.Format("H050", new object[] { _chatActive.ObjectName }) : HostText.Format("H051", new object[] { _attachLabel.Text, _chatActive.ObjectName });
+                var stale = chip != null && chip.revision != ChatContextPolicy.Revision(_chatActive);
                 // Status chip.
                 string status, tone;
                 // The chip describes the POU context; connection problems use the banner.
@@ -515,6 +504,8 @@ namespace TwinCatAssistant.Native
                 _statusDot.SetResourceReference(Shape.FillProperty, "Tc." + tone);
                 _statusText.SetResourceReference(TextBlock.ForegroundProperty, tone == "Neutral" ? "Tc.Muted" : "Tc." + tone);
                 _statusChip.ToolTip = _chatActive?.SourceNotice == null ? status : HostText.Format("SourceState", status, HostText.DisplayStatus(_chatActive.SourceNotice));
+                System.Windows.Automation.AutomationProperties.SetName(_statusChip, status);
+                System.Windows.Automation.AutomationProperties.SetHelpText(_pouButton, status);
                 // Model provider status lives in Diagnose.
                 var allowed = _chatSelection?.allowedProviders ?? new string[0];
                 var connected = _chatSelection?.providers ?? new ChatProviderChoice[0];
@@ -535,7 +526,7 @@ namespace TwinCatAssistant.Native
         private void RefreshBanner()
         {
             ThreadHelper.ThrowIfNotOnUIThread();
-            if (_attachPouButton == null || _disposed) return;
+            if (_moreButton == null || _disposed) return;
             var ready = (!_chatActionPending || _autoAttaching) && _chatAdapterReady && _chatSelection?.authenticated == true;
             var identity = _chatProject;
             var foreign = _chatSelection?.IsSelected == true && _chatBinding != null && !_chatBinding.IsGeneral && identity != null && !_chatBinding.SameProjectContext(identity);
@@ -659,6 +650,8 @@ namespace TwinCatAssistant.Native
                 var exportReady = ready && _chatSelection?.IsSelected == true && _chatSelection.canExport && !_threadExporting;
                 MenuRow("copy", HostText.Get("H101"), HostText.Get("H102"), exportReady, () => ExportThreadAsync(false));
                 MenuRow("download", HostText.Get("H103"), HostText.Get("H104"), exportReady, () => ExportThreadAsync(true));
+                var snapshot = SnapshotMenuState();
+                MenuRow(snapshot.icon, snapshot.label, snapshot.detail, snapshot.enabled, AttachClickAsync);
                 MenuRow("attach", HostText.Get("H105"), HostText.Get("H106"), true, ToggleAutoAttachAsync, MenuSwitch(_chatPreferences.AutoAttach));
                 MenuRow("debug", HostText.Get("AutoDebugLabel"), HostText.Get("AutoDebugDetail"), true, ToggleAutoDebugAsync, MenuSwitch(_chatPreferences.AutoDebug));
                 // Model providers: a single choice among the connected ones.
@@ -780,6 +773,7 @@ namespace TwinCatAssistant.Native
             row.Content = grid;
             row.IsEnabled = enabled;
             System.Windows.Automation.AutomationProperties.SetName(row, label);
+            if (detail != null) System.Windows.Automation.AutomationProperties.SetHelpText(row, detail);
             _menuItems.Children.Add(row);
         }
 
@@ -1164,12 +1158,49 @@ namespace TwinCatAssistant.Native
             _chatBindings.Bind(binding); _chatSelection = selection; _chatBinding = binding;
         }
 
-        // Attach click: a general or unbound conversation becomes this
-        // project's chat first, then the current snapshot is staged.
+        private (string icon, string label, string detail, bool enabled) SnapshotMenuState()
+        {
+            var label = HostText.Get("AttachActiveSnapshot");
+            if (_chatActive?.Identity == null)
+                return ("attach", label, HostText.Get("AttachSnapshotNeedsObject"), false);
+            if (_chatBinding != null && !_chatBinding.IsGeneral && !_chatBinding.SameProjectContext(_chatProject))
+                return ("attach", label, HostText.Format("H085", ProjectName(_chatBinding.ProjectFile)), false);
+
+            var bound = HasCurrentChatBinding();
+            var revision = ChatContextPolicy.Revision(_chatActive);
+            var chip = bound ? ActiveChip() : null;
+            var staged = revision != null && chip?.revision == revision;
+            var staging = (staged && _chatSelection.attachmentState == "staging")
+                || (bound && !staged && revision != null && _chatPreferences.AutoAttach
+                    && (_autoAttaching || _autoAttachment.CanAttempt(AutoAttachmentKey(revision), DateTime.UtcNow)));
+            if (staging)
+                return ("attach", HostText.Get("H001"), null, false);
+            if (staged)
+                return ("check", HostText.Get("H002"), HostText.Format("H050", _chatActive.ObjectName), false);
+
+            var ready = !_disposed && !_chatActionPending && _chatAdapterReady && _chatSelection?.IsSelected == true
+                && _chatSelection.authenticated && _chatSelection.presentationReady && !_chatSelection.manualAttachmentPending;
+            if (_chatBinding?.IsGeneral == true && !bound)
+            {
+                var changesChat = _mcpEnabled && !SameDirectory(_chatSelection?.directory, _projectWorkspace);
+                return ("attach", HostText.Get(changesChat ? "OpenProjectAndAttachSnapshot" : "BindAndAttachSnapshot"),
+                    HostText.Get("AttachSnapshotDetail"), ready);
+            }
+            if (chip != null) label = HostText.Get("RefreshAttachedSnapshot");
+            else if (bound && revision != null)
+            {
+                var reference = ChatContextPolicy.ReferenceId(_chatActive);
+                if (_chatSelection.submittedAttachments?.Any(item => item?.reference == reference && item.revision == revision) == true)
+                    label = HostText.Get("AttachSnapshotAgain");
+            }
+            return (chip == null ? "attach" : "refresh", label, HostText.Get("AttachSnapshotDetail"), ready);
+        }
+
+        // A general or unbound conversation needs a project binding before staging.
         private async Task AttachClickAsync()
         {
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-            if (_chatActionPending || !_chatAdapterReady || _chatActive?.Identity == null) return;
+            if (!SnapshotMenuState().enabled) return;
             if (!HasCurrentChatBinding())
             {
                 if (_chatSelection?.IsSelected != true || (_mcpEnabled && !SameDirectory(_chatSelection.directory, _projectWorkspace))) { await NewChatAsync(false); }

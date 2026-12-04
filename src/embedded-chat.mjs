@@ -240,8 +240,10 @@ export function createChatAdapter({ ui, sessions, input, config, source = null, 
       permission = next;
       if (!permission) clearPending();
       const context = permission?.context;
-      if (context && (Object.keys(context).some(key => !['project', 'object', 'treePath', 'sourceKind', 'reference', 'objectKind', 'owner', 'member'].includes(key))
+      if (context && (permission.contextKey === 'general'
+        || Object.keys(context).some(key => !['project', 'object', 'treePath', 'sourceKind', 'reference', 'objectKind', 'owner', 'member', 'changes'].includes(key))
         || typeof context.project !== 'string' || context.project.length > 200
+        || (Object.hasOwn(context, 'changes') && !['saved', 'unsaved', 'unknown'].includes(context.changes))
         || (context.reference != null && (typeof context.reference !== 'string' || context.reference.length > 128))
         || ['object', 'treePath', 'sourceKind', 'objectKind', 'owner', 'member'].some(key => context[key] != null && (typeof context[key] !== 'string' || context[key].length > 2048)))) {
         permission = null;

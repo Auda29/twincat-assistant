@@ -38,8 +38,13 @@ export function validateTwinCatGeneratedTitle(value: string): string {
 }
 
 type Reference = { id: string; title: string; revision: string | null; reference: string; mode: 'following' | 'manual' };
-type Context = { project: string; object: string | null; treePath: string | null; sourceKind: string | null; reference?: string | null;
-  objectKind?: string | null; owner?: string | null; member?: string | null };
+const contextField = z.string().max(2048).nullish();
+const contextSchema = z.object({
+  project: z.string().max(200), object: contextField, treePath: contextField, sourceKind: contextField,
+  objectKind: contextField, owner: contextField, member: contextField, reference: z.string().max(128).nullish(),
+  changes: z.enum(['saved', 'unsaved', 'unknown']).optional(),
+}).strict();
+type Context = z.infer<typeof contextSchema>;
 let active = false;
 const embeddingListeners = new Set<() => void>();
 export const isTwinCatEmbedded = () => active;
@@ -288,13 +293,15 @@ export function twinCatContextTexts(sessionId: string | null, profile = sessionI
   if (!active || !sessionId) return [];
   const value = includeContext && context?.sessionId === sessionId ? context.value : null;
   const label = profile === TWINCAT_DEBUG_PROFILE ? 'Debug' : profile === TWINCAT_EDITOR_PROFILE ? 'Editor' : 'Analysis';
-  return ['TwinCAT IDE context, metadata only. Observed when this message was composed.\n'
-    + 'Active profile: ' + label + ' (' + profile + '). '
-    + 'Earlier messages in this conversation may have used a different profile. Current tool permissions follow the active profile.'
-    + (value ? '\nPLC project: ' + value.project + '\nActive object: ' + (value.object ?? 'none')
+  const profileText = 'Active profile: ' + label + ' (' + profile + '). '
+    + 'Earlier messages in this conversation may have used a different profile. Current tool permissions follow the active profile.';
+  if (!value) return [profileText];
+  return ['TwinCAT IDE context, metadata only. Observed when this message was composed.\n' + profileText
+    + '\nPLC project: ' + value.project + '\nActive object: ' + (value.object ?? 'none')
     + '\nObject kind: ' + (value.objectKind ?? 'unknown') + '\nOwning POU: ' + (value.owner ?? 'unknown')
     + '\nMember: ' + (value.member || 'POU body')
-    + '\nTree path: ' + (value.treePath ?? 'none') + '\nSource observation: ' + (value.sourceKind ?? 'unknown') : '')
+    + '\nTree path: ' + (value.treePath ?? 'none') + '\nSource observation: ' + (value.sourceKind ?? 'unknown')
+    + '\nChanges: ' + (value.changes ?? 'unknown')
     + '\nThis metadata contains no source code and does not verify the unsaved editor buffer. '
     + 'Attached snapshots and saved files returned by engineering tools are separate sources.'];
 }
@@ -359,7 +366,7 @@ export const twinCatSource = {
   setContext(sessionId: string, value: Context | null, projectKey = value?.project) {
     const before = twinCatActiveProfile();
     const eligible = canRequestTwinCatProfile();
-    context = projectKey ? { sessionId, projectKey, value } : null;
+    context = projectKey ? { sessionId, projectKey, value: value === null ? null : contextSchema.parse(value) } : null;
     if (requestedProfile && (sessionId !== requestedProfile.sessionId || context?.projectKey !== requestedProfile.project)) clearProfileRequest();
     if (editorProfile && (sessionId !== editorProfile.sessionId || context?.projectKey !== editorProfile.project)) revokeTwinCatEditor();
     if (before !== twinCatActiveProfile() || eligible !== canRequestTwinCatProfile()) notifyTwinCatProfile();

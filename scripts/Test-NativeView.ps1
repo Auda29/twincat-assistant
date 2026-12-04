@@ -1,7 +1,8 @@
 param(
     [string]$OutputDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'local-data/native-view'),
     # Built X86 host to render; defaults to the regular Release output.
-    [string]$BinDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'native/IdeHost/X86/bin/Release/net472')
+    [string]$BinDirectory = (Join-Path (Split-Path $PSScriptRoot -Parent) 'native/IdeHost/X86/bin/Release/net472'),
+    [switch]$IsolatedCredentials
 )
 $ErrorActionPreference = 'Stop'
 if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') {
@@ -44,11 +45,16 @@ function Assert-View([bool]$Result, [string]$Name) {
 }
 function Get-ViewField([string]$Name) { $taskControl.GetType().GetField($Name, $taskFlags).GetValue($taskControl) }
 function Set-ViewField([string]$Name,$Value) { $taskControl.GetType().GetField($Name,$taskFlags).SetValue($taskControl,$Value) }
+function New-ViewControl {
+    $taskType = $taskAssembly.GetType('TwinCatAssistant.Native.AssistantControl')
+    if (-not $IsolatedCredentials) { return [Activator]::CreateInstance($taskType) }
+    $taskConstructor = $taskType.GetConstructor($taskFlags,$null,[type[]]@([string]),$null)
+    return $taskConstructor.Invoke([object[]]@([string](Join-Path $OutputDirectory 'fixture-credentials')))
+}
 function Set-ViewWidth([double]$Width) {
     $taskControl.Width = $Width
     $taskControl.Height = 760
-    # The strip collapses the attach label from its SizeChanged handler; the
-    # second pass lays out that compact state.
+    # The second pass lays out the compact status chip after SizeChanged.
     foreach ($taskPass in 1..2) {
         $taskControl.Measure((New-Object Windows.Size($Width,760)))
         $taskControl.Arrange((New-Object Windows.Rect(0,0,$Width,760)))
@@ -65,12 +71,6 @@ function Test-Shown([Windows.UIElement]$Element) {
 }
 function Get-ViewBounds([Windows.FrameworkElement]$Element) {
     $Element.TransformToAncestor($taskControl).TransformBounds((New-Object Windows.Rect(0,0,$Element.ActualWidth,$Element.ActualHeight)))
-}
-function Get-TextWidth([Windows.Controls.TextBlock]$Text) {
-    $taskTypeface = New-Object Windows.Media.Typeface($Text.FontFamily,$Text.FontStyle,$Text.FontWeight,$Text.FontStretch)
-    $taskFormatted = New-Object Windows.Media.FormattedText($Text.Text,[Globalization.CultureInfo]::CurrentUICulture,
-        [Windows.FlowDirection]::LeftToRight,$taskTypeface,$Text.FontSize,[Windows.Media.Brushes]::Black,1.0)
-    $taskFormatted.WidthIncludingTrailingWhitespace
 }
 function Save-View([string]$State) {
     foreach ($taskWidth in @(340,520,900)) {
@@ -93,7 +93,7 @@ try {
     $taskShell = [Reflection.Assembly]::LoadFrom($global:taskNativeViewReferences['Microsoft.VisualStudio.Shell.15.0'])
     $taskThreadHelper = $taskShell.GetType('Microsoft.VisualStudio.Shell.ThreadHelper')
     $taskThreadHelper.GetMethod('SetUIThread', [Reflection.BindingFlags]'Static,NonPublic,Public').Invoke($null,@())
-    $taskControl = [Activator]::CreateInstance($taskAssembly.GetType('TwinCatAssistant.Native.AssistantControl'))
+    $taskControl = New-ViewControl
     $taskControl.Background = [Windows.Media.Brushes]::White
     $taskControl.Foreground = [Windows.Media.Brushes]::Black
     $taskRender = $taskControl.GetType().GetMethod('RenderContext', $taskFlags)
@@ -101,7 +101,7 @@ try {
     Assert-View ((Get-ViewField '_reader') -eq $null) 'constructing the view does not scan the catalog'
     Assert-View ((Get-ViewField '_strip').Visibility -eq [Windows.Visibility]::Collapsed -and
         (Get-ViewField '_splash').Visibility -eq [Windows.Visibility]::Visible -and
-        (Get-ViewField '_browser').Visibility -eq [Windows.Visibility]::Hidden) 'startup shows only the native wordmark, with the browser hidden but laid out'
+        -not (Get-ViewField '_browser').IsHitTestVisible) 'startup shows the native wordmark and blocks browser input'
     Save-View 'loading-light'
     $taskLoadingRender = $taskControl.GetType().GetMethod('RenderLoading',$taskFlags)
     $taskResetLoading = $taskControl.GetType().GetMethod('ResetLoading',$taskFlags)
@@ -116,10 +116,10 @@ try {
     Set-ViewField '_chatSelection' $taskLoadingSelection
     Set-ViewField '_chatAdapterReady' $true
     $taskLoadingRender.Invoke($taskControl,@())
-    Assert-View ((Get-ViewField '_browser').Visibility -eq [Windows.Visibility]::Hidden) 'automatic sign-in keeps the chat hidden until authentication completes'
+    Assert-View (-not (Get-ViewField '_browser').IsHitTestVisible) 'automatic sign-in keeps the chat hidden until authentication completes'
     $taskLoadingSelection.authenticated=$true
     $taskLoadingRender.Invoke($taskControl,@())
-    Assert-View ((Get-ViewField '_browser').Visibility -eq [Windows.Visibility]::Hidden) 'authentication without restored history keeps the splash visible'
+    Assert-View (-not (Get-ViewField '_browser').IsHitTestVisible) 'authentication without restored history keeps the splash visible'
     $taskLoadingSelection.presentationReady=$true
     $taskLoadingRender.Invoke($taskControl,@())
     Assert-View ((Get-ViewField '_strip').Visibility -eq [Windows.Visibility]::Visible -and
@@ -149,13 +149,15 @@ try {
     $taskLoadingRender.Invoke($taskControl,@())
     Assert-View ((Get-ViewField '_splash').Visibility -eq [Windows.Visibility]::Visible -and
         (Get-ViewField '_strip').Visibility -eq [Windows.Visibility]::Collapsed) 'a new connection returns to loading after failure'
-    $taskRestoredPane = [Activator]::CreateInstance($taskAssembly.GetType('TwinCatAssistant.Native.AssistantToolWindow'))
-    try {
-        $taskRestoredPane.OnToolWindowCreated()
-        $taskRestoredControl = $taskRestoredPane.Content
-        $taskRestoredButton = $taskRestoredControl.GetType().GetField('_pouButton',$taskFlags).GetValue($taskRestoredControl)
-        Assert-View ($taskRestoredButton.ToolTip.Contains('IDE-Editorbindung')) 'restored pane attempts editor binding without the menu command and reports unavailable services'
-    } finally { $taskRestoredPane.Dispose() }
+    if (-not $IsolatedCredentials) {
+        $taskRestoredPane = [Activator]::CreateInstance($taskAssembly.GetType('TwinCatAssistant.Native.AssistantToolWindow'))
+        try {
+            $taskRestoredPane.OnToolWindowCreated()
+            $taskRestoredControl = $taskRestoredPane.Content
+            $taskRestoredButton = $taskRestoredControl.GetType().GetField('_pouButton',$taskFlags).GetValue($taskRestoredControl)
+            Assert-View ($taskRestoredButton.ToolTip.Contains('IDE-Editorbindung')) 'restored pane attempts editor binding without the menu command and reports unavailable services'
+        } finally { $taskRestoredPane.Dispose() }
+    }
     Save-View 'empty-light'
 
     $taskIdentity = [Activator]::CreateInstance($taskAssembly.GetType('TwinCatAssistant.Native.ActiveEditorIdentity'),
@@ -179,7 +181,6 @@ try {
     Assert-View ((Get-ViewField '_source').Text.Contains('bRun := FALSE;')) 'local preview receives the active source'
     Assert-View ((Get-ViewField '_banner').Visibility -eq [Windows.Visibility]::Collapsed) 'no banner is shown while nothing needs attention'
     Assert-View ((Get-ViewField '_diagnostics').Visibility -eq [Windows.Visibility]::Collapsed) 'diagnostics stay hidden by default'
-    Assert-View (-not (Get-ViewField '_attachPouButton').IsEnabled) 'attach stays disabled before the chat is ready'
     Save-View 'active-light'
     $taskRender.Invoke($taskControl,[object[]]@($null,'Resolving the active editor...'))
     Assert-View ((Get-ViewField '_objectName').Text -eq 'FB_Motor' -and (Get-ViewField '_chatActive') -eq $null -and (Get-ViewField '_holdingView')) 'an editor switch keeps the previous POU visible while the logical context is already cleared'
@@ -187,7 +188,7 @@ try {
     Assert-View ((Get-ViewField '_objectName').Text -ne 'FB_Motor' -and -not (Get-ViewField '_holdingView')) 'a resolved non-POU editor replaces the held view at once'
     $taskRender.Invoke($taskControl,[object[]]@($taskSnapshot,$null))
     $taskSavedControl=$taskControl
-    $taskControl=[Activator]::CreateInstance($taskAssembly.GetType('TwinCatAssistant.Native.AssistantControl'))
+    $taskControl=New-ViewControl
     try {
         $taskKnowledgeState=[Activator]::CreateInstance($taskAssembly.GetType('TwinCatAssistant.Native.KnowledgeState'))
         $taskKnowledgeState.phase='available';Set-ViewField '_knowledgeState' $taskKnowledgeState
@@ -278,68 +279,54 @@ try {
     Save-View 'chat-refused-dark'
     $taskRender.Invoke($taskControl,[object[]]@($taskSnapshot,$null))
 
-    # Attach button: every state label keeps the rendered button and its
-    # neighbours in place, in the compact icon-only and in the labelled strip.
-    # The labels come from the state renderer itself, so a new label that
-    # does not fit the reserved width fails here.
-    $taskBindingSource = [IO.File]::ReadAllText((Join-Path $taskRoot 'native/IdeHost/ChatIntegration.cs'),[Text.Encoding]::UTF8)
-    $taskLabelLine = ($taskBindingSource -split "`n" | Where-Object { $_ -match '_attachLabel\.Text\s*=' } | Select-Object -First 1)
-    $taskAttachLabels = @([regex]::Matches($taskLabelLine,'"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
-    Assert-View ($taskAttachLabels.Count -ge 5) "attach state labels are read from the state renderer ($($taskAttachLabels.Count))"
-    $taskAttach = Get-ViewField '_attachPouButton'
-    $taskAttachText = Get-ViewField '_attachLabel'
-    $taskAttachIcon = Get-ViewField '_attachIcon'
-    $taskNeighbours = @{ history = (Get-ViewField '_historyButton'); new = (Get-ViewField '_newChatButton'); more = (Get-ViewField '_moreButton') }
-    $taskSavedLabel = $taskAttachText.Text
-    $taskSavedIcon = $taskAttachIcon.Data
-    $taskIcons = @('attach','check','refresh')
-    $taskThemeType = $taskAssembly.GetType('TwinCatAssistant.Native.AssistantTheme')
-    $taskWidths = @{}
-    try {
-        foreach ($taskWidth in @(340,459,460,520,900)) {
-            $taskCompact = $taskWidth -lt 460
-            $taskReference = $null
-            for ($taskIndex = 0; $taskIndex -lt $taskAttachLabels.Count; $taskIndex++) {
-                $taskLabel = $taskAttachLabels[$taskIndex]
-                $taskAttachText.Text = $taskLabel
-                $taskAttachIcon.Data = $taskThemeType.GetMethod('Icon').Invoke($null,[object[]]@($taskIcons[$taskIndex % 3]))
-                Set-ViewWidth $taskWidth
-                $taskBounds = @{ attach = (Get-ViewBounds $taskAttach) }
-                foreach ($taskKey in @($taskNeighbours.Keys)) { $taskBounds[$taskKey] = Get-ViewBounds $taskNeighbours[$taskKey] }
-                $taskIconBounds = Get-ViewBounds $taskAttachIcon
-                Assert-View ((Test-Shown $taskAttach) -and (Test-Shown $taskAttachIcon) -and $taskBounds.attach.Width -gt 0 -and [Math]::Abs($taskIconBounds.Width - 16) -lt 0.01 -and
-                    $taskIconBounds.Left -ge $taskBounds.attach.Left -and $taskIconBounds.Right -le $taskBounds.attach.Right) "attach icon is inside the button at $taskWidth px: $taskLabel"
-                if ($taskCompact) {
-                    Assert-View (-not (Test-Shown $taskAttachText) -and $taskAttach.ToolTip -ne $null) "compact strip keeps the attach button icon-only with its tooltip at $taskWidth px: $taskLabel"
-                } else {
-                    $taskTextBounds = Get-ViewBounds $taskAttachText
-                    Assert-View ((Test-Shown $taskAttachText) -and $taskAttachText.ActualWidth + 0.01 -ge (Get-TextWidth $taskAttachText) -and
-                        $taskTextBounds.Left -ge $taskIconBounds.Right -and $taskTextBounds.Right -le $taskBounds.attach.Right - 1) "attach label renders unclipped inside the button at $taskWidth px: $taskLabel"
-                }
-                Assert-View ($taskBounds.history.Right -le $taskBounds.new.Left + 0.01 -and $taskBounds.new.Right -le $taskBounds.attach.Left -and
-                    $taskBounds.attach.Right -le $taskBounds.more.Left + 0.01 -and $taskBounds.more.Right -le $taskWidth) "strip buttons do not overlap at $taskWidth px: $taskLabel"
-                if ($taskReference -eq $null) { $taskReference = $taskBounds } else {
-                    foreach ($taskKey in @('history','new','attach','more')) {
-                        $taskBefore = $taskReference[$taskKey]; $taskNow = $taskBounds[$taskKey]
-                        Assert-View ([Math]::Abs($taskBefore.Left - $taskNow.Left) -lt 0.01 -and [Math]::Abs($taskBefore.Width - $taskNow.Width) -lt 0.01 -and
-                            [Math]::Abs($taskBefore.Top - $taskNow.Top) -lt 0.01) "$taskKey keeps its rendered bounds at $taskWidth px: '$($taskAttachLabels[0])' -> '$taskLabel'"
-                    }
-                }
-                if ($taskWidth -eq 340 -or $taskWidth -eq 900) { Save-View ("attach-$taskIndex-dark") }
-            }
-            $taskWidths[$taskWidth] = $taskReference.attach.Width
+    Assert-View ($null -eq $taskControl.GetType().GetField('_attachPouButton',$taskFlags)) 'the primary attach button is absent'
+    foreach ($taskWidth in @(270,319,320,390,520,900)) {
+        Set-ViewWidth $taskWidth
+        $taskPreviousRight = 0
+        foreach ($taskField in @('_pouButton','_statusChip','_historyButton','_newChatButton','_moreButton')) {
+            $taskElement = Get-ViewField $taskField
+            $taskBounds = Get-ViewBounds $taskElement
+            $taskName = [Windows.Automation.AutomationProperties]::GetName($taskElement)
+            Assert-View ((Test-Shown $taskElement) -and $taskBounds.Width -gt 0 -and
+                $taskBounds.Left -ge $taskPreviousRight - 0.01 -and $taskBounds.Right -le $taskWidth -and $taskName) "$taskField fits and has an accessible name at $taskWidth px"
+            $taskPreviousRight = $taskBounds.Right
         }
-        Assert-View ($taskWidths[340] -lt $taskWidths[520] -and [Math]::Abs($taskWidths[340] - $taskWidths[459]) -lt 0.01 -and
-            [Math]::Abs($taskWidths[460] - $taskWidths[900]) -lt 0.01) 'the attach button has one width per responsive mode, compact narrower than labelled'
-        # A label outside the known set grows the button instead of clipping.
-        $taskAttachText.Text = $taskAttachLabels[3] + ' (' + [char]0x00E4 + 'ltere Revision ' + [char]0x2013 + ' Gr' + [char]0x00F6 + [char]0x00DF + 'e)'
-        Set-ViewWidth 900
-        Assert-View ($taskAttachText.ActualWidth + 0.01 -ge (Get-TextWidth $taskAttachText) -and
-            (Get-ViewBounds $taskAttachText).Right -le (Get-ViewBounds $taskAttach).Right - 1 -and
-            (Get-ViewBounds $taskAttach).Right -le (Get-ViewBounds $taskNeighbours.more).Left + 0.01) 'an unknown longer attach label grows the button without clipping'
-    } finally {
-        $taskAttachText.Text = $taskSavedLabel; $taskAttachIcon.Data = $taskSavedIcon
+        Assert-View ((Test-Shown (Get-ViewField '_statusText')) -eq ($taskWidth -ge 320)) "status text compacts at $taskWidth px"
     }
+    Assert-View ([Windows.Automation.AutomationProperties]::GetHelpText((Get-ViewField '_pouButton')) -eq (Get-ViewField '_statusText').Text) 'the focusable object pill exposes the change status to automation'
+    Save-View 'focus-header-dark'
+    $taskClick = [Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent)
+    (Get-ViewField '_pouButton').RaiseEvent($taskClick)
+    # The control is off-tree. WPF can defer opening until the target is loaded.
+    $taskIsOpen = [Windows.Controls.Primitives.Popup]::IsOpenProperty
+    Assert-View (((Get-ViewField '_previewPopup').ReadLocalValue($taskIsOpen) -eq $true) -and
+        (Get-ViewField '_source').Text.Contains('bRun := FALSE;')) 'the object pill requests the local source preview'
+
+    $taskMetadata = $taskControl.GetType().GetMethod('ChatContextMetadata',$taskFlags)
+    Add-Type -AssemblyName System.Web.Extensions
+    $taskSerializer = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+    $taskExpected = @{ 'known-clean'='saved'; 'known-dirty'='unsaved'; 'unknown'='unknown' }
+    foreach ($taskState in $taskExpected.Keys) {
+        $taskDirty.State = $taskState
+        $taskHeader = $taskSerializer.Serialize($taskMetadata.Invoke($taskControl,[object[]]@($taskSnapshot,$taskIdentity.ProjectIdentity))) | ConvertFrom-Json
+        Assert-View ($taskHeader.changes -eq $taskExpected[$taskState] -and $taskHeader.object -eq 'FB_Motor' -and
+            $taskHeader.project -eq 'PLC_A' -and $null -eq $taskHeader.declaration -and $null -eq $taskHeader.implementation) "metadata reports $taskState without source"
+    }
+
+    $taskControl.GetType().GetMethod('ToggleMenu',$taskFlags).Invoke($taskControl,@())
+    $taskItems = (Get-ViewField '_menuItems').Children
+    $taskAttachRow = $taskItems[4]
+    Assert-View (((Get-ViewField '_menuPopup').ReadLocalValue($taskIsOpen) -eq $true) -and
+        ((Get-ViewField '_previewPopup').ReadLocalValue($taskIsOpen) -eq $false) -and
+        [Windows.Automation.AutomationProperties]::GetName($taskAttachRow) -like 'Aktuellen Baustein als Snapshot anh*ngen' -and
+        -not $taskAttachRow.IsEnabled -and
+        [Windows.Automation.AutomationProperties]::GetName($taskItems[5]) -like '*Baustein automatisch anh*ngen') 'overflow contains the disabled snapshot action next to automatic attachment before chat readiness'
+    $taskLanguage = $taskAssembly.GetType('TwinCatAssistant.Native.HostText').GetMethod('SetLanguage',[Reflection.BindingFlags]'Static,NonPublic,Public')
+    $taskLanguage.Invoke($null,@('en'))
+    Assert-View ([Windows.Automation.AutomationProperties]::GetName($taskAttachRow) -eq 'Attach active block as snapshot' -and
+        [Windows.Automation.AutomationProperties]::GetHelpText($taskAttachRow) -eq 'Queues the current version for the next message. It reaches the model when you send.') 'existing overflow row translates its name and help text'
+    $taskLanguage.Invoke($null,@('de'))
+    (Get-ViewField '_menuPopup').IsOpen = $false
     (Get-ViewField '_diagnostics').Visibility = [Windows.Visibility]::Visible
     Save-View 'diagnostics-dark'
     $taskControl.GetType().GetField('_origin',$taskFlags).SetValue($taskControl,[Uri]'http://127.0.0.1:3123/')

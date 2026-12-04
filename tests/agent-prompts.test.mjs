@@ -95,6 +95,14 @@ test('prompt names the context markers that the native host and chat overlay rea
   assert.ok(binding.includes('\\n\\nDeclaration:\\n') && binding.includes('\\n\\nStructured Text implementation:\\n'));
 });
 
+test('focused-object requests resolve and read exact saved source in project chat', () => {
+  const project = analysisSystemPrompt({ knowledge: true, engineering: true, project: true });
+  assert.match(project, /"this block", "here", "current POU".*metadata only.*engineering_plc_list_pous.*engineering_plc_read_pou/);
+  assert.match(project, /Read the source directly before asking for an attachment/);
+  assert.match(project, /Quote or describe actual code only after a tool returns it or a snapshot is attached/);
+  assert.doesNotMatch(analysisSystemPrompt({ knowledge: true }), /"current POU"/);
+});
+
 test('three code sources are worded distinctly and live editor content is never promised', () => {
   const prompt = analysisSystemPrompt({ knowledge: true, engineering: true, project: true });
   assert.match(prompt, /1\. Saved file:.*not the editor/);

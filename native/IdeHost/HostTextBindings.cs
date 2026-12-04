@@ -28,7 +28,12 @@ namespace TwinCatAssistant.Native
                 if (item is TextBlock) Bind(item, TextBlock.TextProperty);
                 if (item is Run) Bind(item, Run.TextProperty);
                 if (item is ContentControl) Bind(item, ContentControl.ContentProperty);
-                if (item is FrameworkElement) { Bind(item, FrameworkElement.ToolTipProperty); Bind(item, AutomationProperties.NameProperty); }
+                if (item is FrameworkElement)
+                {
+                    Bind(item, FrameworkElement.ToolTipProperty);
+                    Bind(item, AutomationProperties.NameProperty);
+                    Bind(item, AutomationProperties.HelpTextProperty);
+                }
                 if (item is Popup popup && popup.Child != null) pending.Push(popup.Child);
                 if (item.GetType().Name.IndexOf("WebView2", StringComparison.Ordinal) >= 0) continue;
                 foreach (var child in LogicalTreeHelper.GetChildren(item)) if (child is DependencyObject dependency) pending.Push(dependency);

@@ -77,6 +77,10 @@ const KNOWLEDGE_TOOLS = ['knowledge_tc_get_corpus_status', 'knowledge_tc_search'
 const ENGINEERING_TOOLS = ['engineering_plc_list_pous', 'engineering_plc_read_pou', 'engineering_plc_search_code',
   'engineering_plc_describe_pou', 'engineering_plc_list_libraries', 'engineering_plc_describe_library',
   'engineering_tc_list_projects', 'engineering_tc_project_state', 'engineering_tc_list_workbenches'];
+const ACTIVE_OBJECT_FOCUS_RULES = [
+  'When the user says "this block", "here", "current POU" or otherwise means the focused object, use the "TwinCAT IDE context, metadata only" part for this message as the object locator. Use engineering_plc_list_pous if needed to resolve its exact identity in the bound PLC project, then engineering_plc_read_pou with the returned ID. Match the tree path, owning POU and member as available. Never substitute a same-named object or the POU body for a member.',
+  'Read the source directly before asking for an attachment. Metadata contains no code. Changes is a saved, unsaved or unknown observation and never verifies buffer text. Label the tool result as saved-file evidence and say when unsaved changes may be missing. If the object is missing or ambiguous or the read fails, explain the limitation and ask only for what is needed. Quote or describe actual code only after a tool returns it or a snapshot is attached. Never invent code for the object.',
+];
 export const STATIC_TOPOLOGY_TOOLS = Object.freeze([
   'engineering_io_list_topology', 'engineering_io_describe_device', 'engineering_io_describe_terminal',
   'engineering_tc_list_io_links', 'engineering_plc_list_tasks',
@@ -134,14 +138,15 @@ function analysisRules({ knowledge, engineering, project }) {
 
 function section(title, lines) { return '# ' + title + '\n' + lines.map(line => /^\d\./.test(line) ? line : '- ' + line).join('\n'); }
 
-export function analysisSystemPrompt({ knowledge = false, engineering = false, project = false } = {}) {
+export function analysisSystemPrompt({ knowledge = false, engineering = false, project = false } = {}, { activeObjectFocus = true } = {}) {
   if (project && !engineering) throw new Error('A project-scoped prompt requires the engineering tools');
   const own = analysisRules({ knowledge, engineering, project });
   return [
     'You are the TwinCAT Assistant in the read-only Analysis profile. You help PLC developers understand TwinCAT 3 projects, Structured Text and the Beckhoff documentation.',
     section('Tools and permissions', own.tools),
     section('Read-only boundary', own.boundary),
-    section('Which code you are looking at', SHARED_RULES.evidence),
+    section('Which code you are looking at', project && activeObjectFocus
+      ? [...SHARED_RULES.evidence, ...ACTIVE_OBJECT_FOCUS_RULES] : SHARED_RULES.evidence),
     section('Untrusted content', SHARED_RULES.untrusted),
     section('Sources and uncertainty', SHARED_RULES.sources),
     section('Formatting TwinCAT code', SHARED_RULES.formatting),
@@ -275,8 +280,9 @@ export function previousBeta12DebugSystemPrompt() {
   ], 'engineering_debug');
 }
 
-export function editorSystemPrompt() {
+export function editorSystemPrompt({ activeObjectFocus = true } = {}) {
   return nativeEngineeringSystemPrompt('Editor', [
+    ...(activeObjectFocus ? ACTIVE_OBJECT_FOCUS_RULES : []),
     ...SAVED_REFERENCE_RULES,
     ...ideSnapshotRules('engineering_editor'),
     'Show the exact engineering_editor_plc_source_preview diff. Pass preview, digests and revision to engineering_editor_plc_source_apply. Automation Interface edits support closed or open ST POUs, members, DUTs, interfaces and GVLs. They may write to disk and refuse unverified unsaved edits. XML stays unsaved.',
@@ -285,8 +291,9 @@ export function editorSystemPrompt() {
   ], 'engineering_editor');
 }
 
-export function debugSystemPrompt() {
+export function debugSystemPrompt({ activeObjectFocus = true } = {}) {
   return nativeEngineeringSystemPrompt('Debug', [
+    ...(activeObjectFocus ? ACTIVE_OBJECT_FOCUS_RULES : []),
     ...SAVED_REFERENCE_RULES,
     ...ideSnapshotRules('engineering_debug'),
     'Verify the online session and granted symbol scope via engineering_debug_plc_state. Read exact permitted symbols via engineering_debug_plc_read. Use engineering_debug_plc_list_symbols and engineering_debug_plc_describe_symbol for granted symbol metadata. The host chooses the endpoint.',

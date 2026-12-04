@@ -57,8 +57,10 @@ OpenChamber defaults to German unless a language preference already exists.
 2. Use history to read previous conversations, or **+** for a new project chat.
    A chat belonging to another PLC remains read-only while that PLC is inactive.
    Without an ST editor, **+** starts a general chat. The overflow menu also offers
-   **New general chat**. A general chat stays general when an editor
-   opens; **Attach** can explicitly bind it to that editor's project.
+   **New general chat**. A general chat stays general when an editor opens.
+   Choose **Bind chat to PLC project and attach snapshot** in the overflow menu
+   to bind it explicitly. If the project needs its own workspace, the menu
+   offers **Open project chat and attach snapshot** instead.
 3. Sign in to a provider through **Connect provider** or the overflow menu's
    **Manage providers and models** action. A connected provider is enabled
    automatically, without a separate consent click. If several are connected,
@@ -68,18 +70,29 @@ OpenChamber defaults to German unless a language preference already exists.
    original composer. Provider-only enablement invents no default model and
    preserves engineering/tool deny rules. Provider credentials stay in
    OpenChamber's settings and never enter the native selector.
-4. Choose **Attach** to stage the current snapshot as a visible composer
+4. Click the object pill to preview Structured Text locally. The compact header
+   shows the object, project and change status beside History, New chat and
+   More actions. Choose **Attach active block as snapshot** under **More actions**
+   to stage the current snapshot as a visible composer
    reference. Its text includes identity, revision, provenance and the warning
    that the exact unsaved editor buffer is not verified. **Attaching** means
    staging is pending, **Queued** confirms a staged revision, and
-   **Attach again** distinguishes a submitted revision from a staged one.
-   **Update** indicates a changed source revision.
-5. Optionally enable **Aktiven Baustein automatisch anhängen** in the overflow
+   **Attach snapshot again** is available for a submitted revision.
+   **Update attached snapshot** indicates a changed source revision.
+5. Optionally enable **Attach active object automatically** in the overflow
    menu. It defaults to off and persists as a boolean preference. While enabled,
    a matching project chat stages the active POU and changed revisions
    automatically. A failed attempt is not looped; removing the reference does
    not immediately restage the same attempted revision. General and foreign
    project chats do not receive automatic source attachments.
+
+Each message composed in the matching bound project chat carries a
+`TwinCAT IDE context, metadata only` header with project and object identity,
+source observation and `Changes` (`saved`, `unsaved` or `unknown`). The header
+contains no source and cannot verify unsaved buffer text. For requests about
+the focused object, the agent uses that identity to resolve and read the
+matching saved object through Engineering MCP. General and foreign-project
+chats receive no active-object metadata.
 
 Both attachment modes stage source locally. Only submitting the message sends
 it to the selected provider. Connection, port, model-policy readback and manual
@@ -106,8 +119,8 @@ its conversation. Losing project context or selecting a foreign chat blocks
 new prompt/command requests for that session; history remains readable.
 Reconnection never replays a message. It does not replay source with automatic
 attachment off; when enabled, that preference authorizes staging the current
-snapshot again after the host restores a matching binding. The header reflects
-the actual composer reference and source revision.
+snapshot again after the host restores a matching binding. The overflow action
+reflects whether the current revision is queued, submitted or ready to update.
 
 ## Reused upstream and adaptation
 

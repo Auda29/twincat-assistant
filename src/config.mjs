@@ -94,7 +94,7 @@ function createBaseOpenCodeConfig(settings, runtime, era) {
         ? [node, knowledgeClient, settings.knowledge.bridge]
         : backendCommand,
       timeout: { startup: settings.knowledge.startupTimeout ?? 15000,
-        ...(era ? LEGACY_KNOWLEDGE_TIMEOUTS : KNOWLEDGE_TIMEOUTS) },
+        ...(era && era !== 'before-focus' ? LEGACY_KNOWLEDGE_TIMEOUTS : KNOWLEDGE_TIMEOUTS) },
     };
   }
   if (settings.engineering) {
@@ -152,10 +152,15 @@ export function previousBeta16OpenCodeConfig(settings, runtime) {
   return createModernProfileConfig(settings, runtime, 'beta16');
 }
 
+export function previousFocusOpenCodeConfig(settings, runtime) {
+  return createModernProfileConfig(settings, runtime, 'before-focus');
+}
+
 function createModernProfileConfig(settings, runtime, era) {
+  const prompt = { activeObjectFocus: era === undefined };
   return createNativeProfileConfig(settings, runtime, [
-    [EDITOR_PROFILE, editorDescription, DEVELOPMENT_EDITOR_ACTIONS, editorSystemPrompt],
-    [DEBUG_PROFILE, debugDescription, DEBUG_ACTIONS, debugSystemPrompt],
+    [EDITOR_PROFILE, editorDescription, DEVELOPMENT_EDITOR_ACTIONS, () => editorSystemPrompt(prompt)],
+    [DEBUG_PROFILE, debugDescription, DEBUG_ACTIONS, () => debugSystemPrompt(prompt)],
   ], [...ANALYSIS_ACTIONS, ...DEVELOPMENT_EDITOR_ACTIONS, ...DEBUG_ACTIONS], era);
 }
 
@@ -225,5 +230,5 @@ export function previousOpenCodeConfigs(settings = {}, runtime = {}) {
   const earlierPrompts = previousAnalysisPrompts(scope, { includeBeta12: false });
   return [c3, beta6, beta9, beta10, beta11, beta12, beta13, ...earlierPrompts.map(system => previousPolicyConfig(settings, runtime, system)),
     ...(scope.knowledge ? [previousBeta16OpenCodeConfig(settings, runtime)] : []),
-    previousPolicyConfig(settings, runtime, c2, { typedKnowledge: true })];
+    previousPolicyConfig(settings, runtime, c2, { typedKnowledge: true }), previousFocusOpenCodeConfig(settings, runtime)];
 }

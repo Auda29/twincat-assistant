@@ -94,29 +94,19 @@ cleanly into a two-stage rollout:
    end-of-run diff dialog for final "Keep" or "Roll back all" sign-off.
    Per-step approval remains the default mode.
 
-### Planned UX simplification: lightweight active-object focus reference
+### Active-object focus metadata and compact context bar
 
-Because Engineering MCP tools (`engineering`, `engineering_analysis`,
-`engineering_editor`, `engineering_debug`) can now read saved files and live
-IDE buffers directly, the prominent blue **Anhängen** (**Attach**) primary
-button in the top context bar is larger than needed for everyday project chats.
+Implemented in source. Live TwinCAT IDE acceptance is still open.
 
-Planned replacement:
-
-- **Automatic metadata-only focus header per bound project message:** when a
-  user submits a prompt in a bound PLC project chat, attach a compact
-  metadata-only reference naming the currently focused object (object kind,
-  qualified name / member, bound project, and saved/dirty indicator — **no
-  source code**). This lets prompts such as "explain this block" or "shorten
-  line 9" resolve the active tab immediately without token-heavy full-file
-  snapshots, while the agent fetches the actual source on demand through the
-  Engineering MCP tools (matching the existing `metadata only` / `saved-object
-  reference` prompt rules so the model never invents code it has not read).
-- **Scoped privacy:** never inject active-object metadata into unbound general
-  chats or foreign-project chats unless the user explicitly binds or attaches.
-- **Quieter top bar:** demote explicit full-source snapshots (still useful for
-  unsaved buffers, property accessors, offline fallbacks, or binding a general
-  chat) to a subtle secondary control in the composer or overflow (`...`) menu.
+- Messages in the matching bound PLC project chat carry the focused object
+  identity and the observed `saved`, `unsaved` or `unknown` state. The agent
+  uses the identity to read the matching saved source through Engineering MCP
+  when the user asks about the focused object. General and foreign-project
+  chats receive no active-object metadata.
+- The object pill still opens the local preview. The overflow menu offers
+  explicit snapshot staging and the project-bind action beside automatic
+  attachment, leaving the top bar for object identity, change status, History,
+  New chat and More actions.
 
 The original priority list below remains the product scope. Items 5 (Editor)
 and 6 (localization) now ship in the x86 beta, with the acceptance limits above;
