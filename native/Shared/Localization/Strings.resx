@@ -514,4 +514,43 @@ Bestätigen Sie erst, nachdem Sie den PLC-Projektbaum und die Dateien auf dem Da
   <data name="EngineeringDiffPrevious" xml:space="preserve"><value>Zur vorherigen Änderung</value></data>
   <data name="EngineeringDiffNext" xml:space="preserve"><value>Zur nächsten Änderung</value></data>
   <data name="EngineeringDiffSummary" xml:space="preserve"><value>+{0} / −{1} / ~{2}  ·  Blöcke: {3}</value></data>
+  <data name="EngineeringSourceBatchTitle" xml:space="preserve"><value>Änderungssatz prüfen</value></data>
+  <data name="EngineeringSourceBatchSummary" xml:space="preserve"><value>Änderungen ({0}) · Bearbeitungen ({1}) · Neue Objekte ({2})</value></data>
+  <data name="EngineeringSourceBatchProject" xml:space="preserve"><value>SPS-Projekt: {0}</value></data>
+  <data name="EngineeringSourceBatchPersistence" xml:space="preserve"><value>Die Automation Interface kann Objektdateien auf dem Datenträger ändern. Projektänderungen bleiben in der IDE ungespeichert. Änderungen in geöffneten XML-Editoren bleiben im Arbeitsspeicher. Der Änderungssatz speichert das Projekt nicht und aktiviert keine Konfiguration.</value></data>
+  <data name="EngineeringSourceBatchApply" xml:space="preserve"><value>Alle übernehmen</value></data>
+  <data name="EngineeringSourceBatchItems" xml:space="preserve"><value>Änderungen in Ausführungsreihenfolge</value></data>
+  <data name="EngineeringSourceBatchSplitter" xml:space="preserve"><value>Breite der Änderungsliste anpassen</value></data>
+  <data name="EngineeringSourceBatchPreview" xml:space="preserve"><value>Vorschau der ausgewählten Änderung</value></data>
+  <data name="EngineeringSourceBatchEdit" xml:space="preserve"><value>Objekt: {0}
+Abschnitt: {1}
+Quelle: {2}
+Projektrevision: {3}</value></data>
+  <data name="EngineeringSourceBatchDeclaration" xml:space="preserve"><value>Deklaration</value></data>
+  <data name="EngineeringSourceBatchImplementation" xml:space="preserve"><value>Implementierung</value></data>
+  <data name="EngineeringSourceBatchAutomation" xml:space="preserve"><value>Automation Interface (Objektdatei)</value></data>
+  <data name="EngineeringSourceBatchBuffer" xml:space="preserve"><value>Geöffneter XML-Editor (Arbeitsspeicher)</value></data>
+  <data name="EngineeringSourceBatchReturnType" xml:space="preserve"><value>Rückgabetyp: {0}</value></data>
+  <data name="EngineeringSourceBatchAccess" xml:space="preserve"><value>Zugriff: {0}</value></data>
+  <data name="EngineeringSourceBatchGetter" xml:space="preserve"><value>Getter anlegen: {0}</value></data>
+  <data name="EngineeringSourceBatchSetter" xml:space="preserve"><value>Setter anlegen: {0}</value></data>
+  <data name="EngineeringSourceBatchYes" xml:space="preserve"><value>Ja</value></data>
+  <data name="EngineeringSourceBatchNo" xml:space="preserve"><value>Nein</value></data>
+  <data name="EngineeringSourceBatchPredecessor" xml:space="preserve"><value>Das übergeordnete Objekt {1} wird durch Änderung {0} in diesem Änderungssatz angelegt.</value></data>
+  <data name="EngineeringSourceBatchExistingOwner" xml:space="preserve"><value>Vorhandenes übergeordnetes Objekt: {0}. Sein Ausgangsstand wurde für diese Änderung erfasst.</value></data>
+  <data name="EngineeringSourceBatchDone" xml:space="preserve"><value>Änderungssatz übernommen. {0} Änderungen ausgeführt.</value></data>
+  <data name="EngineeringSourceBatchPartial" xml:space="preserve"><value>{0} von {1} Änderungen übernommen. {2}</value></data>
+  <data name="EngineeringSourceBatchRefused" xml:space="preserve"><value>Die Ausführung des Änderungssatzes wurde abgelehnt.</value></data>
+  <data name="EngineeringSourceBatchConflict" xml:space="preserve"><value>Der Änderungssatz wurde wegen eines Quelltext- oder Projektkonflikts angehalten.</value></data>
+  <data name="EngineeringSourceBatchUnsupported" xml:space="preserve"><value>Die Engineering-Verbindung unterstützt die angeforderte Änderung nicht.</value></data>
+  <data name="EngineeringSourceBatchUnknown" xml:space="preserve"><value>Ausgang des Änderungssatzes unbekannt. Vorgang {0}. Prüfen Sie vor weiteren Änderungen das SPS-Projekt.</value></data>
+  <data name="EngineeringSourceBatchRecover" xml:space="preserve"><value>Unbekannten SPS-Änderungssatz prüfen</value></data>
+  <data name="EngineeringSourceBatchRecoveryPrompt" xml:space="preserve"><value>Vorgang: {0}
+SPS-Projekt: {1}
+Betroffene Änderungen ({2}):
+{3}
+
+TwinCAT hat möglicherweise bereits Änderungen übernommen. Prüfen Sie den Projektbaum, die Editorinhalte, die betroffenen Dateien und vorhandene Journaleinträge der Bearbeitungen. Bestätigen Sie Ihre Prüfung, um weitere Änderungen wieder zuzulassen.</value></data>
+  <data name="EngineeringSourceBatchInspected" xml:space="preserve"><value>Ich habe die Änderungen geprüft</value></data>
+  <data name="EngineeringSourceBatchAcknowledged" xml:space="preserve"><value>Prüfung für Änderungssatz {0} bestätigt. Weitere Änderungen sind wieder möglich.</value></data>
 </root>

@@ -25,6 +25,7 @@ const releases = [
   '41a5a79e80f33baadb6afd383f43fd087c795834',
   '2ac20981aaa9d16d2bf7b184dcc063c2b026e46b',
   '5704ba83c5966f327cf9b16797030c46dfe238e5',
+  '714eff6144d05cd77d0111429da667873144833c',
 ];
 
 const imports = `
@@ -78,7 +79,7 @@ async function packaged(application, version, entries, revision) {
   await createManifest(application, { version, architecture: process.arch });
 }
 
-test('Beta 6–16 and the policy before active-object focus round-trip through the current policy', {
+test('Beta 6–16, Slice 1 and Slice 2 round-trip through the current policy', {
   skip: process.platform !== 'win32', timeout: 360000,
 }, async t => {
   const parent = await mkdtemp(join(tmpdir(),'tc-knowledge-rollback-'));
@@ -89,8 +90,9 @@ test('Beta 6–16 and the policy before active-object focus round-trip through t
     });
     for (const [index, revision] of releases.entries()) {
       const beforeFocus = index === 11;
-      const beta = beforeFocus ? 16 : index + 6;
-      await t.test(beforeFocus ? 'Policy before active-object focus' : 'Beta ' + beta, async () => {
+      const beforeBatch = index === 12;
+      const beta = beforeFocus || beforeBatch ? 16 : index + 6;
+      await t.test(beforeBatch ? 'Slice 2 before staged change-sets' : beforeFocus ? 'Policy before active-object focus' : 'Beta ' + beta, async () => {
         const installation = join(parent,'beta' + beta);
         const oldVersion = '0.2.0-beta.' + beta;
         const candidateVersion = oldVersion === currentVersion ? currentVersion + '+policy-test' : currentVersion;
@@ -125,6 +127,8 @@ test('Beta 6–16 and the policy before active-object focus round-trip through t
             return Object.fromEntries(Object.entries(agents).map(([id, agent]) => [id, agent.system]));
           }));
           const releasedPrompts = await promptTexts();
+          const policyTexts = () => Promise.all(policyPaths.map(path => readFile(path, 'utf8').then(JSON.parse)));
+          const releasedPolicies = beforeBatch ? await policyTexts() : null;
 
           const assertTimeouts = async (catalog, execution) => {
             for (const dir of [join(state, 'config'), before.workspace]) {
@@ -132,12 +136,13 @@ test('Beta 6–16 and the policy before active-object focus round-trip through t
               assert.deepEqual(mcp.servers.knowledge.timeout, { startup: 600000, catalog, execution });
             }
           };
-          const priorTimeouts = beforeFocus ? [60000, 90000] : [15000, 30000];
+          const priorTimeouts = beforeFocus || beforeBatch ? [60000, 90000] : [15000, 30000];
           await assertTimeouts(...priorTimeouts);
           await select(candidateVersion, oldVersion);
           assert.equal((await run(current, prepare, solution, project, owningProject)).workspace, before.workspace);
           await assertTimeouts(60000, 90000);
           assert.match((await promptTexts())[1]['twincat-readonly'], /Read the source directly before asking for an attachment/);
+          assert.match((await promptTexts())[0]['twincat-editor'], /engineering_editor_plc_source_apply_batch/);
           assert.deepEqual(await run(current, inspect), {
             configurationCurrent: true, executable: join(current,EMBEDDED_PYTHON),
           });
@@ -159,6 +164,7 @@ test('Beta 6–16 and the policy before active-object focus round-trip through t
           await select(oldVersion, candidateVersion);
           await assertTimeouts(...priorTimeouts);
           assert.deepEqual(await promptTexts(), releasedPrompts);
+          if (beforeBatch) assert.deepEqual(await policyTexts(), releasedPolicies);
           assert.deepEqual(await run(old, inspect), {
             configurationCurrent: true, executable: join(old,oldEntry),
           });

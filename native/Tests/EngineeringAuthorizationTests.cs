@@ -94,6 +94,46 @@ internal static class EngineeringAuthorizationTests
             && sourceGuard.Reconcile(next.OperationId), "Terminal result clears in-flight creation");
         sourceGuard.MarkSourceCreationUnknown(next.OperationId);
         Check(sourceGuard.UnknownSourceCreation == null, "A late failure cannot reopen a resolved creation");
+
+        EngineeringAction Batch(string target, string section = "batch", string preview = null, string journal = null,
+            string request = null, string baseline = null, string proposed = null)
+        {
+            return new EngineeringAction(binding, Guid.NewGuid(), "source.applyBatch", target, section, preview, journal,
+                now.AddSeconds(30), request ?? digest, baseline ?? digest, proposed ?? digest);
+        }
+        var batch = Batch(binding.ProjectFile);
+        store.Grant(batch, now);
+        Check(store.Consume(batch, binding, now) && !store.Consume(batch, binding, now), "Batch approval is one-shot");
+        foreach (var invalid in new Action[] {
+            () => Batch(" "), () => Batch(binding.ProjectFile, section: "implementation"),
+            () => Batch(binding.ProjectFile, preview: ""), () => Batch(binding.ProjectFile, journal: ""),
+            () => Batch(binding.ProjectFile, request: "invalid"), () => Batch(binding.ProjectFile, baseline: ""),
+            () => Batch(binding.ProjectFile, proposed: digest.ToUpperInvariant()),
+        })
+        {
+            try { invalid(); throw new Exception("Invalid batch action accepted"); }
+            catch (ArgumentException) { count++; }
+        }
+        var targets = new[] { "POUs^FB_New", "POUs^Main [implementation]" };
+        var batchRecovery = new EngineeringSourceBatch(batch.OperationId, binding.ProjectFile, targets);
+        Check(sourceGuard.TryBegin(batch.OperationId, sourceBatch: batchRecovery)
+            && !sourceGuard.AcknowledgeSourceBatch(batchRecovery, true), "In-flight batch cannot be acknowledged");
+        sourceGuard.MarkSourceBatchUnknown(Guid.NewGuid());
+        Check(sourceGuard.UnknownSourceBatch == null, "An unrelated operation cannot mark the batch unknown");
+        sourceGuard.MarkSourceBatchUnknown(batch.OperationId);
+        var unknownBatch = sourceGuard.UnknownSourceBatch;
+        Check(unknownBatch == batchRecovery && unknownBatch.ProjectFile == binding.ProjectFile && unknownBatch.Targets.SequenceEqual(targets)
+            && sourceGuard.UnknownSourceCreation == null, "Batch recovery keeps the project and ordered targets");
+        Check(!sourceGuard.TryBegin(Guid.NewGuid()) && !sourceGuard.Reconcile(batch.OperationId)
+            && !sourceGuard.AcknowledgeSourceBatch(unknownBatch, false)
+            && !sourceGuard.AcknowledgeSourceBatch(new EngineeringSourceBatch(batch.OperationId, binding.ProjectFile, targets), true),
+            "Unknown batch stays blocked until the exact inspection is confirmed");
+        Check(sourceGuard.AcknowledgeSourceBatch(unknownBatch, true) && sourceGuard.UnknownSourceBatch == null
+            && !sourceGuard.HasUnresolved, "Acknowledgment clears batch recovery");
+        var later = Batch(binding.ProjectFile);
+        Check(sourceGuard.TryBegin(later.OperationId, sourceBatch: new EngineeringSourceBatch(later.OperationId, binding.ProjectFile, targets))
+            && !sourceGuard.AcknowledgeSourceBatch(unknownBatch, true) && sourceGuard.Reconcile(later.OperationId),
+            "Known terminal batch result clears its guard, while stale acknowledgment has no effect");
         return count;
     }
 }

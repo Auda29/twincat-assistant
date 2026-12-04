@@ -19,7 +19,7 @@ profiles preserves the selected chat and queued follow-ups.
 | Profile | Access |
 | --- | --- |
 | Analysis | Saved code, libraries, tasks, hardware topology and I/O links through `engineering`. The optional six-tool `engineering_analysis` broker reads live IDE source and diagnostics. |
-| Editor | Project-wide ST discovery, read and preview, approved source edits and object creation, and selective builds via `engineering_editor`. |
+| Editor | Project-wide ST discovery, read and preview, approved source edits and object creation, staged change-sets with a compatible provider, and selective builds via `engineering_editor`. |
 | Debug | Read-only ADS samples, symbol discovery, target identity, condition waits and watches, plus shared IDE reads and selective builds via `engineering_debug`. |
 
 Use the live source tools with their returned provenance and dirty evidence. IDE Error List and Output snapshots can include other projects or earlier activity. Build-owned diagnostics and output carry the build operation ID. Saved-project tools remain available when the live Analysis broker is unavailable.
@@ -58,6 +58,41 @@ around a 120-second Debug wait.
   continuing and do not retry that operation.
 
 Editor has no rename, delete, save or PLC runtime operations.
+
+### Staged change-sets
+
+The staged workflow requires Engineering MCP with `plc_source_apply_batch`
+support. The Beta 16 package uses Engineering MCP 0.7.0 and exposes the
+individual approvals described above.
+
+1. Stage each planned declaration or implementation edit with
+   `engineering_editor_plc_source_preview`. Collect the resulting preview
+   IDs, digests and project revisions along with any creation arguments.
+2. Submit the related changes in one ordered `engineering_editor_plc_source_apply_batch`
+   call with up to 20 items and one approval expiry. Put a new function block
+   or program before any members it owns. Use `engineering_editor_plc_source_apply`
+   or `engineering_editor_plc_source_create` for a single edit or creation.
+3. Review the bound project, all items in execution order, side-by-side edit
+   diffs and creation options and text in one native dialog. **Apply all**
+   approves the exact ordered change-set. **Cancel** leaves it unapplied.
+
+The provider stages the full batch before asking for approval. During
+execution it stops at the first failure. Earlier successful items can
+remain applied and later items are skipped. Inspect the returned per-item
+statuses and the applied count. For each edit, use its `journalOperationId`
+with `engineering_editor_plc_source_journal` and
+`engineering_editor_plc_source_rollback`. Roll back edits to the same file
+in reverse execution order. Each rollback requires native approval and
+matching current content. Creations have no source journal or batch undo.
+
+If the outcome is unknown, inspect the PLC project tree, affected files,
+editor contents and any available edit journals. Acknowledge the inspection
+in the native recovery dialog before making further changes. Start any
+subsequent change-set with fresh previews based on the observed project state.
+
+Automation Interface operations may write object files immediately. Project
+changes remain pending save in the IDE and edits in open XML editors stay in
+memory. A selective build is a separate, explicitly approved operation.
 
 ## Debug
 

@@ -7,13 +7,13 @@ internal static class EngineeringProfileOperationTests
         string[] read = ["session.ping", "session.describe", "project.association", "source.targets", "source.read",
             "ide.diagnostics.read", "ide.output.read"];
         string[] build = ["build.start", "operation.get", "operation.cancel", "diagnostics.read", "output.read"];
-        string[] source = ["source.preview", "source.apply", "source.rollback", "source.journal", "source.create"];
+        string[] source = ["source.preview", "source.apply", "source.rollback", "source.journal", "source.create", "source.applyBatch"];
         string[] operations = [..read, ..build, ..source, "debug.context", "source.unknown", "build.unknown", "plc.write", ""];
         var checks = 0;
         foreach (var (profile, chat, allowed, approvals) in new (string, string, string[], string[])[]
         {
             ("analysis", "twincat-readonly", read, []),
-            ("editor", "twincat-editor", [..read, ..build, ..source], ["build.start", "source.apply", "source.rollback", "source.create"]),
+            ("editor", "twincat-editor", [..read, ..build, ..source], ["build.start", "source.apply", "source.rollback", "source.create", "source.applyBatch"]),
             ("debug", "twincat-debug", [..read, ..build, "debug.context"], ["build.start"]),
             ("unknown", null, [], []),
         })

@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { isAbsolute, win32 } from 'node:path';
-import { ownedEngineeringProfile } from './editor-tools.mjs';
+import { BEFORE_BATCH_EDITOR_TOOL_NAMES, ownedEngineeringProfile } from './editor-tools.mjs';
 export { EDITOR_TOOL_NAMES } from './editor-tools.mjs';
 // The MCP child returns provider JSON in structuredContent and as formatted text.
 const FRAME_LIMIT = 5 * 1024 * 1024;
@@ -43,7 +43,7 @@ export function validateEditorBootstrap(value) {
 
 // The only process receiving the host capability is this owned engineering child.
 // Neither the Core MCP process nor an HTTP client receives that capability.
-async function ownedEngineering({ node, entrypoint, bootstrap, workspace }, profile, tools, signal) {
+async function ownedEngineering({ node, entrypoint, bootstrap, workspace }, profile, allowBeforeBatch, signal) {
   const env = {};
   for (const key of ['SystemRoot', 'WINDIR', 'TEMP', 'TMP']) if (process.env[key]) env[key] = process.env[key];
   const child = spawn(node, [entrypoint, profile.argument], {
@@ -107,11 +107,16 @@ async function ownedEngineering({ node, entrypoint, bootstrap, workspace }, prof
     if (initialized.protocolVersion !== '2024-11-05' || !object(initialized.capabilities)) throw unavailable();
     child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
     const catalog = await request('tools/list', {});
-    if (!Array.isArray(catalog.tools) || catalog.nextCursor !== undefined || catalog.tools.length !== tools.size
-        || new Set(catalog.tools.map(tool => tool.name)).size !== tools.size
-        || catalog.tools.some(tool => !tools.has(tool.name) || !object(tool.inputSchema))) throw unavailable();
+    if (!Array.isArray(catalog.tools) || catalog.nextCursor !== undefined
+        || catalog.tools.some(tool => !object(tool) || !object(tool.inputSchema))) throw unavailable();
+    const tools = new Set(catalog.tools.map(tool => tool.name));
+    const matches = names => tools.size === names.length && names.every(name => tools.has(name));
+    // The pinned pre-batch provider can still serve the exact earlier Editor catalog.
+    if (tools.size !== catalog.tools.length
+        || !(matches(profile.names) || (allowBeforeBatch && matches(BEFORE_BATCH_EDITOR_TOOL_NAMES)))) throw unavailable();
     return {
       catalog: { tools: catalog.tools },
+      tools,
       isClosed: () => stopped,
       onClose(callback) { onStopped = callback; if (stopped) callback(); },
       call(name, args) {
@@ -133,8 +138,7 @@ export async function startEditorSession(options, signal) {
   if (typeof options.sessionId !== 'string' || !CHAT_ID.test(options.sessionId)) throw new Error('Invalid Editor chat session');
   validateEditorBootstrap(options.bootstrap);
   const profile = ownedEngineeringProfile(options.profile);
-  const tools = new Set(profile.names);
-  const backend = await ownedEngineering(options, profile, tools, signal);
+  const backend = await ownedEngineering(options, profile, options.profile === 'editor', signal);
   const token = randomBytes(32).toString('hex');
   const expectedAuthorization = Buffer.from('Bearer ' + token);
   let closing = false, closeWork, origin, active = 0;
@@ -181,7 +185,7 @@ export async function startEditorSession(options, signal) {
           case 'tools/list': result = backend.catalog; break;
           case 'tools/call': {
             const params = message.params;
-            if (!object(params) || !tools.has(params.name) || !object(params.arguments ?? {})
+            if (!object(params) || !backend.tools.has(params.name) || !object(params.arguments ?? {})
                 || params._meta?.['ai.opencode/sessionID'] !== options.sessionId
                 || Object.keys(params).some(key => !['name', 'arguments', '_meta'].includes(key))) throw unavailable();
             result = await backend.call(params.name, params.arguments ?? {});

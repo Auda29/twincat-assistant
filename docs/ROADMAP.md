@@ -49,9 +49,8 @@ Remaining work and exit gates:
   observation where two parallel cold queries hit the 30 s tool-call timeout
   before warm queries succeeded). Earlier local corpus measurements do not
   establish acceptance for the released typed tools.
-- **Multi-object Editor workflows:** reduce approval friction for full-POU
-  rewrites and multi-object refactorings via staged change-sets and/or an
-  opt-in chat-scoped autopilot mode (see tradeoff analysis below).
+- **Multi-object Editor workflows:** verify the implemented staged change-set
+  in the installed IDE, then pursue opt-in chat-scoped autopilot.
 - **Lightweight active-object context & header cleanup:** replace the prominent
   **Anhängen** (**Attach**) primary button with an automatic lightweight
   metadata-only active-object reference per bound project message, while keeping
@@ -64,16 +63,11 @@ Remaining work and exit gates:
   context/disclosure contract, latency and explicit accept/discard behavior
   before implementation.
 
-### Planned Editor evolution: multi-object changes and approval modes
+### Multi-object changes and approval modes
 
-Today's Editor profile approves every section edit (`declaration` and
-`implementation` separately), object creation and selective PLC build through
-an individual native dialog (90-second expiry). That model is well suited for
-small targeted edits, but refactoring several POUs or rewriting complete
-function blocks can require 8–10 consecutive confirmations.
-
-Two candidate designs address larger multi-object workflows, and they combine
-cleanly into a two-stage rollout:
+Single section edits, object creations and selective PLC builds have
+individual native approvals. The staged workflow groups related edits and
+creations for one review when refactoring several objects or rewriting a POU.
 
 | Dimension | Option A — Staged Change-Set | Option B — Chat-Scoped Autopilot |
 | --- | --- | --- |
@@ -83,15 +77,17 @@ cleanly into a two-stage rollout:
 | **Prerequisites & engineering risk** | Moderate: multi-file diff UI, batched transaction ordering and conflict checks at apply time. | High: durable rollback covering edits, newly created objects and `.plcproj` state; explicit save-before-build contract (`unsaved_project_changes`); strict dirty-editor and iteration bounds. |
 | **Safety boundaries** | Same hard boundaries as today (no delete, rename, download, activation or online writes). | Same hard boundaries remain non-negotiable (no delete of pre-existing objects, no download, activation or online writes). |
 
-**Recommended two-stage / hybrid progression:**
-
-1. **Stage 1 — Consolidated Change-Set (Option A) with optional post-apply build:**
-   eliminates repetitive per-section/per-object clicks with zero pre-approval
-   disk mutation and establishes the shared multi-file diff review window.
-2. **Stage 2 — Opt-in Chat-Scoped Autopilot (Option B) reusing Stage 1's review UI:**
-   builds on durable creation + `.plcproj` rollback, explicit save-before-build
-   consent and bounded edit–build–fix loops, using the same consolidated
-   end-of-run diff dialog for final "Keep" or "Roll back all" sign-off.
+1. **Stage 1 — Staged Change-Set (implemented in source).**
+   `twincat-mcp-mono` stages and executes `plc_source_apply_batch`, reports
+   partial application and records per-edit journals. `twincat-assistant`
+   independently checks the approval payload, presents one native review
+   dialog and blocks further mutations after an unknown outcome until the
+   user inspects and acknowledges it. Release packaging and installed-IDE
+   acceptance remain open. A post-apply build requires its own approval.
+2. **Stage 2 — Opt-in Chat-Scoped Autopilot (planned).**
+   This stage requires durable rollback for creations and `.plcproj` changes,
+   explicit consent to save before building and bounded edit–build–fix loops.
+   The consolidated review would let the user keep or roll back the run.
    Per-step approval remains the default mode.
 
 ### Active-object focus metadata and compact context bar

@@ -39,6 +39,7 @@ namespace TwinCatAssistant.Native
                 case "source.rollback":
                 case "source.journal":
                 case "source.create":
+                case "source.applyBatch":
                     return profile == "editor";
                 default:
                     return false;
@@ -53,7 +54,7 @@ namespace TwinCatAssistant.Native
         internal static bool AllowsApproval(string profile, string operation)
         {
             if (operation == "build.start") return profile == "editor" || profile == "debug";
-            return profile == "editor" && (operation == "source.apply" || operation == "source.rollback" || operation == "source.create");
+            return profile == "editor" && EngineeringAction.IsSourceMutation(operation);
         }
     }
 }

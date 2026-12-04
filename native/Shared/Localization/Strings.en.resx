@@ -514,4 +514,43 @@ Confirm only after you have manually inspected both the PLC project tree and the
   <data name="EngineeringDiffPrevious" xml:space="preserve"><value>Go to previous change</value></data>
   <data name="EngineeringDiffNext" xml:space="preserve"><value>Go to next change</value></data>
   <data name="EngineeringDiffSummary" xml:space="preserve"><value>+{0} / −{1} / ~{2}  ·  Hunks: {3}</value></data>
+  <data name="EngineeringSourceBatchTitle" xml:space="preserve"><value>Review change-set</value></data>
+  <data name="EngineeringSourceBatchSummary" xml:space="preserve"><value>Changes ({0}) · Edits ({1}) · New objects ({2})</value></data>
+  <data name="EngineeringSourceBatchProject" xml:space="preserve"><value>PLC project: {0}</value></data>
+  <data name="EngineeringSourceBatchPersistence" xml:space="preserve"><value>The Automation Interface may write object files to disk. Project changes remain pending save in the IDE. Edits in open XML editors stay in memory. Applying the change-set neither saves the project nor activates a configuration.</value></data>
+  <data name="EngineeringSourceBatchApply" xml:space="preserve"><value>Apply all</value></data>
+  <data name="EngineeringSourceBatchItems" xml:space="preserve"><value>Changes in execution order</value></data>
+  <data name="EngineeringSourceBatchSplitter" xml:space="preserve"><value>Resize the change list</value></data>
+  <data name="EngineeringSourceBatchPreview" xml:space="preserve"><value>Selected change preview</value></data>
+  <data name="EngineeringSourceBatchEdit" xml:space="preserve"><value>Object: {0}
+Section: {1}
+Source: {2}
+Project revision: {3}</value></data>
+  <data name="EngineeringSourceBatchDeclaration" xml:space="preserve"><value>Declaration</value></data>
+  <data name="EngineeringSourceBatchImplementation" xml:space="preserve"><value>Implementation</value></data>
+  <data name="EngineeringSourceBatchAutomation" xml:space="preserve"><value>Automation Interface (object file)</value></data>
+  <data name="EngineeringSourceBatchBuffer" xml:space="preserve"><value>Open XML editor (in memory)</value></data>
+  <data name="EngineeringSourceBatchReturnType" xml:space="preserve"><value>Return type: {0}</value></data>
+  <data name="EngineeringSourceBatchAccess" xml:space="preserve"><value>Access: {0}</value></data>
+  <data name="EngineeringSourceBatchGetter" xml:space="preserve"><value>Create getter: {0}</value></data>
+  <data name="EngineeringSourceBatchSetter" xml:space="preserve"><value>Create setter: {0}</value></data>
+  <data name="EngineeringSourceBatchYes" xml:space="preserve"><value>Yes</value></data>
+  <data name="EngineeringSourceBatchNo" xml:space="preserve"><value>No</value></data>
+  <data name="EngineeringSourceBatchPredecessor" xml:space="preserve"><value>Change {0} in this change-set creates the owning object {1}.</value></data>
+  <data name="EngineeringSourceBatchExistingOwner" xml:space="preserve"><value>Existing owning object: {0}. Its baseline was captured for this change.</value></data>
+  <data name="EngineeringSourceBatchDone" xml:space="preserve"><value>Change-set applied. {0} changes completed.</value></data>
+  <data name="EngineeringSourceBatchPartial" xml:space="preserve"><value>{0} of {1} changes applied. {2}</value></data>
+  <data name="EngineeringSourceBatchRefused" xml:space="preserve"><value>The change-set was refused.</value></data>
+  <data name="EngineeringSourceBatchConflict" xml:space="preserve"><value>The change-set stopped due to a source or project conflict.</value></data>
+  <data name="EngineeringSourceBatchUnsupported" xml:space="preserve"><value>The Engineering connection does not support the requested change.</value></data>
+  <data name="EngineeringSourceBatchUnknown" xml:space="preserve"><value>Change-set outcome unknown. Operation {0}. Inspect the PLC project before making further changes.</value></data>
+  <data name="EngineeringSourceBatchRecover" xml:space="preserve"><value>Review unknown PLC change-set</value></data>
+  <data name="EngineeringSourceBatchRecoveryPrompt" xml:space="preserve"><value>Operation: {0}
+PLC project: {1}
+Affected changes ({2}):
+{3}
+
+TwinCAT may already have applied changes. Inspect the project tree, editor contents, affected files and any available edit journal entries. Acknowledge your inspection to allow further changes.</value></data>
+  <data name="EngineeringSourceBatchInspected" xml:space="preserve"><value>I inspected the changes</value></data>
+  <data name="EngineeringSourceBatchAcknowledged" xml:space="preserve"><value>Inspection acknowledged for change-set {0}. Source changes are available again.</value></data>
 </root>

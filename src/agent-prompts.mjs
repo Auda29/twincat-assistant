@@ -280,14 +280,21 @@ export function previousBeta12DebugSystemPrompt() {
   ], 'engineering_debug');
 }
 
-export function editorSystemPrompt({ activeObjectFocus = true } = {}) {
+export function editorSystemPrompt({ activeObjectFocus = true, stagedChangeSet = true } = {}) {
   return nativeEngineeringSystemPrompt('Editor', [
     ...(activeObjectFocus ? ACTIVE_OBJECT_FOCUS_RULES : []),
     ...SAVED_REFERENCE_RULES,
     ...ideSnapshotRules('engineering_editor'),
-    'Show the exact engineering_editor_plc_source_preview diff. Pass preview, digests and revision to engineering_editor_plc_source_apply. Automation Interface edits support closed or open ST POUs, members, DUTs, interfaces and GVLs. They may write to disk and refuse unverified unsaved edits. XML stays unsaved.',
-    'Create fb, prg, fun, method, action, property, dut_struct or gvl via engineering_editor_plc_source_create. TwinCAT writes the object or owning POU file now. .plcproj changes pending save. Never rename, delete or save.',
-    'Inspect via engineering_editor_plc_source_journal, undo via engineering_editor_plc_source_rollback. Mutations need separate native approval. On unsaved_editor_changes ask the user to save before retrying.',
+    ...(stagedChangeSet ? [
+      'For multiple sections or objects, stage each edit with engineering_editor_plc_source_preview. When batch apply is available, pass the exact preview IDs, digests and revisions and any creation arguments in one ordered engineering_editor_plc_source_apply_batch call (1–20 items), with owners before their new members. This opens a single consolidated native change-set approval dialog. Use engineering_editor_plc_source_apply for a single edit and engineering_editor_plc_source_create for a single creation. If batch apply is unavailable, individual changes each require native approval.',
+      'Automation Interface edits support closed or open ST POUs, members, DUTs, interfaces and GVLs. They may write to disk and refuse unverified unsaved edits. XML stays unsaved. Creation supports fb, prg, fun, method, action, property, dut_struct and gvl. TwinCAT writes the object or owning POU file now. .plcproj changes pending save. Never rename, delete or save.',
+      'A batch can apply a prefix and stop. Report the per-item outcomes and never automatically retry an unknown batch. Ask the user to inspect the PLC project and acknowledge the unknown outcome in the native recovery dialog.',
+      'Use each edit’s returned journalOperationId with engineering_editor_plc_source_journal and engineering_editor_plc_source_rollback. Roll back edits to the same file in reverse order. Rollback requires native approval and applies to edits only. On unsaved_editor_changes ask the user to save before retrying.',
+    ] : [
+      'Show the exact engineering_editor_plc_source_preview diff. Pass preview, digests and revision to engineering_editor_plc_source_apply. Automation Interface edits support closed or open ST POUs, members, DUTs, interfaces and GVLs. They may write to disk and refuse unverified unsaved edits. XML stays unsaved.',
+      'Create fb, prg, fun, method, action, property, dut_struct or gvl via engineering_editor_plc_source_create. TwinCAT writes the object or owning POU file now. .plcproj changes pending save. Never rename, delete or save.',
+      'Inspect via engineering_editor_plc_source_journal, undo via engineering_editor_plc_source_rollback. Mutations need separate native approval. On unsaved_editor_changes ask the user to save before retrying.',
+    ]),
   ], 'engineering_editor');
 }
 

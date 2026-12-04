@@ -9,14 +9,14 @@ using System.Windows;
 using System.Windows.Controls;
 using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.Shell.Interop;
+using static TwinCatAssistant.Native.SourceApprovalPayload;
 
 namespace TwinCatAssistant.Native
 {
     public sealed partial class AssistantControl
     {
         private static readonly EngineeringOperationGuard EngineeringSourceGuard = new EngineeringOperationGuard();
-        private const int SourceTextLimit = 65536;
-        private const string AutomationSource = "automationInterface", LiveBufferSource = "liveBuffer", AttachedSource = "liveAttachedDocument";
+        private const string AttachedSource = "liveAttachedDocument";
         private static Guid sourceGuardSession, sourceGuardJournal;
         private static string sourceGuardKind;
         private static SourcePreview sourceGuardPreview;
@@ -98,8 +98,13 @@ namespace TwinCatAssistant.Native
         {
             Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
             var recoverCreation = !_disposed && EngineeringSourceGuard.UnknownSourceCreation != null;
+            var recoverBatch = !_disposed && EngineeringSourceGuard.UnknownSourceBatch != null;
+            var recoveryLabel = HostText.Get(recoverBatch ? "EngineeringSourceBatchRecover" : "EngineeringSourceCreateRecover");
             if (_sourceRecoveryButton != null)
-                _sourceRecoveryButton.Visibility = recoverCreation ? Visibility.Visible : Visibility.Collapsed;
+            {
+                _sourceRecoveryButton.Content = recoveryLabel;
+                _sourceRecoveryButton.Visibility = recoverCreation || recoverBatch ? Visibility.Visible : Visibility.Collapsed;
+            }
             UpdateEngineeringBuildButton();
             if (_sourceDiscover == null) return;
             var ready = !_disposed && _engineering != null && !_engineeringProjectSuspended && !_sourceBusy;
@@ -108,8 +113,8 @@ namespace TwinCatAssistant.Native
             _sourcePreviewButton.IsEnabled = unblocked && _sourceTargets.SelectedItem is SourceTarget;
             _sourceApply.IsEnabled = unblocked && !_engineeringBusy && !EngineeringBuildGuard.HasUnresolved && _sourcePreview != null;
             _sourceRollback.IsEnabled = unblocked && !_engineeringBusy && !EngineeringBuildGuard.HasUnresolved && _sourceApplied != null && _sourceJournal != Guid.Empty;
-            _sourceReconcile.Content = HostText.Get(recoverCreation ? "EngineeringSourceCreateRecover" : "EngineeringSourceReconcile");
-            _sourceReconcile.IsEnabled = recoverCreation || (ready && EngineeringSourceGuard.HasUnresolved && sourceGuardJournal != Guid.Empty
+            _sourceReconcile.Content = recoverCreation || recoverBatch ? recoveryLabel : HostText.Get("EngineeringSourceReconcile");
+            _sourceReconcile.IsEnabled = recoverCreation || recoverBatch || (ready && EngineeringSourceGuard.HasUnresolved && sourceGuardJournal != Guid.Empty
                 && _engineering.Binding != null && sourceGuardSession == _engineering.Binding.SessionId);
         }
         private string ActiveSourceMoniker()
@@ -291,6 +296,11 @@ namespace TwinCatAssistant.Native
                 AcknowledgeSourceCreation(creation);
                 return;
             }
+            if (EngineeringSourceGuard.UnknownSourceBatch is EngineeringSourceBatch batch)
+            {
+                AcknowledgeSourceBatch(batch);
+                return;
+            }
             var session = _engineering; var operation = EngineeringSourceGuard.OperationId; var journal = sourceGuardJournal;
             if (_sourceBusy || operation == Guid.Empty || journal == Guid.Empty || session?.Binding == null || session.Binding.SessionId != sourceGuardSession) return;
             _sourceBusy = true; UpdateSourceButtons();
@@ -314,22 +324,45 @@ namespace TwinCatAssistant.Native
         {
             Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
             if (_disposed) return;
-            var dialog = new Window { Title = HostText.Get("EngineeringSourceCreateRecover"), Width = 580,
-                SizeToContent = SizeToContent.Height };
+            var confirmed = ConfirmSourceInspection("EngineeringSourceCreateRecover",
+                HostText.Format("EngineeringSourceCreateRecoveryPrompt", creation.OperationId.ToString("D"), creation.TargetPath, creation.ProjectFile),
+                "EngineeringSourceCreateInspected");
+            if (_disposed || !EngineeringSourceGuard.AcknowledgeSourceCreation(creation, confirmed)) return;
+            CompleteSourceInspection("EngineeringSourceCreateAcknowledged", creation.OperationId);
+        }
+
+        private void AcknowledgeSourceBatch(EngineeringSourceBatch batch)
+        {
+            Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
+            if (_disposed) return;
+            var confirmed = ConfirmSourceInspection("EngineeringSourceBatchRecover",
+                HostText.Format("EngineeringSourceBatchRecoveryPrompt", batch.OperationId.ToString("D"), batch.ProjectFile,
+                    batch.Targets.Count, string.Join("\n", batch.Targets)), "EngineeringSourceBatchInspected");
+            if (_disposed || !EngineeringSourceGuard.AcknowledgeSourceBatch(batch, confirmed)) return;
+            CompleteSourceInspection("EngineeringSourceBatchAcknowledged", batch.OperationId);
+        }
+
+        private bool ConfirmSourceInspection(string title, string prompt, string acknowledgeLabel)
+        {
+            Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
+            var dialog = new Window { Title = HostText.Get(title), Width = 580, SizeToContent = SizeToContent.Height };
             var panel = new StackPanel { Margin = new Thickness(12) };
             dialog.Content = panel;
             panel.Children.Add(new ScrollViewer { MaxHeight = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 Content = new TextBlock { TextWrapping = TextWrapping.Wrap,
-                    Text = HostText.Format("EngineeringSourceCreateRecoveryPrompt", new object[] { creation.OperationId.ToString("D"), creation.TargetPath, creation.ProjectFile }) } });
+                    Text = prompt } });
             var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
             panel.Children.Add(buttons);
             buttons.Children.Add(new Button { Content = HostText.Get("EngineeringSourceCancel"), Margin = new Thickness(4), IsCancel = true });
-            var acknowledge = Button(HostText.Get("EngineeringSourceCreateInspected"), () => dialog.DialogResult = true);
+            var acknowledge = Button(HostText.Get(acknowledgeLabel), () => dialog.DialogResult = true);
             buttons.Children.Add(acknowledge);
+            return ShowEngineeringDialog(dialog);
+        }
 
-            var confirmed = ShowEngineeringDialog(dialog);
-            if (_disposed || !EngineeringSourceGuard.AcknowledgeSourceCreation(creation, confirmed)) return;
-            _sourceStatus.Text = HostText.Format("EngineeringSourceCreateAcknowledged", new object[] { creation.OperationId.ToString("D") });
+        private void CompleteSourceInspection(string status, Guid operation)
+        {
+            Microsoft.VisualStudio.Shell.ThreadHelper.ThrowIfNotOnUIThread();
+            _sourceStatus.Text = HostText.Format(status, operation.ToString("D"));
             UpdateSourceButtons();
             Notify(_sourceStatus.Text);
             RefreshBanner();
@@ -349,7 +382,6 @@ namespace TwinCatAssistant.Native
             return parts.Length == 3 && parts[0] == moniker && parts[2] == name && Guid.TryParseExact(parts[1], "D", out parsed)
                 && parsed != Guid.Empty && parts[1] == parsed.ToString("D");
         }
-        private static string NormalizeSourceText(string text) { return text?.Replace("\r\n", "\n").Replace('\r', '\n'); }
 
         private static bool SourceProvenanceMatches(Dictionary<string, object> result, Dictionary<string, object> provenance,
             string source, string automationPersistence = "mayPersistToDisk")
@@ -362,6 +394,7 @@ namespace TwinCatAssistant.Native
 
         private static string SourceUnknownStatus(Guid operation)
         {
+            if (sourceGuardKind == "source.applyBatch") return HostText.Format("EngineeringSourceBatchUnknown", operation.ToString("D"));
             return sourceGuardKind == "source.create"
                 ? HostText.Format("EngineeringSourceCreateUnknown", new object[] { operation.ToString("D") })
                 : HostText.Format("EngineeringSourceUnknown", new object[] { operation.ToString("D"), sourceGuardJournal.ToString("D") });
@@ -373,7 +406,7 @@ namespace TwinCatAssistant.Native
                 new object[] { operation.ToString("D"), journal.ToString("D") });
         }
 
-        private static bool SourceDigest(string s) { if (s == null || s.Length != 64) return false; foreach (var c in s) if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f')) return false; return true; }
+        private static bool SourceDigest(string s) { return EngineeringAction.IsDigest(s); }
         private static bool SourceRevision(string s) { return !string.IsNullOrEmpty(s) && s.Length <= 1024; }
         private static async Task<Dictionary<string, object>> SourceCallAsync(EngineeringProviderSession session, Guid id, string operation, object args, CancellationToken cancellation)
         {

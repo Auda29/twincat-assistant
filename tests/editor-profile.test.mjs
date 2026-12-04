@@ -73,8 +73,12 @@ test('Editor and Debug have separate native permissions while Analysis remains t
     'editor_plc_source_apply', 'editor_tc_build_project', 'engineering_editor_tc_activate_configuration', 'engineering_debug_plc_write'])
     for (const profile of Object.keys(config.agents)) assert.equal(effect(profile, action), 'deny');
   assert.equal(EDITOR_ACTIONS.length, 11);
-  assert.equal(DEVELOPMENT_EDITOR_ACTIONS.length, 16);
+  assert.equal(DEVELOPMENT_EDITOR_ACTIONS.length, 17);
   assert.ok(DEVELOPMENT_EDITOR_ACTIONS.includes('engineering_editor_plc_source_create'));
+  const batchAction = 'engineering_editor_plc_source_apply_batch';
+  assert.equal(effect(EDITOR_PROFILE, batchAction), 'allow');
+  for (const actions of [ANALYSIS_ACTIONS, EDITOR_ACTIONS, DEBUG_ACTIONS]) assert.ok(!actions.includes(batchAction));
+  assert.ok(config.experimental.policies.some(rule => rule.resource === batchAction + ':*' && rule.effect === 'allow'));
   assert.equal(DEBUG_ACTIONS.length, 20);
   const editor = editorSystemPrompt(), debug = debugSystemPrompt();
   for (const prompt of [analysisSystemPrompt({ engineering: true, project: true }), editor, debug]) {

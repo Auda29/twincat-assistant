@@ -16,7 +16,7 @@ import { BETA13_ANALYSIS_PROMPTS, BETA13_EDITOR_PROMPT, BETA13_DEBUG_PROMPT } fr
 import {
   ANALYSIS_ACTIONS, DEBUG_ACTIONS, DEVELOPMENT_EDITOR_ACTIONS, LEGACY_BUILD_ACTIONS,
   LEGACY_DEVELOPMENT_EDITOR_ACTIONS, BETA11_EDITOR_ACTIONS, LEGACY_DEBUG_ACTIONS,
-  BETA12_EDITOR_ACTIONS, BETA12_DEBUG_ACTIONS,
+  BETA12_EDITOR_ACTIONS, BETA12_DEBUG_ACTIONS, BEFORE_BATCH_EDITOR_ACTIONS,
 } from './editor-tools.mjs';
 
 function object(value, keys) {
@@ -156,12 +156,17 @@ export function previousFocusOpenCodeConfig(settings, runtime) {
   return createModernProfileConfig(settings, runtime, 'before-focus');
 }
 
+export function previousBatchOpenCodeConfig(settings, runtime) {
+  return createModernProfileConfig(settings, runtime, 'before-batch');
+}
+
 function createModernProfileConfig(settings, runtime, era) {
-  const prompt = { activeObjectFocus: era === undefined };
+  const prompt = { activeObjectFocus: era === undefined || era === 'before-batch', stagedChangeSet: era === undefined };
+  const editorActions = prompt.stagedChangeSet ? DEVELOPMENT_EDITOR_ACTIONS : BEFORE_BATCH_EDITOR_ACTIONS;
   return createNativeProfileConfig(settings, runtime, [
-    [EDITOR_PROFILE, editorDescription, DEVELOPMENT_EDITOR_ACTIONS, () => editorSystemPrompt(prompt)],
+    [EDITOR_PROFILE, editorDescription, editorActions, () => editorSystemPrompt(prompt)],
     [DEBUG_PROFILE, debugDescription, DEBUG_ACTIONS, () => debugSystemPrompt(prompt)],
-  ], [...ANALYSIS_ACTIONS, ...DEVELOPMENT_EDITOR_ACTIONS, ...DEBUG_ACTIONS], era);
+  ], [...ANALYSIS_ACTIONS, ...editorActions, ...DEBUG_ACTIONS], era === 'before-batch' ? undefined : era);
 }
 
 function createNativeProfileConfig(settings, runtime, nativeAgents, nativeActions, era) {
@@ -224,11 +229,12 @@ export function previousOpenCodeConfigs(settings = {}, runtime = {}) {
     [DEBUG_PROFILE, debugDescription, BETA12_DEBUG_ACTIONS, previousBeta12DebugSystemPrompt],
   ], [...BETA12_EDITOR_ACTIONS, ...BETA12_DEBUG_ACTIONS], 'legacy');
   const beta13 = createNativeProfileConfig(settings, runtime, [
-    [EDITOR_PROFILE, editorDescription, DEVELOPMENT_EDITOR_ACTIONS, () => BETA13_EDITOR_PROMPT],
+    [EDITOR_PROFILE, editorDescription, BEFORE_BATCH_EDITOR_ACTIONS, () => BETA13_EDITOR_PROMPT],
     [DEBUG_PROFILE, debugDescription, DEBUG_ACTIONS, () => BETA13_DEBUG_PROMPT],
-  ], [...ANALYSIS_ACTIONS, ...DEVELOPMENT_EDITOR_ACTIONS, ...DEBUG_ACTIONS], 'beta13');
+  ], [...ANALYSIS_ACTIONS, ...BEFORE_BATCH_EDITOR_ACTIONS, ...DEBUG_ACTIONS], 'beta13');
   const earlierPrompts = previousAnalysisPrompts(scope, { includeBeta12: false });
   return [c3, beta6, beta9, beta10, beta11, beta12, beta13, ...earlierPrompts.map(system => previousPolicyConfig(settings, runtime, system)),
     ...(scope.knowledge ? [previousBeta16OpenCodeConfig(settings, runtime)] : []),
-    previousPolicyConfig(settings, runtime, c2, { typedKnowledge: true }), previousFocusOpenCodeConfig(settings, runtime)];
+    previousPolicyConfig(settings, runtime, c2, { typedKnowledge: true }), previousFocusOpenCodeConfig(settings, runtime),
+    previousBatchOpenCodeConfig(settings, runtime)];
 }

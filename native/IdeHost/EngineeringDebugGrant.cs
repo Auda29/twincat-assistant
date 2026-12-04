@@ -8,6 +8,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.VisualStudio.Shell;
+using static TwinCatAssistant.Native.SourceApprovalPayload;
 
 namespace TwinCatAssistant.Native
 {

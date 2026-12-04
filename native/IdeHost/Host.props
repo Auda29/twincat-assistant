@@ -32,6 +32,7 @@
     <Compile Include="../EngineeringInteropReference.cs" Link="Shared/EngineeringInteropReference.cs" />
     <Compile Include="../EngineeringEditorAccess.cs" Link="Shared/EngineeringEditorAccess.cs" />
     <Compile Include="../EngineeringSourceIntegration.cs" Link="Shared/EngineeringSourceIntegration.cs" />
+    <Compile Include="../SourceApprovalPayload.cs;../SourceBatchApprovalDialog.cs" Link="Shared/%(Filename)%(Extension)" />
     <Compile Include="../SourceDiffView.cs;../../Shared/SourceDiff.cs" Link="Shared/%(Filename)%(Extension)" />
     <Compile Include="../EngineeringDiagnosticNavigation.cs;../EngineeringNavigationIntegration.cs" Link="Shared/%(Filename)%(Extension)" />
     <Compile Include="../EngineeringSectionEditorAccess.cs" Link="Shared/EngineeringSectionEditorAccess.cs" />

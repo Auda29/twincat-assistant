@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline';
-import { ownedEngineeringProfile } from '../../src/editor-tools.mjs';
+import { BEFORE_BATCH_EDITOR_TOOL_NAMES, ownedEngineeringProfile } from '../../src/editor-tools.mjs';
 import { sourceTargetDiscovery } from './editor-source-targets.mjs';
 
 const lines = createInterface({ input: process.stdin });
@@ -29,7 +29,11 @@ lines.on('line', line => {
   if (!Object.hasOwn(value, 'id')) return;
   let result;
   if (value.method === 'initialize') result = { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } };
-  if (value.method === 'tools/list') result = { tools: names.map(name => ({ name, inputSchema: { type: 'object' } })) };
+  if (value.method === 'tools/list') {
+    const catalog = bootstrap.expected.contextEpoch === 'fixture-before-batch' ? BEFORE_BATCH_EDITOR_TOOL_NAMES
+      : bootstrap.expected.contextEpoch === 'fixture-truncated-catalog' ? names.slice(0, -2) : names;
+    result = { tools: catalog.map(name => ({ name, inputSchema: { type: 'object' } })) };
+  }
   if (value.method === 'tools/call') {
     if (value.params.arguments.exit) { process.exit(1); return; }
     result = { content: [{ type: 'text', text: JSON.stringify({ name: value.params.name, arguments: value.params.arguments,

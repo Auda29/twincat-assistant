@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { ANALYSIS_PROFILE, DEBUG_PROFILE, EDITOR_PROFILE, PREVIOUS_ANALYSIS_PROMPTS, analysisSystemPrompt } from '../src/agent-prompts.mjs';
-import { createOpenCodeConfig, previousBeta16OpenCodeConfig, previousFocusOpenCodeConfig, previousOpenCodeConfigs, previousPolicyConfig } from '../src/config.mjs';
+import { createOpenCodeConfig, previousBeta16OpenCodeConfig, previousFocusOpenCodeConfig, previousBatchOpenCodeConfig, previousOpenCodeConfigs, previousPolicyConfig } from '../src/config.mjs';
 import { initializeState, inspectState } from '../src/state.mjs';
 import { upgradeProfileConfiguration } from '../src/profile-update.mjs';
 import { prepareLaunch } from '../src/launcher.mjs';
@@ -84,7 +84,7 @@ test('only the exact earlier profile configuration is accepted; other changes st
   } finally { await rm(parent, { recursive: true, force: true }); }
 });
 
-test('managed Beta 6–16 global policies migrate in place with the same settings', async t => {
+test('managed Beta 6–16, Slice 1 and Slice 2 global policies migrate in place with the same settings', async t => {
   const capturedBeta13 = previousOpenCodeConfigs({ knowledge: fixtureKnowledge, engineering: fixtureEngineering }, fixtureRuntime)
     .find(config => config.agents[ANALYSIS_PROFILE].system === BETA13_ANALYSIS_PROMPTS.profile[3]);
   assert.equal(policyHash(capturedBeta13), 'ba3738356f2275434c4fed0f5225f261ba1d4fdc45477dd2e36871da064fb310');
@@ -103,13 +103,16 @@ test('managed Beta 6–16 global policies migrate in place with the same setting
     const [, beta6, beta9, beta10, beta11, beta12, beta13] = previousOpenCodeConfigs(scoped);
     const beta16 = previousBeta16OpenCodeConfig(scoped, {});
     const beforeFocus = previousFocusOpenCodeConfig(scoped, {});
-    for (const [release, previous] of Object.entries({ beta6, 'Beta 7–9': beta9, beta10, beta11, beta12, beta13, 'Beta 14–16': beta16, 'Before active-object focus': beforeFocus })) {
+    const beforeBatch = previousBatchOpenCodeConfig(scoped, {});
+    for (const [release, previous] of Object.entries({ beta6, 'Beta 7–9': beta9, beta10, beta11, beta12, beta13,
+      'Beta 14–16': beta16, 'Before active-object focus': beforeFocus, 'Slice 2 before staged change-sets': beforeBatch })) {
       await t.test(release, async () => {
         const root = join(parent, release, 'operator-state');
         const paths = await initializeState(root, scoped);
         await writeFile(paths.configPath, json(previous));
         const before = await readFile(paths.settingsPath);
-        const [catalog, execution] = previous === beforeFocus ? [60000, 90000] : [15000, 30000];
+        const [catalog, execution] = previous === beforeFocus || previous === beforeBatch ? [60000, 90000] : [15000, 30000];
+        assert.doesNotMatch(previous.agents[EDITOR_PROFILE].system, /plc_source_apply_batch/);
         assert.deepEqual(previous.mcp.servers.knowledge.timeout, { startup: 600000, catalog, execution });
         assert.equal((await inspectState(root)).configurationCurrent, false);
         assert.equal(await upgradeProfileConfiguration(root), true);

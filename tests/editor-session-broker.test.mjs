@@ -88,6 +88,45 @@ test('native Editor and Debug children expose mutually exclusive capabilities', 
   }
 });
 
+test('only the Editor broker forwards ordered change-set arguments for the bound chat', { timeout: 15000 }, async () => {
+  const tool = 'plc_source_apply_batch';
+  const args = { operations: [
+    { op: 'create', parentPath: 'POUs', name: 'FB_Staged', kind: 'fb' },
+    { op: 'create', parentPath: 'POUs^FB_Staged', name: 'Update', kind: 'method' },
+    { op: 'edit', previewId: bootstrap().sessionId, baselineDigest: 'a'.repeat(64),
+      proposedDigest: 'b'.repeat(64), projectRevision: 'c'.repeat(64) },
+  ], approvalExpiresUtc: '2026-11-12T10:01:30Z' };
+  for (const profile of ['editor', 'analysis', 'build', 'debug']) {
+    const broker = await startEditorSession({ ...options(), profile });
+    try {
+      const catalog = (await rpc(broker, 'tools/list', {})).value.result.tools;
+      assert.equal(catalog.some(entry => entry.name === tool), profile === 'editor');
+      const { value } = await rpc(broker, 'tools/call', call(tool, 'ses_editor_1', args));
+      if (profile === 'editor') assert.deepEqual(JSON.parse(value.result.content[0].text).arguments, args);
+      else assert.ok(value.error);
+      assert.ok((await rpc(broker, 'tools/call', call(tool, 'other_chat', args))).value.error);
+    } finally { await broker.close(); }
+  }
+});
+
+test('the exact pre-batch Editor catalog still works without exposing batch apply', { timeout: 15000 }, async () => {
+  const configured = contextEpoch => {
+    const settings = { ...options(), profile: 'editor' };
+    settings.bootstrap.expected.contextEpoch = contextEpoch;
+    return settings;
+  };
+  const previous = configured('fixture-before-batch');
+  const broker = await startEditorSession(previous);
+  try {
+    const catalog = (await rpc(broker, 'tools/list', {})).value.result.tools;
+    assert.ok(!catalog.some(tool => tool.name === 'plc_source_apply_batch'));
+    assert.ok((await rpc(broker, 'tools/call', call('plc_source_apply_batch'))).value.error);
+    assert.ok((await rpc(broker, 'tools/call', call('plc_source_apply'))).value.result);
+  } finally { await broker.close(); }
+  await assert.rejects(startEditorSession(configured('fixture-truncated-catalog')), /unavailable/);
+  await assert.rejects(startEditorSession({ ...previous, profile: 'debug' }), /unavailable/);
+});
+
 test('Editor broker accepts large discovery and enforces 1 MiB requests and 5 MiB child frames in UTF-8 bytes', { timeout: 15000 }, async () => {
   const broker = await startEditorSession({ ...options(), profile: 'editor' });
   const callCreate = args => call('plc_source_create', 'ses_editor_1', args);

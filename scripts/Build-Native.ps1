@@ -29,6 +29,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Native policy restore failed.' }
     & $dotnet run --project native/Tests/Native.Tests.csproj --configuration Release --no-restore
     if ($LASTEXITCODE -ne 0) { throw 'Native policy regression failed.' }
+    & $dotnet build native/Tests/SourceBatch/Native.SourceBatch.Tests.csproj --configuration Release /p:RestoreLockedMode=true --nologo
+    if ($LASTEXITCODE -ne 0) { throw 'Native source batch regression build failed.' }
+    & native/Tests/SourceBatch/bin/Release/net472/Native.SourceBatch.Tests.exe
+    if ($LASTEXITCODE -ne 0) { throw 'Native source batch regression failed.' }
     $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
     $msbuild = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -find 'MSBuild\Current\Bin\amd64\MSBuild.exe' | Select-Object -First 1
     if (-not $msbuild) { throw 'Visual Studio 2022 MSBuild (x64) is required for VSIX packaging.' }

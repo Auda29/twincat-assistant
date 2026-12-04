@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { C1_ANALYSIS_PROMPTS } from '../src/analysis-prompts-c1.mjs';
 import { C0_ANALYSIS_PROMPTS } from '../src/analysis-prompts-c0.mjs';
-import { previousAnalysisPrompts } from '../src/agent-prompts.mjs';
+import { editorSystemPrompt, previousAnalysisPrompts } from '../src/agent-prompts.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MAX_SETTINGS_BYTES } from '../src/state.mjs';
@@ -24,6 +24,19 @@ const SCOPES = [
 ];
 const mentionedTools = prompt => new Set(prompt.match(/\b(?:knowledge|engineering)_[a-z]+_[a-z_]+\b/g) ?? []);
 const source = path => readFile(new URL('../' + path, import.meta.url), 'utf8');
+
+test('Editor stages related changes for one review and handles partial or unknown outcomes', () => {
+  const prompt = editorSystemPrompt();
+  for (const rule of [
+    /stage each edit with engineering_editor_plc_source_preview.*one ordered engineering_editor_plc_source_apply_batch/,
+    /single consolidated native change-set approval dialog/,
+    /engineering_editor_plc_source_apply for a single edit and engineering_editor_plc_source_create for a single creation/,
+    /never automatically retry an unknown batch/,
+    /journalOperationId.*engineering_editor_plc_source_journal and engineering_editor_plc_source_rollback/,
+    /same file in reverse order/,
+  ]) assert.match(prompt, rule);
+  assert.doesNotMatch(editorSystemPrompt({ stagedChangeSet: false }), /plc_source_apply_batch/);
+});
 
 test('prompt tool names are exactly the reviewed tools of the configured servers', () => {
   assert.deepEqual(new Set([...ANALYSIS_TOOL_NAMES.knowledge, ...ANALYSIS_TOOL_NAMES.engineering]), new Set(READ_TOOLS),

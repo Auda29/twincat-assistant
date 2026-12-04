@@ -23,9 +23,10 @@ export const ANALYSIS_TOOL_NAMES = Object.freeze([
 export const EDITOR_TOOL_NAMES = Object.freeze([...ANALYSIS_TOOL_NAMES,
   'plc_build_project', 'tc_error_list', 'tc_output_read', 'tc_operation_get', 'tc_operation_cancel',
 ]);
-export const DEVELOPMENT_EDITOR_TOOL_NAMES = Object.freeze([...EDITOR_TOOL_NAMES,
+export const BEFORE_BATCH_EDITOR_TOOL_NAMES = Object.freeze([...EDITOR_TOOL_NAMES,
   'plc_source_preview', 'plc_source_apply', 'plc_source_rollback', 'plc_source_journal', 'plc_source_create',
 ]);
+export const DEVELOPMENT_EDITOR_TOOL_NAMES = Object.freeze([...BEFORE_BATCH_EDITOR_TOOL_NAMES, 'plc_source_apply_batch']);
 export const DEBUG_TOOL_NAMES = Object.freeze([...EDITOR_TOOL_NAMES,
   'plc_state', 'plc_read', 'plc_wait_until', 'plc_watch', 'plc_unwatch', 'plc_list_watches',
   'plc_list_symbols', 'plc_describe_symbol', 'target_info',
@@ -44,6 +45,7 @@ export const BETA11_EDITOR_ACTIONS = actions('editor', BETA12_EDITOR_TOOL_NAMES)
 export const LEGACY_DEBUG_ACTIONS = actions('editor', BETA11_DEBUG_TOOL_NAMES);
 export const BETA12_EDITOR_ACTIONS = actions(EDITOR_SERVER, BETA12_EDITOR_TOOL_NAMES);
 export const BETA12_DEBUG_ACTIONS = actions(DEBUG_SERVER, BETA12_DEBUG_TOOL_NAMES);
+export const BEFORE_BATCH_EDITOR_ACTIONS = actions(EDITOR_SERVER, BEFORE_BATCH_EDITOR_TOOL_NAMES);
 
 export function ownedEngineeringProfile(profile = 'build') {
   switch (profile) {

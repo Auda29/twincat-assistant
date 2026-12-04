@@ -562,6 +562,13 @@ namespace TwinCatAssistant.Native
                 action = HostText.Get("EngineeringSourceCreateRecover");
                 command = () => RunAction(ReconcileSourceAsync);
             }
+            else if (EngineeringSourceGuard.UnknownSourceBatch is EngineeringSourceBatch unknownBatch)
+            {
+                text = HostText.Format("EngineeringSourceBatchUnknown", unknownBatch.OperationId.ToString("D"));
+                tone = "Error";
+                action = HostText.Get("EngineeringSourceBatchRecover");
+                command = () => RunAction(ReconcileSourceAsync);
+            }
             else if (_noticeText != null) { text = _noticeText; tone = _noticeTone == "error" ? "Error" : _noticeTone == "warning" ? "Warning" : "Neutral"; action = _noticeActionLabel; command = _noticeAction; dismissable = true; }
             else if (foreign)
             {

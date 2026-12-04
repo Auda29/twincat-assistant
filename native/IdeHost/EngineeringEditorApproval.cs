@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
-using System.Text.RegularExpressions;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,6 +11,7 @@ using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.VisualStudio.Shell;
+using static TwinCatAssistant.Native.SourceApprovalPayload;
 using Task = System.Threading.Tasks.Task;
 
 namespace TwinCatAssistant.Native
@@ -28,6 +28,7 @@ namespace TwinCatAssistant.Native
             internal Dictionary<string, object> Arguments;
             internal bool Approved;
             internal Dictionary<string, object> Creation;
+            internal IReadOnlyList<SourceBatchItem> Batch;
             internal CancellationToken Cancellation;
         }
         private readonly ConcurrentDictionary<Guid, EditorRequest> _editorRequests = new ConcurrentDictionary<Guid, EditorRequest>();
@@ -107,6 +108,14 @@ namespace TwinCatAssistant.Native
                     pending.Creation = ValidateSourceCreation(pending.Arguments, target, section, payload, proposed);
                     if (pending.Creation == null) return false;
                 }
+                else if (kind == "source.applyBatch")
+                {
+                    if (target != pending.Binding.ProjectFile || section != "batch" || preview != null || journal != null
+                        || EditorProperty(providerApproval, "Configuration") != null || EditorProperty(providerApproval, "Platform") != null
+                        || (EditorProperty(providerApproval, "BeforeText") as string) != "") return false;
+                    pending.Batch = ValidateBatch(pending.Arguments, EditorProperty(providerApproval, "ProposedText") as string, baseline, proposed);
+                    if (pending.Batch == null) return false;
+                }
                 else return false;
                 lock (EditorSeenGate)
                 {
@@ -122,6 +131,7 @@ namespace TwinCatAssistant.Native
                     confirmed = ConfirmEngineeringConsent(text, HostText.Get("EngineeringBuild"), verifyView);
                 }
                 else if (kind == "source.create") confirmed = ConfirmSourceCreate(target, pending.Creation, verifyView);
+                else if (kind == "source.applyBatch") confirmed = ConfirmSourceBatch(pending.Batch, pending.Binding.ProjectFile, verifyView);
                 else confirmed = ConfirmSource(source, kind == "source.rollback", verifyView);
                 if (!confirmed || pending.Cancellation.IsCancellationRequested || pending.Generation != _editorGeneration
                     || !EditorProfileIsCurrent() || _engineeringProjectSuspended || pending.Session != _engineering
@@ -138,11 +148,17 @@ namespace TwinCatAssistant.Native
                 else
                 {
                     var creation = kind == "source.create" ? new EngineeringSourceCreation(id, pending.Binding.ProjectFile, target) : null;
-                    if (!EngineeringSourceGuard.TryBegin(id, creation)) return false;
+                    var batch = pending.Batch == null ? null : new EngineeringSourceBatch(id, pending.Binding.ProjectFile,
+                        pending.Batch.Select(item => item.Section == null ? item.Target : item.Target + " [" + item.Section + "]"));
+                    if (!EngineeringSourceGuard.TryBegin(id, creation, batch)) return false;
                     sourceGuardSession = pending.Binding.SessionId;
-                    sourceGuardJournal = kind == "source.create" ? Guid.Empty : kind == "source.rollback" ? journalId : id;
+                    sourceGuardJournal = creation != null || batch != null ? Guid.Empty : kind == "source.rollback" ? journalId : id;
                     sourceGuardKind = kind; sourceGuardPreview = source; _sourceBusy = true;
                     pending.Approved = true;
+                    if (batch != null)
+                    {
+                        _sourcePreview = null; _sourceApplied = null; _sourceJournal = Guid.Empty;
+                    }
                     _sourceStatus.Text = SourceUnknownStatus(id);
                     UpdateSourceButtons();
                 }
@@ -151,49 +167,12 @@ namespace TwinCatAssistant.Native
             catch { return false; }
         }
 
-        private static Dictionary<string, object> ValidateSourceCreation(Dictionary<string, object> args,
-            string target, string kind, string payload, string digest)
+        private bool ConfirmSourceBatch(IReadOnlyList<SourceBatchItem> items, string projectFile, Func<Task<bool>> verifyView)
         {
-            var parent = EditorText(args, "parentPath", 512);
-            var name = EditorText(args, "name", 64);
-            var returnType = EditorText(args, "returnType", 64);
-            var access = EditorText(args, "access", 16);
-            var declaration = EditorText(args, "declarationText", SourceTextLimit);
-            var implementation = EditorText(args, "implementationText", SourceTextLimit);
-            var hasGet = args.TryGetValue("createGet", out var get);
-            var hasSet = args.TryGetValue("createSet", out var set);
-            var memberWithAccess = kind == "method" || kind == "property";
-            if (!EngineeringAction.IsCreateKind(kind) || kind != EditorText(args, "kind", 16)
-                || !EditorTreePath(target) || !EditorTreePath(parent) || !EditorSourceIdentifier(name) || target != parent + "^" + name
-                || args.Keys.Except(new[] { "parentPath", "name", "kind", "returnType", "access", "createGet", "createSet",
-                    "declarationText", "implementationText", "approvalExpiresUtc" }, StringComparer.Ordinal).Any()
-                || (args.ContainsKey("returnType") ? (!memberWithAccess && kind != "fun") || !EditorSourceIdentifier(returnType) : kind == "fun" || kind == "property")
-                || (args.ContainsKey("access") && (!memberWithAccess || (access != "PUBLIC" && access != "PRIVATE" && access != "PROTECTED" && access != "INTERNAL")))
-                || ((hasGet || hasSet) && kind != "property") || (hasGet && !(get is bool)) || (hasSet && !(set is bool))
-                || (args.ContainsKey("declarationText") && (kind == "action" || declaration == null || declaration.IndexOf('\0') >= 0))
-                || (args.ContainsKey("implementationText") && (kind == "dut_struct" || kind == "gvl" || kind == "property"
-                    || implementation == null || implementation.IndexOf('\0') >= 0))
-                || ((Equals(get, true) || Equals(set, true)) && !EditorTreePath(target + "^Get"))) return null;
-
-            // Reconstruct the provider's ordered payload, including its defaults
-            // and newline normalization, before presenting the approved content.
-            var canonical = new JavaScriptSerializer { MaxJsonLength = EngineeringHostTransport.MaxPayload }.Serialize(new {
-                parentPath = parent, name, kind, returnType, access = memberWithAccess ? access ?? "PUBLIC" : null,
-                createGet = Equals(get, true), createSet = Equals(set, true),
-                declarationText = NormalizeSourceText(declaration), implementationText = NormalizeSourceText(implementation)
-            });
-            if (payload != canonical || !SourceDigest(digest) || EngineeringAction.HashRequest(payload) != digest) return null;
-            return EditorJson(payload, EngineeringHostTransport.MaxPayload);
-        }
-
-        private static bool EditorSourceIdentifier(string value)
-        { return value != null && Regex.IsMatch(value, @"\A[A-Za-z_][A-Za-z0-9_]{0,63}\z", RegexOptions.CultureInvariant); }
-
-        private static bool EditorTreePath(string value)
-        {
-            return !string.IsNullOrEmpty(value) && value.Length <= 512 && value.Count(c => c == '^') < 32
-                && value.Split('^').All(part => part.Length > 0 && part.Trim() == part && part != "." && part != ".."
-                    && part.IndexOfAny(new[] { '\\', '/', ':', '|' }) < 0 && !part.Any(char.IsControl));
+            ThreadHelper.ThrowIfNotOnUIThread();
+            var window = new SourceBatchApprovalDialog(items, projectFile);
+            BindEngineeringConfirmation(window, window.Approve, verifyView);
+            return ShowEngineeringDialog(window);
         }
 
         private bool ConfirmSourceCreate(string target, Dictionary<string, object> creation, Func<Task<bool>> verifyView)
@@ -293,6 +272,9 @@ namespace TwinCatAssistant.Native
                     attempt.Token.ThrowIfCancellationRequested();
                     if (_disposed || session != _engineering || !binding.Same(session.Binding)) throw new InvalidOperationException("Engineering context changed.");
                     if (parsed.Approved) HandleEditorMutationResponse(parsed, envelope, response);
+                    else if (parsed.Operation == "source.applyBatch" && !_sourceBusy && !EngineeringSourceGuard.HasUnresolved
+                        && IsDefiniteBatchFailure(EditorText(envelope, "status", 32)))
+                        _sourceStatus.Text = BatchFailureStatus(EditorText(envelope, "status", 32));
                     else if (parsed.Operation == "source.rollback" && EditorText(envelope, "status", 32) == "conflict"
                         && EditorText(envelope, "error", 64) == "unsaved_editor_changes") ShowRollbackUnsavedWarning();
                     else if (parsed.Operation == "session.describe")
@@ -336,6 +318,24 @@ namespace TwinCatAssistant.Native
                 return;
             }
             if (EngineeringSourceGuard.OperationId != request.Id) return;
+            if (request.Operation == "source.applyBatch")
+            {
+                if (status == "unknown")
+                {
+                    MarkEditorUnknown(request);
+                    return;
+                }
+                envelope.TryGetValue("result", out var receipt);
+                var applied = VerifyBatchReceipt(request.Id, request.Batch, status, receipt);
+                EngineeringSourceGuard.Reconcile(request.Id);
+                _sourceStatus.Text = status == "succeeded" ? HostText.Format("EngineeringSourceBatchDone", applied)
+                    : applied > 0 ? HostText.Format("EngineeringSourceBatchPartial", applied, request.Batch.Count, BatchFailureStatus(status))
+                    : BatchFailureStatus(status);
+                _sourceBusy = false;
+                UpdateSourceButtons();
+                Notify(_sourceStatus.Text, status == "succeeded" ? "info" : "warning");
+                return;
+            }
             var result = EditorObject(envelope, "result"); var provenance = EditorObject(envelope, "provenance");
             if (status == "succeeded")
             {
@@ -373,6 +373,11 @@ namespace TwinCatAssistant.Native
                 else _sourceStatus.Text = HostText.Get("EngineeringSourceRefused");
             }
             else throw new InvalidOperationException();
+        }
+        private static string BatchFailureStatus(string status)
+        {
+            return HostText.Get(status == "conflict" ? "EngineeringSourceBatchConflict"
+                : status == "unsupported" ? "EngineeringSourceBatchUnsupported" : "EngineeringSourceBatchRefused");
         }
         private static bool MatchesCreatedKind(string requested, string observed)
         {
@@ -443,12 +448,14 @@ namespace TwinCatAssistant.Native
             }
             if (EngineeringSourceGuard.OperationId != request.Id) return;
             var creation = request.Operation == "source.create";
+            var batch = request.Operation == "source.applyBatch";
             if (creation) EngineeringSourceGuard.MarkSourceCreationUnknown(request.Id);
+            if (batch) EngineeringSourceGuard.MarkSourceBatchUnknown(request.Id);
             if (_disposed) return;
             _sourceBusy = false;
             _sourceStatus.Text = SourceUnknownStatus(request.Id);
             UpdateSourceButtons();
-            if (creation) RefreshBanner();
+            if (creation || batch) RefreshBanner();
         }
         private static EditorRequest EditorParseRequest(string json, EngineeringBinding binding)
         {
@@ -503,9 +510,6 @@ namespace TwinCatAssistant.Native
         }
         private static object EditorProperty(object obj, string name) { return obj.GetType().GetProperty(name, BindingFlags.Public | BindingFlags.Instance).GetValue(obj, null); }
         private static Dictionary<string, object> EditorObject(Dictionary<string, object> obj, string key) { object value; return obj != null && obj.TryGetValue(key, out value) ? value as Dictionary<string, object> : null; }
-        private static bool EditorKeys(Dictionary<string, object> obj, params string[] names) { return obj != null && obj.Count == names.Length && names.All(obj.ContainsKey); }
-        private static string EditorText(Dictionary<string, object> obj, string key, int max) { object value; var text = obj != null && obj.TryGetValue(key, out value) ? value as string : null; return text != null && text.Length <= max ? text : null; }
-        private static bool EditorUuid(string value) { Guid id; return Guid.TryParseExact(value, "D", out id) && id != Guid.Empty && value == id.ToString("D"); }
         private static Dictionary<string, object> EditorJson(string json, int limit)
         {
             if (string.IsNullOrEmpty(json) || json.Length > limit || new UTF8Encoding(false, true).GetByteCount(json) > limit || !EditorStrictJson(json)) return null;

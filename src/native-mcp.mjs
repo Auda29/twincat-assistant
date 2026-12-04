@@ -110,7 +110,8 @@ export function savedEngineeringConfig({ project, twincatProject }) {
 }
 
 function projectConfiguration({ mcp, agents }, activeObjectFocus = true) {
-  // Provider and default model belong to the protected global profile.
+  // Provider, default model and Editor permissions belong to the protected
+  // global profile. The pre-batch project configuration is still current.
   const agent = { ...agents[ANALYSIS_PROFILE], system: analysisSystemPrompt({ knowledge: true, engineering: true, project: true }, { activeObjectFocus }) };
   return { mcp, agents: { [ANALYSIS_PROFILE]: agent } };
 }
