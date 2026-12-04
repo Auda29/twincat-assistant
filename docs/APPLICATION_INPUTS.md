@@ -29,12 +29,12 @@ name must be absent. Use a fresh `-OutputRoot` for a separate run.
 It refuses already existing component outputs. If a later build fails, completed
 components can be retained while the missing component is retried individually.
 
-The Engineering input requires a detached checkout of `engineering-v0.7.0`.
+The Engineering input requires a detached checkout of `engineering-v0.8.0`.
 The checked-out HEAD must match the revision in `upstream/engineering-lock.json`.
 For a release pin, the script verifies the published runtime/source archives,
-receipt and all four profile catalogs (Analysis 6, Build 11, Editor 16 and Debug 20) against the lock, then uses the published
+receipt and all four profile catalogs (Analysis 6, Build 11, Editor 17 and Debug 20) against the lock, then uses the published
 runtime bytes. Semantic references and call hierarchy are tools on the static
-saved-file server. The four native broker catalog counts remain 6, 11, 16 and 20.
+saved-file server. The four native broker catalog counts remain 6, 11, 17 and 20.
 Every ZIP entry is validated before extraction, including path, file-type,
 duplicate and size checks. Production dependencies and compiled MCP/core files
 come from that runtime; the unrelated Pi agent is not included. No

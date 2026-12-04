@@ -1,11 +1,16 @@
 # Native project chat integration
 
-Beta 12 offers Analysis, Editor and Debug in the project chat composer.
+Beta 17 offers Analysis, Editor and Debug in the project chat composer.
 Analysis remains read-only. Editor supports native-approved ST edits, rollback,
-object creation and selective builds. Debug reads and watches live scalar
-symbols, waits for conditions and supports separately approved builds.
+object creation, staged change-sets and selective builds. Debug reads and watches
+live scalar symbols, waits for conditions and supports separately approved builds.
 See [profiles and approvals](EDITOR_PROFILE.md) and
-[Beta 12 release scope](releases/native-v0.2.0-beta.12.md).
+[Beta 17 release scope](releases/native-v0.2.0-beta.17.md).
+
+Bound project chats include metadata for the active object and its reported
+change status. Click the object pill to preview the source. Use **More actions**
+to attach a snapshot or bind the chat to the active project. The snapshot action
+refreshes while the menu is open.
 
 Switching profiles preserves the selected chat and queued follow-ups. The host
 revokes the previous profile and removes its temporary MCP server before

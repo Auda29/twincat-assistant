@@ -1,19 +1,21 @@
 # Local development and operator setup
 
-For packaged installation, download the [Beta 16 Windows MSI](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.16/TwinCAT-Assistant-0.2.0-beta.16-x64.msi)
-or the companion [Setup EXE](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.16/TwinCAT-Assistant-0.2.0-beta.16-x64-setup.exe). See the
-[Beta 16 release instructions](releases/native-v0.2.0-beta.16.md#installation-and-pinned-inputs).
+For packaged installation, download the [Beta 17 Windows MSI](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/TwinCAT-Assistant-0.2.0-beta.17-x64.msi)
+or the companion [Setup EXE](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/TwinCAT-Assistant-0.2.0-beta.17-x64-setup.exe).
+The release also provides [SHA-256 checksums](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/SHA256.txt)
+and [build provenance](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/BUILD_PROVENANCE.json).
+See the [Beta 17 release instructions](releases/native-v0.2.0-beta.17.md#installation-and-pinned-inputs).
 The development commands below apply to source checkouts.
 
 Run the development commands at the repository root. Windows operator commands
 require the built native helper for safe JSON reads and Job Object ownership.
 Build it before running `init`, `doctor`, tests or `start` on Windows.
-Beta 16's packaged installation target is TcXaeShell 15 x86 / TwinCAT
+Beta 17's packaged installation target is TcXaeShell 15 x86 / TwinCAT
 3.1.4024.78 on Windows x64. The separate amd64 build is development groundwork;
 4026/Shell64 is not an enabled installer target. Full installed-host workflow
 acceptance remains open. See [Windows acceptance](WINDOWS_ACCEPTANCE.md).
 
-Both Beta 16 installers are unsigned pending Authenticode signing provider onboarding.
+Both Beta 17 installers are unsigned pending Authenticode signing provider onboarding.
 After installation, open the tool window from **TwinCAT → TwinCAT Assistant** or
 **View → Other Windows → TwinCAT Assistant**.
 
@@ -80,7 +82,7 @@ chat after one-time [native chat configuration](NATIVE_CHAT.md#development-setup
 | OpenChamber web / SDK | `2.1.1` |
 | OpenCode CLI / schema | `2.0.23` |
 | Knowledge MCP | `0.1.3`, `8c494a8d73f695cc751c8d1a5146ed55c696b2a1` (MIT) |
-| Engineering monorepo MCP | `engineering-v0.7.0`, `45f52011c48ab571b5c527fb22df4d6273c701c7` |
+| Engineering monorepo MCP | `engineering-v0.8.0`, `4fc76b48dc281676f4833e3253a5a9f56edea0b3` |
 
 Root and `upstream/` npm lockfiles pin their own dependencies. MCP source trees
 are deliberately not vendored. Review upstream licenses before redistribution.
@@ -152,7 +154,7 @@ git clone https://github.com/Auda29/twincat-knowledge-mcp.git local-data/upstrea
 git -C local-data/upstream/knowledge checkout --detach v0.1.3
 (cd local-data/upstream/knowledge && uv sync --frozen --no-dev --python 3.13)
 git clone https://github.com/Auda29/twincat-mcp-mono.git local-data/upstream/engineering
-git -C local-data/upstream/engineering checkout --detach engineering-v0.7.0
+git -C local-data/upstream/engineering checkout --detach engineering-v0.8.0
 (cd local-data/upstream/engineering && npm ci --no-audit --no-fund && npm run build)
 ```
 

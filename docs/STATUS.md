@@ -1,5 +1,20 @@
 # Implementation status
 
+## Beta 17
+
+Application `0.2.0-beta.17` / native `0.2.0.23` pins Engineering MCP
+0.8.0 and Knowledge MCP 0.1.3. Editor submits up to 20 staged ST edits and
+creations for one native approval. Bound project chats carry active-object
+change status and offer explicit snapshot and binding actions under **More
+actions**. Knowledge prewarms its tool catalog per revision and uses 60 s list
+and 90 s call timeouts for cold startup.
+
+Managed Beta 6–16 migrations and rollbacks remain covered by local fixtures.
+The MSI, Setup EXE, checksums and build provenance are planned. Both installers
+are unsigned pending provider onboarding. Installed-host acceptance remains
+open, and TwinCAT 4026 / Shell64 remains disabled. See the [Beta 17 release notes](releases/native-v0.2.0-beta.17.md)
+for verification.
+
 ## Beta 16
 
 Application `0.2.0-beta.16` / native `0.2.0.22` adds a per-machine

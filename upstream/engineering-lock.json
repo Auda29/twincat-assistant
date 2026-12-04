@@ -1,10 +1,10 @@
 {
   "schemaVersion": 2,
   "repository": "Auda29/twincat-mcp-mono",
-  "tag": "engineering-v0.7.0",
-  "version": "0.7.0",
-  "revision": "45f52011c48ab571b5c527fb22df4d6273c701c7",
-  "sourceTreeSha256": "fc4b6231ee4209ddcb5788d45607efd47160ef7dcc3ee8b5069213881e6ec277",
+  "tag": "engineering-v0.8.0",
+  "version": "0.8.0",
+  "revision": "4fc76b48dc281676f4833e3253a5a9f56edea0b3",
+  "sourceTreeSha256": "bd38c52333797445d017dbd75b4cb0740fd5a076147d7e0af76a6deeeb91db47",
   "moduleVersion": "1.0.0.0",
   "catalogs": {
     "analysis": {
@@ -17,7 +17,7 @@
     },
     "editor": {
       "path": "engineering-editor-catalog.json",
-      "sha256": "a37446aa8812752a8f06a4ed4ddfc0df9085cff2f71035b6f8c94fe4f6c304e5"
+      "sha256": "2cd33ebb00f5d0675fe91fd532c2b0efd2360289f91badde7b13cb77387fd411"
     },
     "debug": {
       "path": "engineering-debug-catalog.json",
@@ -26,16 +26,16 @@
   },
   "releaseArtifacts": [
     {
-      "name": "engineering-v0.7.0-runtime-win-x86.zip",
-      "sha256": "d5101a3db4bb2e10f03c92f419212d2ef1055580c9ce7e558aa09c267274a65c"
+      "name": "engineering-v0.8.0-runtime-win-x86.zip",
+      "sha256": "b82371363293ea3db6ab463b6cfb5f2d17bb8324aa512dcb06d46abbdda7baec"
     },
     {
-      "name": "engineering-v0.7.0-sources.zip",
-      "sha256": "2adeed7b857381200d921b6ad38bc098033b22e3dce4936a6587086e08ac53c2"
+      "name": "engineering-v0.8.0-sources.zip",
+      "sha256": "c50bb67c62206e3aa27ac90a95804415156cb2b986cb6cb55add3a2a643b2059"
     },
     {
-      "name": "engineering-v0.7.0-receipt.json",
-      "sha256": "e8ebb0b3805e2bf0fb271a3d2992f77aff732bff980ddacac694b4d4591af8dc"
+      "name": "engineering-v0.8.0-receipt.json",
+      "sha256": "785b258e80ad701569258cbe5d199c3f9058ff7b47f650a7711bc494ce6e2e61"
     },
     {
       "name": "engineering-analysis-catalog.json",
@@ -47,7 +47,7 @@
     },
     {
       "name": "engineering-editor-catalog.json",
-      "sha256": "a37446aa8812752a8f06a4ed4ddfc0df9085cff2f71035b6f8c94fe4f6c304e5"
+      "sha256": "2cd33ebb00f5d0675fe91fd532c2b0efd2360289f91badde7b13cb77387fd411"
     },
     {
       "name": "engineering-debug-catalog.json",

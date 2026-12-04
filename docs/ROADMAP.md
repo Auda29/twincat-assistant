@@ -18,13 +18,15 @@ x64.
 
 ## Current release and remaining work
 
-[Beta 16 (`native-v0.2.0-beta.16`)](releases/native-v0.2.0-beta.16.md) targets
-TwinCAT 3.1.4024.78 with TcXaeShell 15 x86 and retains Engineering MCP 0.7.0
-and Knowledge MCP 0.1.3. It offers a per-machine Windows MSI with **Apps & Features**
-registration and uninstall alongside the Setup EXE. Open the tool window from
-**TwinCAT → TwinCAT Assistant** or **View → Other Windows → TwinCAT Assistant**.
-Managed Beta 6–14 upgrades can migrate profiles after quarantine of the old
-Knowledge launcher. Rollback still requires an intact retained payload.
+[Beta 17 (`native-v0.2.0-beta.17`)](releases/native-v0.2.0-beta.17.md) targets
+TwinCAT 3.1.4024.78 with TcXaeShell 15 x86. Engineering MCP 0.8.0 enables staged
+Editor change-sets, and Knowledge MCP 0.1.3 gets longer cold-start timeouts
+and catalog prewarm through the Assistant broker. Bound project chats include
+active-object focus metadata.
+
+[Beta 16](releases/native-v0.2.0-beta.16.md) introduced the per-machine MSI,
+the TwinCAT menu command and forward migration after quarantine of the legacy
+Knowledge launcher. Rollback requires an intact retained payload.
 
 [Beta 15](releases/native-v0.2.0-beta.15.md) introduced managed uninstall and
 direct Python launch for Knowledge. [Beta 14](releases/native-v0.2.0-beta.14.md)
@@ -43,18 +45,16 @@ Remaining work and exit gates:
   3.1.4024.78.
 - **Authenticode signing:** complete provider onboarding and verify signed
   release artifacts end to end. SignPath Foundation prequalification remains
-  open. Both Beta 16 installers are unsigned pending provider onboarding.
+  open. Both Beta 17 installers are unsigned pending provider onboarding.
 - **Knowledge acceptance:** verify typed extraction quality, citations and
-  startup/search performance on a real operator corpus (including the Beta 16
-  observation where two parallel cold queries hit the 30 s tool-call timeout
-  before warm queries succeeded). Earlier local corpus measurements do not
-  establish acceptance for the released typed tools.
+  cold startup with parallel queries on a real operator corpus. Beta 16 hit
+  the 30 s tool-call timeout before warm queries succeeded. Beta 17 extends
+  that timeout to 90 s and prewarms the tool catalog.
 - **Multi-object Editor workflows:** verify the implemented staged change-set
   in the installed IDE, then pursue opt-in chat-scoped autopilot.
-- **Lightweight active-object context & header cleanup:** replace the prominent
-  **Anhängen** (**Attach**) primary button with an automatic lightweight
-  metadata-only active-object reference per bound project message, while keeping
-  explicit snapshots as a secondary action (see design note below).
+- **Active-object context:** verify the new header in the installed IDE. Cover
+  focus status, saved-source reads and snapshot action refresh while the
+  overflow menu is open.
 - **TwinCAT 4026 / TcXaeShell64:** keep the installation target disabled until
   extension loading, editor/context behavior, chat, both MCPs and engineering
   operations pass on the exact real host. Full Visual Studio 2022 integration
@@ -77,13 +77,13 @@ creations for one review when refactoring several objects or rewriting a POU.
 | **Prerequisites & engineering risk** | Moderate: multi-file diff UI, batched transaction ordering and conflict checks at apply time. | High: durable rollback covering edits, newly created objects and `.plcproj` state; explicit save-before-build contract (`unsaved_project_changes`); strict dirty-editor and iteration bounds. |
 | **Safety boundaries** | Same hard boundaries as today (no delete, rename, download, activation or online writes). | Same hard boundaries remain non-negotiable (no delete of pre-existing objects, no download, activation or online writes). |
 
-1. **Stage 1 — Staged Change-Set (implemented in source).**
+1. **Stage 1 — Staged Change-Set (Beta 17).**
    `twincat-mcp-mono` stages and executes `plc_source_apply_batch`, reports
    partial application and records per-edit journals. `twincat-assistant`
    independently checks the approval payload, presents one native review
    dialog and blocks further mutations after an unknown outcome until the
-   user inspects and acknowledges it. Release packaging and installed-IDE
-   acceptance remain open. A post-apply build requires its own approval.
+   user inspects and acknowledges it. Installed-IDE acceptance remains open.
+   A post-apply build requires its own approval.
 2. **Stage 2 — Opt-in Chat-Scoped Autopilot (planned).**
    This stage requires durable rollback for creations and `.plcproj` changes,
    explicit consent to save before building and bounded edit–build–fix loops.
@@ -92,7 +92,7 @@ creations for one review when refactoring several objects or rewriting a POU.
 
 ### Active-object focus metadata and compact context bar
 
-Implemented in source. Live TwinCAT IDE acceptance is still open.
+Included in Beta 17. Live TwinCAT IDE acceptance is still open.
 
 - Messages in the matching bound PLC project chat carry the focused object
   identity and the observed `saved`, `unsaved` or `unknown` state. The agent

@@ -1,7 +1,7 @@
 # Profiles and native engineering
 
 Choose the profile in the chat composer. Analysis is the default.
-These profiles apply to TwinCAT Assistant 0.2.0 Beta 16 with Engineering MCP 0.7.0.
+These profiles apply to TwinCAT Assistant 0.2.0 Beta 17 with Engineering MCP 0.8.0.
 Open the tool window from **TwinCAT → TwinCAT Assistant** or **View → Other Windows → TwinCAT Assistant**.
 To use Editor or Debug, open a chat for the active PLC project in this
 Assistant window. With the PLC project selected in TwinCAT, click **+**
@@ -35,7 +35,7 @@ Assistant to find a Structured Text object in the bound project or limit
 discovery to a file. Review the exact before and proposed text in the native
 side-by-side approval dialog, with additions and removals highlighted in color.
 
-Engineering MCP 0.7.0 sends tool approvals with a 90-second expiry, within
+Engineering MCP 0.8.0 sends tool approvals with a 90-second expiry, within
 the native host's 120-second ceiling. The Engineering MCP client and native
 host allow 125 seconds for a mutation. The pipe exchange allows 130 seconds.
 The broker allows 150 seconds for a child exchange and 155 seconds for MCP
@@ -61,9 +61,9 @@ Editor has no rename, delete, save or PLC runtime operations.
 
 ### Staged change-sets
 
-The staged workflow requires Engineering MCP with `plc_source_apply_batch`
-support. The Beta 16 package uses Engineering MCP 0.7.0 and exposes the
-individual approvals described above.
+Engineering MCP 0.8.0 exposes `plc_source_apply_batch` alongside the individual
+approvals described above. A change-set can chain declaration and implementation
+edits to the same file.
 
 1. Stage each planned declaration or implementation edit with
    `engineering_editor_plc_source_preview`. Collect the resulting preview
@@ -158,7 +158,7 @@ single-flight toggling prevent late activation after a context switch.
 ## Acceptance still required
 
 The supported host is exactly TcXaeShell x86 / TwinCAT 3.1.4024.78.
-The [Beta 14 release notes](releases/native-v0.2.0-beta.14.md) record the
+The [Beta 17 release notes](releases/native-v0.2.0-beta.17.md) record the
 verification with synthetic saved projects and standalone Windows fixtures.
 End-to-end acceptance in the installed host remains open.
 

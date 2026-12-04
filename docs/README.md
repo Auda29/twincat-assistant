@@ -9,6 +9,16 @@ then [Roadmap](ROADMAP.md) for remaining work and exit gates. [MVP](MVP.md)
 defines the full product requirements. Dated prototype and planning documents
 retain their historical scope; they do not override the current profile guide.
 
+## Beta 17
+
+[0.2.0 Beta 17](releases/native-v0.2.0-beta.17.md) adds staged Editor
+change-sets with Engineering MCP 0.8.0, active-object focus metadata and
+Knowledge cold-start improvements. Download the [Windows MSI](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/TwinCAT-Assistant-0.2.0-beta.17-x64.msi),
+[Setup EXE](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/TwinCAT-Assistant-0.2.0-beta.17-x64-setup.exe),
+[checksums](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/SHA256.txt)
+and [build provenance](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/BUILD_PROVENANCE.json).
+Installed-host acceptance remains open.
+
 ## Beta 16
 
 [0.2.0 Beta 16](releases/native-v0.2.0-beta.16.md) delivers a per-machine
@@ -47,7 +57,7 @@ acceptance and real-corpus quality/performance checks remain open.
 
 ## Start here
 
-- [Install Beta 16 and review verification](releases/native-v0.2.0-beta.16.md)
+- [Install Beta 17 and review verification](releases/native-v0.2.0-beta.17.md)
 - [Profiles and native approvals](EDITOR_PROFILE.md)
 - [Project chats and attachments](CHAT_INTEGRATION.md)
 - [Set up Beckhoff documentation search](KNOWLEDGE_SETUP.md)
@@ -55,7 +65,7 @@ acceptance and real-corpus quality/performance checks remain open.
 - [Windows release code signing](CODE_SIGNING.md)
 - [Current status](STATUS.md) and [remaining work](ROADMAP.md)
 
-The Beta 16 MCP inputs are Engineering 0.7.0 and Knowledge 0.1.3. The
+The Beta 17 MCP inputs are Engineering 0.8.0 and Knowledge 0.1.3. The
 [MCP-first integration record](MCP_P1_INTEGRATION_20261112.md) retains earlier
 private-development evidence.
 
