@@ -12,6 +12,9 @@ namespace TwinCatAssistant.Native
     public sealed partial class AssistantControl
     {
         private const int EditorActivationResumeMilliseconds = 1000;
+        // Automation Interface writes can suspend both the project and the WebView
+        // until the editor settles and the same chat receives permission again.
+        private const int PostMutationResumeMilliseconds = 1500;
         private EngineeringHostTransport _editorTransport;
         private bool _engineeringEditorEnabled, _engineeringEditorChanging;
         private string _editorChat, _editorWorkspace;
@@ -69,12 +72,15 @@ namespace TwinCatAssistant.Native
             return SameContext() && elapsed.ElapsedMilliseconds <= milliseconds;
         }
 
-        private async Task<bool> VerifyEngineeringEditorViewAsync(long generation, CancellationToken cancellation, bool waitForResume = false)
+        private Task<bool> VerifyEngineeringEditorViewAsync(long generation, CancellationToken cancellation, bool waitForResume = false)
+            => VerifyEngineeringEditorViewWithWaitAsync(generation, cancellation, waitForResume ? 500 : 0);
+
+        private async Task<bool> VerifyEngineeringEditorViewWithWaitAsync(long generation, CancellationToken cancellation, int suspendWait)
         {
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellation);
             var session = _engineering;
             var binding = session?.Binding;
-            var suspendWait = waitForResume ? 500 : 0;
+            var waitForResume = suspendWait > 0;
             var timeout = Task.Delay(TimeSpan.FromSeconds(3), cancellation);
             while (!timeout.IsCompleted)
             {

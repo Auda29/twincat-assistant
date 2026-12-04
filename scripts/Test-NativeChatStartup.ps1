@@ -53,6 +53,16 @@ function Make-Control {
 function Put([string]$name,$value){$control.GetType().GetField($name,$flags).SetValue($control,$value)}
 function Call([string]$name){$control.GetType().GetMethod($name,$flags).Invoke($control,@())}Add-Type -TypeDefinition @"
 using System; using System.Collections.Generic; using System.Threading; using System.Threading.Tasks; using System.Web.Script.Serialization; using System.Windows.Threading;
+public sealed class StartupBatchProvider {
+ readonly Action approveAndSuspend;
+ readonly string receipt;
+ public StartupBatchProvider(Action approveAndSuspend, string receipt) {this.approveAndSuspend=approveAndSuspend;this.receipt=receipt;}
+ public Task<string> Dispatch(string request, CancellationToken token) {
+  token.ThrowIfCancellationRequested();
+  approveAndSuspend();
+  return Task.FromResult(receipt);
+ }
+}
 public static class StartupPump {
  public static int ConfigurationLoads, ConfigurationThread;
  static readonly ManualResetEventSlim ConfigurationGate = new ManualResetEventSlim(false);
@@ -567,7 +577,11 @@ createInterface({ input: process.stdin }).on('line', line => {
   if (kind === 'editor.revoke') return reply('editor-revoked');
   const timer = setInterval(() => {
     if (!existsSync(gate)) return;
-    unlinkSync(gate);
+    try { unlinkSync(gate); }
+    catch (error) {
+      if (error.code === 'EBUSY') return; // Windows can still hold the gate file open.
+      throw error;
+    }
     clearInterval(timer);
     reply('editor-ready');
   }, 20);
@@ -684,6 +698,64 @@ createInterface({ input: process.stdin }).on('line', line => {
    Check (!(Field '_engineeringProjectSuspended') -and (Field '_engineeringWebViewSuspended') -and !(Invoke-Private 'EngineeringOpenSourceIsCurrent' @($fixtureBinding,$epoch))) "$profile keeps both live source callbacks closed while WebView permission is pending after native resume"
    $approval.Invoke($fixtureSession,$approvalArgs)|Out-Null
    Check ((Await $verification) -and (Invoke-Private 'EngineeringOpenSourceIsCurrent' @($fixtureBinding,$epoch))) "$profile resumes WebView verification, new approvals and buffer eligibility"
+   if($profile -eq 'editor'){
+    $sourceGuard=$control.GetType().GetField('EngineeringSourceGuard',[Reflection.BindingFlags]'Static,NonPublic').GetValue($null)
+    $guardPending=$sourceGuard.GetType().GetProperty('HasUnresolved',$flags)
+    $batchItemType=$assembly.GetType('TwinCatAssistant.Native.SourceBatchItem')
+    $batchItemConstructor=$batchItemType.GetConstructor($flags,$null,[type[]](@([string])*9),$null)
+    $batchGuardType=$assembly.GetType('TwinCatAssistant.Native.EngineeringSourceBatch')
+    $batchGuardConstructor=$batchGuardType.GetConstructors($flags)[0]
+    $requestType=$control.GetType().GetNestedType('EditorRequest',[Reflection.BindingFlags]::NonPublic)
+    $sessionType.GetField('sourceAccess',$flags).SetValue($fixtureSession,$true)
+    $sessionType.GetField('dispatch',$flags).SetValue($fixtureSession,[StartupBatchProvider].GetMethod('Dispatch'))
+    function Start-FixtureBatch {
+     $batchId=[Guid]::NewGuid()
+     $batchRequest=$sessionType.GetMethod('CreateRequest',$flags).Invoke($fixtureSession,@('source.applyBatch',$batchId,@{}))
+     $command=$batchRequest|ConvertFrom-Json
+     $context=$command.expected
+     $context|Add-Member -NotePropertyName sessionId -NotePropertyValue $command.sessionId
+     $baseline='a'*64;$proposed='b'*64
+     $items=[Array]::CreateInstance($batchItemType,3)
+     $rows=@(for($index=0;$index -lt $items.Length;$index++){
+      $previewId=[Guid]::NewGuid().ToString('D')
+      $target="FB_Fixture$index|fixture"
+      $item=$batchItemConstructor.Invoke(@($previewId,$target,'declaration','automationInterface','fixture','before','after',$baseline,$proposed))
+      $items.SetValue($item,$index)
+      @{index=$index;op='edit';status='succeeded';previewId=$previewId;objectId=$target;source='automationInterface'
+       section='declaration';baselineDigest=$baseline;proposedDigest=$proposed;journalOperationId=[Guid]::NewGuid().ToString('D')}
+     })
+     $receipt=@{protocolVersion=1;sessionId=$command.sessionId;operationId=$command.operationId;status='succeeded'
+      provenance=@{context=$context};result=@{batchOperationId=$command.operationId;totalCount=3;appliedCount=3;failedIndex=$null;results=$rows}}
+     $receiptJson=$receipt|ConvertTo-Json -Depth 8 -Compress
+     $provider=[StartupBatchProvider]::new([Action]{
+      # Stand in for completed operator consent. Dispatch and receipt validation run in the real host.
+      $pending=(Field '_editorRequests')[$batchId]
+      $requestType.GetField('Batch',$flags).SetValue($pending,$items)
+      $batchGuard=$batchGuardConstructor.Invoke(@($batchId,$context.projectFile,[string[]]($rows|ForEach-Object {$_.objectId})))
+      if(!$sourceGuard.GetType().GetMethod('TryBegin',$flags).Invoke($sourceGuard,@($batchId,$null,$batchGuard))){
+       throw 'Could not begin the fixture source batch'
+      }
+      $requestType.GetField('Approved',$flags).SetValue($pending,$true)
+      Put '_sourceBusy' $true
+      Invoke-Private 'RenderEngineeringProject' @($null,$true)|Out-Null
+     },$receiptJson)
+     $sessionType.GetField('provider',$flags).SetValue($fixtureSession,$provider)
+     $dispatch=Invoke-Private 'DispatchEditorEngineeringAsync' @($fixtureSession,'editor',$batchRequest,$token,$generation)
+     while(!$dispatch.IsCompleted -and (!(Field '_engineeringProjectSuspended') -or $guardPending.GetValue($sourceGuard,$null))){
+      Await ([Threading.Tasks.Task]::Delay(10))|Out-Null
+     }
+     if($dispatch.IsFaulted){Await $dispatch|Out-Null}
+     return @{Task=$dispatch;Receipt=$receiptJson}
+    }
+    $batch=Start-FixtureBatch
+    Check (!$batch.Task.IsCompleted -and (Field '_engineeringWebViewSuspended') -and !$guardPending.GetValue($sourceGuard,$null)) 'approved source batch reconciles its receipt and waits through transient suspension'
+    Invoke-Private 'RenderEngineeringProject' @($project,$false)|Out-Null
+    (Field '_engineeringRefreshDelay').Stop()
+    $returnedReceipt=Await $batch.Task
+    $batchResult=$returnedReceipt|ConvertFrom-Json
+    Check ($returnedReceipt -ceq $batch.Receipt -and $batchResult.status -ceq 'succeeded' -and $batchResult.result.results.Count -eq 3 -and @($batchResult.result.results|Where-Object {$_.journalOperationId}).Count -eq 3) 'same-project resume returns all three source batch rows and journal IDs'
+    $batch=Start-FixtureBatch
+   }
    if($profile -eq 'debug'){
     $createRequest=$sessionType.GetMethod('CreateRequest',$flags)
     $debugContext=$createRequest.Invoke($fixtureSession,@('debug.context',[Guid]::NewGuid(),@{}))
@@ -710,9 +782,22 @@ createInterface({ input: process.stdin }).on('line', line => {
    $stalled=Invoke-Private 'VerifyEngineeringEditorViewAsync' @($generation,$token,$true)
    Check (!(Await $stalled) -and (Field '_activeEngineeringProfile') -ceq $profile) "$profile fails closed after the bounded wait and retains the grant"
    $stale=Invoke-Private 'VerifyEngineeringEditorViewAsync' @($generation,$token,$true)
+   if($profile -eq 'editor'){
+    if($batch.Task.IsCompleted){throw 'Expected a pending source batch at project switch'}
+    $switchElapsed=[Diagnostics.Stopwatch]::StartNew()
+   }
    $nextProject=if($profile -eq 'editor'){$otherProject}else{$null}
    Invoke-Private 'RenderEngineeringProject' @($nextProject,$false)|Out-Null
    Check (!(Field '_engineeringEditorEnabled') -and $null -eq (Field '_editorTransport') -and $null -eq (Field '_activeEngineeringProfile') -and !(Await $stale)) "$profile revokes immediately on a real project close or switch"
+   if($profile -eq 'editor'){
+    $batchError=$null
+    try {Await $batch.Task|Out-Null} catch {
+     $batchError=$_.Exception
+     while($batchError.InnerException){$batchError=$batchError.InnerException}
+    }
+    Check ($batchError -is [InvalidOperationException] -and $batchError.Message -ceq 'Engineering grant changed.') 'project switch rejects the approved batch response during the resume wait'
+    Check ($switchElapsed.ElapsedMilliseconds -lt 750) 'project switch rejects the batch response before the resume wait expires'
+   }
    Await (Field '_editorRevocation')|Out-Null
    if($profile -ne 'analysis'){Await (Invoke-Private 'PublishEngineeringEditorRevocationAsync' @($selection.sessionId,$selection.documentId))|Out-Null}
   }

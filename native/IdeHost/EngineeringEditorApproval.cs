@@ -292,7 +292,9 @@ namespace TwinCatAssistant.Native
                     }
                     else if (parsed.Operation == "source.journal") ReconcileEditorSourceJournal(parsed, envelope);
                     if (generation != _editorGeneration
-                        || (parsed.Operation != "session.ping" && !await VerifyEngineeringEditorViewAsync(generation, cancellation)))
+                        || (parsed.Operation != "session.ping" && !(parsed.Approved
+                            ? await VerifyEngineeringEditorViewWithWaitAsync(generation, cancellation, PostMutationResumeMilliseconds)
+                            : await VerifyEngineeringEditorViewAsync(generation, cancellation))))
                         throw new InvalidOperationException("Engineering grant changed.");
                     return response;
                 }
