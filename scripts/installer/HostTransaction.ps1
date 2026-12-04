@@ -88,7 +88,7 @@ namespace TwinCatAssistant.Installer
 {
     public sealed class UninstallRoot : IDisposable
     {
-        private const uint Read = 0x80000000, Write = 0x40000000, Delete = 0x10000, Traverse = 0x20, ReadAttributes = 0x80;
+        private const uint Read = 0x80000000, Write = 0x40000000, Delete = 0x10000, ListDirectory = 1, Traverse = 0x20, ReadAttributes = 0x80;
         private const uint ShareRead = 1, ShareWrite = 2, ShareDelete = 4;
         private const uint OpenExisting = 3;
         private const uint BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000;
@@ -96,6 +96,7 @@ namespace TwinCatAssistant.Installer
         private const uint VolumeNameGuid = 1, FileRenameInfo = 3, FileDispositionInfo = 4;
         private const uint Synchronize = 0x100000, SynchronousIo = 0x20, OpenForBackupIntent = 0x4000;
         private const uint FileOpen = 1, FileCreate = 2;
+        private const int FileNotFound = 2, PathNotFound = 3, AccessDenied = 5;
         private const StringComparison PathComparison = StringComparison.OrdinalIgnoreCase;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -109,6 +110,18 @@ namespace TwinCatAssistant.Installer
             {
                 return VolumeSerial == other.VolumeSerial && IndexHigh == other.IndexHigh && IndexLow == other.IndexLow;
             }
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct FindData
+        {
+            public uint Attributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME Creation, Access, Write;
+            public uint SizeHigh, SizeLow, Reserved0, Reserved1;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string FileName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)]
+            public string AlternateFileName;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -136,6 +149,10 @@ namespace TwinCatAssistant.Installer
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
         private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security,
             uint creation, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+        private static extern IntPtr FindFirstFileW(string path, out FindData data);
+        [DllImport("kernel32.dll")]
+        private static extern bool FindClose(IntPtr search);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
         private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint size, uint flags);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
@@ -174,32 +191,94 @@ namespace TwinCatAssistant.Installer
 
         public static string ResolveVolumePath(string path)
         {
+            string boundary;
+            return ResolveVolumePath(path, false, out boundary);
+        }
+
+        public static bool OverlapsProtectedPath(string volumePath, string path)
+        {
+            string boundary;
+            string resolved = ResolveVolumePath(path, true, out boundary);
+            return PathsOverlap(volumePath, resolved) || (boundary != null && PathsOverlap(volumePath, boundary));
+        }
+
+        private static bool PathsOverlap(string first, string second)
+        {
+            return first.Equals(second, PathComparison) || first.StartsWith(second + "\\", PathComparison) ||
+                second.StartsWith(first + "\\", PathComparison);
+        }
+
+        private static bool IsMissing(int error)
+        {
+            return error == FileNotFound || error == PathNotFound;
+        }
+
+        private static string InspectProtectedBoundary(string parent, string name)
+        {
+            string path = parent + "\\" + name;
+            FindData data;
+            IntPtr search = FindFirstFileW(path, out data);
+            if (search == new IntPtr(-1))
+            {
+                int error = Marshal.GetLastWin32Error();
+                if (IsMissing(error)) return path;
+                throw FileError(path, error);
+            }
+            FindClose(search);
+            if ((data.Attributes & ReparseAttribute) != 0) throw new IOException("Reparse point refused: " + path);
+            if ((data.Attributes & DirectoryAttribute) == 0) throw new IOException("Protected path boundary is not a directory: " + path);
+            // Use the entry's long name even if the caller supplied a short name.
+            return parent + "\\" + data.FileName;
+        }
+
+        private static string ResolveVolumePath(string path, bool allowProtectedBoundary, out string boundary)
+        {
             string absolute = Path.GetFullPath(path);
             string drive = Path.GetPathRoot(absolute);
             string candidate = absolute.TrimEnd('\\');
             string tail = "";
+            string child = null;
+            bool denied = false;
+            boundary = null;
+            // Windows can grant a zero-access handle to a directory whose DACL denies listing.
+            // Protected resolution needs a parent that can enumerate the first inaccessible entry.
+            uint access = allowProtectedBoundary ? ListDirectory | ReadAttributes : 0;
             while (true)
             {
                 string probe = candidate.Length < drive.Length ? drive : candidate;
-                using (SafeFileHandle handle = CreateFileW(probe, 0, ShareRead | ShareWrite | ShareDelete,
+                int error;
+                using (SafeFileHandle handle = CreateFileW(probe, access, ShareRead | ShareWrite | ShareDelete,
                     IntPtr.Zero, OpenExisting, BackupSemantics, IntPtr.Zero))
                 {
-                    if (!handle.IsInvalid) return FinalPath(handle) + tail;
-                    int error = Marshal.GetLastWin32Error();
-                    if ((error != 2 && error != 3) || probe == drive) throw FileError(probe, error);
+                    if (!handle.IsInvalid)
+                    {
+                        string parent = FinalPath(handle);
+                        if (!denied) return parent + tail;
+                        boundary = InspectProtectedBoundary(parent, child);
+                        if (!parent.Equals(FinalPath(handle), PathComparison))
+                            throw new IOException("Protected path parent changed while resolving it: " + probe);
+                        return boundary + tail.Substring(child.Length + 1);
+                    }
+                    error = Marshal.GetLastWin32Error();
                 }
-                // A dangling junction is not a missing path component.
-                using (SafeFileHandle entry = CreateFileW(probe, 0, ShareRead | ShareWrite | ShareDelete,
-                    IntPtr.Zero, OpenExisting, BackupSemantics | OpenReparsePoint, IntPtr.Zero))
+                if (probe == drive) throw FileError(probe, error);
+                if (IsMissing(error))
                 {
-                    if (!entry.IsInvalid) throw new IOException("Cannot resolve protected path: " + probe);
-                    int error = Marshal.GetLastWin32Error();
-                    if (error != 2 && error != 3) throw FileError(probe, error);
+                    // A dangling junction is not a missing path component.
+                    using (SafeFileHandle entry = CreateFileW(probe, 0, ShareRead | ShareWrite | ShareDelete,
+                        IntPtr.Zero, OpenExisting, BackupSemantics | OpenReparsePoint, IntPtr.Zero))
+                    {
+                        if (!entry.IsInvalid) throw new IOException("Cannot resolve protected path: " + probe);
+                        error = Marshal.GetLastWin32Error();
+                    }
                 }
+                if (allowProtectedBoundary && error == AccessDenied) denied = true;
+                else if (!IsMissing(error)) throw FileError(probe, error);
                 int separator = candidate.LastIndexOf('\\');
-                string name = candidate.Substring(separator + 1).TrimEnd(' ', '.');
-                if (name.Length == 0) throw new IOException("Invalid protected path: " + path);
-                tail = "\\" + name + tail;
+                child = candidate.Substring(separator + 1).TrimEnd(' ', '.');
+                if (child.Length == 0 || child.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                    throw new IOException("Invalid protected path: " + path);
+                tail = "\\" + child + tail;
                 candidate = candidate.Substring(0, separator);
             }
         }
@@ -613,9 +692,9 @@ function Assert-UninstallRoot([string]$volumePath, [string]$hostRoot, [string[]]
     }
     foreach ($path in $protected) {
         if (-not $path) { continue }
-        $absolute = [TwinCatAssistant.Installer.UninstallRoot]::ResolveVolumePath($path)
-        if ($volumePath.Equals($absolute, $comparison) -or $volumePath.StartsWith($absolute + '\', $comparison) -or
-            $absolute.StartsWith($volumePath + '\', $comparison)) { throw 'Install root overlaps the host or persistent user data.' }
+        if ([TwinCatAssistant.Installer.UninstallRoot]::OverlapsProtectedPath($volumePath, $path)) {
+            throw 'Install root overlaps the host or persistent user data.'
+        }
     }
 }
 function Assert-UninstallSelection([string]$owner, [string]$selector, [string]$targetId, [string]$version,
@@ -773,10 +852,7 @@ function Invoke-HostTransaction {
                 }
                 Initialize-UninstallNative
                 $installVolume = [TwinCatAssistant.Installer.UninstallRoot]::ResolveVolumePath($installRoot)
-                $policyVolume = [TwinCatAssistant.Installer.UninstallRoot]::ResolveVolumePath($state.policyStateRoot)
-                $comparison = [StringComparison]::OrdinalIgnoreCase
-                if ($installVolume.Equals($policyVolume, $comparison) -or $installVolume.StartsWith($policyVolume + '\', $comparison) -or
-                    $policyVolume.StartsWith($installVolume + '\', $comparison)) {
+                if ([TwinCatAssistant.Installer.UninstallRoot]::OverlapsProtectedPath($installVolume, $state.policyStateRoot)) {
                     throw 'Install root overlaps the recorded policy StateRoot.'
                 }
                 $policyBinding.policyUserSid = $state.policyUserSid

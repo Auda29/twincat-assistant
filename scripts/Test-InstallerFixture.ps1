@@ -294,6 +294,85 @@ $interop = [IO.Path]::Combine([IO.Path]::GetDirectoryName($HostDll), $ReferenceN
   Assert-UserDataPreserved
   Write-Host 'PASS: machine-wide upgrade preserved operator rollback and fresh machine-wide install refused policy rollback and uninstalled with an unreadable user data directory.'
 
+  $privatePolicy = Join-Path $userData 'operator-state'
+  [IO.Directory]::CreateDirectory($privatePolicy) | Out-Null
+  $userFiles[(Join-Path $privatePolicy 'policy.json')] = 'operator-private policy state'
+  [IO.File]::WriteAllText((Join-Path $privatePolicy 'policy.json'), 'operator-private policy state')
+  Invoke-HostTransaction @args -Action Install -Package $p1 -PolicyStateRoot $privatePolicy | Out-Null
+
+  function Assert-VolumeAccessDenied([string]$path) {
+   $failure = $null
+   try { [TwinCatAssistant.Installer.UninstallRoot]::ResolveVolumePath($path) | Out-Null }
+   catch { $failure = $_.Exception.GetBaseException() }
+   if ($failure -isnot [ComponentModel.Win32Exception] -or $failure.NativeErrorCode -ne 5) {
+    throw "Expected Win32 error 5 from strict volume resolution of '$path', got '$failure'."
+   }
+  }
+  $privateVolume = [TwinCatAssistant.Installer.UninstallRoot]::ResolveVolumePath($userData)
+  $overlappingVolumes = @($privateVolume, ($privateVolume + '\sibling-install'))
+  $privateRemove = @{ HostRoot=$hostRoot; Target=$target }
+  $junction = Join-Path $local 'restricted-junction'
+  New-Item -ItemType Junction -Path $junction -Target $userData | Out-Null
+  try {
+   $restrictedAcl = [IO.Directory]::GetAccessControl($userData)
+   $denyRead = [Security.AccessControl.FileSystemAccessRule]::new(
+    [Security.Principal.SecurityIdentifier]::new($operatorSid), 'ReadData, Traverse, ReadAttributes',
+    'ContainerInherit, ObjectInherit', 'None', 'Deny')
+   $restrictedAcl.AddAccessRule($denyRead)
+   try {
+    [IO.Directory]::SetAccessControl($userData, $restrictedAcl)
+    $privateDacl = [IO.Directory]::GetAccessControl($userData).GetSecurityDescriptorSddlForm('Access')
+    Assert-VolumeAccessDenied $privatePolicy
+
+    $state = Invoke-HostTransaction @args -Action Install -Package $p2 -MachineWide
+    $upgradedState = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+    if ($state.current -cne '1.1.0' -or $upgradedState.policyUserSid -cne $operatorSid -or
+        $upgradedState.policyStateRoot -cne $privatePolicy) {
+     throw 'Machine-wide upgrade failed to preserve the ACL-denied operator policy binding.'
+    }
+
+    foreach ($volume in $overlappingVolumes) {
+     if (-not [TwinCatAssistant.Installer.UninstallRoot]::OverlapsProtectedPath($volume, $privatePolicy)) {
+      throw "Expected overlap with the ACL-denied boundary for '$volume'."
+     }
+    }
+    $failure = $null
+    try { Invoke-HostTransaction @privateRemove -Action Uninstall -MachineWide -InstallRoot $local -PolicyStateRoot $privatePolicy }
+    catch { $failure = $_ }
+    if (-not $failure -or $failure.Exception.Message -notlike '*overlaps the host or persistent user data*') {
+     throw "Expected uninstall refusal above the ACL-denied boundary, got '$failure'."
+    }
+
+    & icacls.exe $junction /L /deny "*${operatorSid}:(RD,REA,RA,X)" | Out-Null
+    if ($LASTEXITCODE) { throw 'Failed to deny access on the synthetic junction.' }
+    try {
+     $junctionPolicy = Join-Path $junction 'operator-state'
+     Assert-VolumeAccessDenied $junctionPolicy
+     $failure = $null
+     try { Invoke-HostTransaction @privateRemove -Action Uninstall -MachineWide -InstallRoot $install -PolicyStateRoot $junctionPolicy }
+     catch { $failure = $_ }
+     if (-not $failure -or $failure.Exception.GetBaseException().Message -notlike '*Reparse point refused: *restricted-junction') {
+      throw "Expected ACL-denied junction refusal, got '$failure'."
+     }
+    } finally {
+     & icacls.exe $junction /L /remove:d "*$operatorSid" | Out-Null
+     if ($LASTEXITCODE) { throw 'Failed to restore access on the synthetic junction.' }
+    }
+
+    Invoke-HostTransaction @privateRemove -Action Uninstall -MachineWide -InstallRoot $install
+    if ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $payload)) { throw 'Machine-wide uninstall left installed files.' }
+    Assert-VolumeAccessDenied $privatePolicy
+    if ([IO.Directory]::GetAccessControl($userData).GetSecurityDescriptorSddlForm('Access') -cne $privateDacl) {
+     throw 'Machine-wide transactions changed the operator data DACL.'
+    }
+   } finally {
+    $restrictedAcl.RemoveAccessRuleSpecific($denyRead)
+    [IO.Directory]::SetAccessControl($userData, $restrictedAcl)
+   }
+  } finally { [IO.Directory]::Delete($junction) }
+  Assert-UserDataPreserved
+  Write-Host 'PASS: machine-wide upgrade and uninstall preserved ACL-denied policy data and refused boundary overlaps and a denied junction.'
+
   Invoke-HostTransaction @args -Action Install -Package $p1 | Out-Null
   Remove-Item -LiteralPath $payload -Recurse -Force
   $backup = Join-Path $root 'copied-install'
