@@ -621,6 +621,7 @@ createInterface({ input: process.stdin }).on('line', line => {
      } finally {if($dialog.IsVisible){$dialog.Close()}}
     })
    }
+   if($scenario -eq 'debug'){Call 'DismissNotice'|Out-Null}
    $activation=Invoke-Private 'EnableEngineeringEditorCoreAsync' @($profile,$selection)
    if($consent){Await $consent.Task|Out-Null}
    $deadline=[DateTime]::UtcNow.AddSeconds(5)
@@ -655,6 +656,11 @@ createInterface({ input: process.stdin }).on('line', line => {
    (Field '_engineeringRefreshDelay').Stop()
    Await $activation|Out-Null
    Check ((Field '_activeEngineeringProfile') -ceq $profile) "$profile fixture completes the bind after same-project resume"
+   if($scenario -eq 'debug'){
+    $expectedDebugStatus=$hostText.GetMethod('Format').Invoke($null,[object[]]@('EngineeringDebugEnabledAuto',[object[]]@('1.2.3.4.5.6',851)))
+    Check ((Field '_engineeringStatus').Text -ceq $expectedDebugStatus) 'automatic debug activation records the ADS target in diagnostics'
+    Check ($null -eq (Field '_noticeText')) 'automatic debug activation does not show a persistent chat banner'
+   }
    $generation=Field '_editorGeneration'
    $epoch=Field '_engineeringEpoch'
    $transport=Field '_editorTransport'

@@ -276,11 +276,10 @@ namespace TwinCatAssistant.Native
                     || !EditorProfileIsCurrent()) throw new InvalidOperationException();
                 EngineeringEditorModeChanged?.Invoke();
                 if (analysis) { _analysisRetryUtc = DateTime.MinValue; return; }
-                SetEngineeringStatus(profile == "debug"
-                    ? (debug?.AllowAllSymbols == true ? "EngineeringDebugStatusAuto" : "EngineeringDebugEnabled")
-                    : "EngineeringEditorEnabled");
                 if (profile == "debug" && debug?.AllowAllSymbols == true)
-                    Notify(HostText.Format("EngineeringDebugEnabledAuto", debug.Login.AmsNetId, debug.Port));
+                    _engineeringStatus.Text = HostText.Format("EngineeringDebugEnabledAuto", debug.Login.AmsNetId, debug.Port);
+                else
+                    SetEngineeringStatus(profile == "debug" ? "EngineeringDebugEnabled" : "EngineeringEditorEnabled");
             }
             catch
             {
