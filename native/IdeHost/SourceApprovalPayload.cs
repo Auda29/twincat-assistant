@@ -231,7 +231,7 @@ namespace TwinCatAssistant.Native
                 {
                     if (source == null || objectId == null)
                         throw new InvalidOperationException("Missing live buffer receipt identity.");
-                    file = item.Target.Split('|')[0].ToLowerInvariant();
+                    file = AsciiLower(item.Target.Split('|')[0]);
                     xmlPostImages.TryGetValue(file, out predecessor);
                 }
                 if (baseline != (predecessor ?? item.Baseline) || (predecessor == null && proposed != item.ProposedDigest))
@@ -239,6 +239,18 @@ namespace TwinCatAssistant.Native
                 if (file != null) xmlPostImages[file] = proposed;
             }
             return applied;
+        }
+
+        // Ordinal equality after ASCII folding implies equality after MCP's JavaScript toLowerCase().
+        private static string AsciiLower(string value)
+        {
+            var chars = value.ToCharArray();
+            for (int i = 0; i < chars.Length; i++)
+            {
+                if (chars[i] >= 'A' && chars[i] <= 'Z')
+                    chars[i] = (char)(chars[i] + ('a' - 'A'));
+            }
+            return new string(chars);
         }
 
         internal static Dictionary<string, object> ValidateSourceCreation(Dictionary<string, object> args,

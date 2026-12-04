@@ -172,7 +172,7 @@ internal static class SourceBatchApprovalTests
         ReceiptRow(skipped, 1)["kind"] = "prg";
         RejectReceipt(items, id, "refused", skipped, "skipped create with a different kind");
 
-        // The second XML edit has a different object ID and differently cased file
+        // The second XML edit has a different object ID and an ASCII case variant of the file
         // moniker, and two intervening creation rows do not break its hash chain.
         fixture.Rows[0]["objectId"] = @"C:\fixture\POUs\Main.TcPOU|first|Main";
         fixture.Rows[0]["source"] = "liveBuffer";
@@ -192,6 +192,15 @@ internal static class SourceBatchApprovalTests
         lastEdit["journalOperationId"] = OtherPreview;
         ReceiptRow(chained, 2)["journalOperationId"] = OtherPreview;
         RejectReceipt(items, id, "succeeded", chained, "duplicate journals across edit and create rows");
+
+        fixture.Rows[0]["objectId"] = @"C:\ΟΣ\Main.TcPOU|first|Main";
+        fixture.Rows[3]["objectId"] = @"C:\οσ\Main.TcPOU|second|Main";
+        items = fixture.Verify();
+        var separate = Receipt(fixture, id, "succeeded", 4);
+        ReceiptRow(separate, 3)["baselineDigest"] = Proposed;
+        RejectReceipt(items, id, "succeeded", separate, "chained baseline across Greek sigma path variants");
+        ReceiptRow(separate, 3)["baselineDigest"] = Baseline;
+        Check(VerifyReceipt(items, id, "succeeded", separate) == 4, "Accept each Greek sigma path with its approved baseline");
     }
 
     private static Dictionary<string, object> Receipt(ReviewFixture fixture, Guid id, string status, int applied)
