@@ -202,7 +202,7 @@ namespace TwinCatAssistant.Installer
             return PathsOverlap(volumePath, resolved) || (boundary != null && PathsOverlap(volumePath, boundary));
         }
 
-        private static bool PathsOverlap(string first, string second)
+        public static bool PathsOverlap(string first, string second)
         {
             return first.Equals(second, PathComparison) || first.StartsWith(second + "\\", PathComparison) ||
                 second.StartsWith(first + "\\", PathComparison);
@@ -218,12 +218,7 @@ namespace TwinCatAssistant.Installer
             string path = parent + "\\" + name;
             FindData data;
             IntPtr search = FindFirstFileW(path, out data);
-            if (search == new IntPtr(-1))
-            {
-                int error = Marshal.GetLastWin32Error();
-                if (IsMissing(error)) return path;
-                throw FileError(path, error);
-            }
+            if (search == new IntPtr(-1)) throw FileError(path, Marshal.GetLastWin32Error());
             FindClose(search);
             if ((data.Attributes & ReparseAttribute) != 0) throw new IOException("Reparse point refused: " + path);
             if ((data.Attributes & DirectoryAttribute) == 0) throw new IOException("Protected path boundary is not a directory: " + path);
@@ -711,6 +706,18 @@ function Assert-UninstallSelection([string]$owner, [string]$selector, [string]$t
         throw 'Invalid application selection for this install root.'
     }
 }
+function Assert-RecordedPolicyVolumePath([string]$installVolume, $state) {
+    # Legacy state relies on the verified non-reparse boundary of the inaccessible policy path without backup privileges.
+    if (-not $state.PSObject.Properties['policyStateVolumePath']) { return }
+    $volume = $state.policyStateVolumePath
+    if ($volume -isnot [string] -or
+        $volume -notmatch '^\\\\\?\\Volume\{[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}(?:\\(?!\.{1,2}(?:\\|\z))[^\\/:"<>|?*\x00-\x1f]+)*\z') {
+        throw 'Invalid recorded policy StateRoot volume path.'
+    }
+    if ([TwinCatAssistant.Installer.UninstallRoot]::PathsOverlap($installVolume, $volume)) {
+        throw 'Install root overlaps the recorded policy StateRoot volume path.'
+    }
+}
 function Remove-HostInstallation([string]$installRoot, [string]$hostRoot, [string]$extension, [string]$marker,
                                  [string]$targetId, [string]$policyStateRoot, [string]$injectFailure) {
     Initialize-UninstallNative
@@ -728,6 +735,7 @@ function Remove-HostInstallation([string]$installRoot, [string]$hostRoot, [strin
             $state.current.EndsWith('.')) { throw 'Invalid installed version.' }
         if ($state.targetId -isnot [string] -or $state.targetId -cne $targetId -or $state.hostRoot -isnot [string] -or
             -not [string]::Equals($state.hostRoot, $hostRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Installation belongs to another host.' }
+        Assert-RecordedPolicyVolumePath $root.VolumePath $state
         if ($state.PSObject.Properties['policyStateRoot']) { Assert-UninstallRoot $root.VolumePath $hostRoot @($state.policyStateRoot) }
 
         $versionDir = "versions\$($state.current)"
@@ -844,7 +852,8 @@ function Invoke-HostTransaction {
         }
         $policyBinding = @{}
         if ($MachineWide) {
-            if ($state -and ($state.PSObject.Properties['policyUserSid'] -or $state.PSObject.Properties['policyStateRoot'])) {
+            if ($state -and ($state.PSObject.Properties['policyUserSid'] -or $state.PSObject.Properties['policyStateRoot'] -or
+                             $state.PSObject.Properties['policyStateVolumePath'])) {
                 if (-not $state.PSObject.Properties['policyUserSid'] -or -not $state.PSObject.Properties['policyStateRoot'] -or
                     $state.policyUserSid -isnot [string] -or $state.policyUserSid -notmatch '^S-1-(?:\d+-)*\d+\z' -or
                     $state.policyStateRoot -isnot [string] -or -not [IO.Path]::IsPathRooted($state.policyStateRoot)) {
@@ -852,16 +861,22 @@ function Invoke-HostTransaction {
                 }
                 Initialize-UninstallNative
                 $installVolume = [TwinCatAssistant.Installer.UninstallRoot]::ResolveVolumePath($installRoot)
+                Assert-RecordedPolicyVolumePath $installVolume $state
                 if ([TwinCatAssistant.Installer.UninstallRoot]::OverlapsProtectedPath($installVolume, $state.policyStateRoot)) {
                     throw 'Install root overlaps the recorded policy StateRoot.'
                 }
                 $policyBinding.policyUserSid = $state.policyUserSid
                 $policyBinding.policyStateRoot = $state.policyStateRoot
+                if ($state.PSObject.Properties['policyStateVolumePath']) {
+                    $policyBinding.policyStateVolumePath = $state.policyStateVolumePath
+                }
             }
         } elseif ($PolicyStateRoot) {
             $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
             try { $policyBinding.policyUserSid = $identity.User.Value } finally { $identity.Dispose() }
             $policyBinding.policyStateRoot = [IO.Path]::GetFullPath($PolicyStateRoot)
+            Initialize-UninstallNative
+            $policyBinding.policyStateVolumePath = [TwinCatAssistant.Installer.UninstallRoot]::ResolveVolumePath($policyBinding.policyStateRoot)
         }
         $versions = Join-Path $installRoot 'versions'
         if (-not (Test-Path $versions)) { New-Item -ItemType Directory $versions | Out-Null }
