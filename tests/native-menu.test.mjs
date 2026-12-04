@@ -11,7 +11,10 @@ test('native assistant button uses the existing Other Windows group directly', a
   assert.ok(button, 'the tool-window command must be defined');
   assert.match(button, /<Parent\s+guid="guidSHLMainMenu"\s+id="IDG_VS_WNDO_OTRWNDWS1"\s*\/>/);
   assert.equal((button.match(/<Parent\b/g) ?? []).length, 1);
-  assert.doesNotMatch(vsct, /<Group\b|\bAssistantGroup\b/, 'do not nest a group inside the shell group');
+  for (const [group] of vsct.matchAll(/<Group\b[^>]*>[\s\S]*?<\/Group>/g)) {
+    assert.doesNotMatch(group, /<Parent\b[^>]*\bid="IDG_VS_WNDO_OTRWNDWS1"/);
+  }
+  assert.match(button, /<Icon\s+guid="guidAssistantImages"\s+id="AssistantIcon"\s*\/>/);
   assert.match(button, /<ButtonText>TwinCAT Assistant<\/ButtonText>/);
 
   const packageSource = await source('AssistantPackage.cs');
@@ -22,10 +25,18 @@ test('native assistant button uses the existing Other Windows group directly', a
   assert.ok(packageSource.includes(`new CommandID(new Guid("${commandGuid}"), ${commandId})`));
 });
 
-test('corrected native menu retains its resource name and advances the merge revision', async () => {
+test('native assistant button also appears in the TwinCAT menu', async () => {
+  const vsct = (await source('Commands.vsct')).replace(/<!--[\s\S]*?-->/g, '');
+  assert.match(vsct, /<Group guid="guidCommands" id="TwinCatMenuGroup" priority="0x0610">\s*<Parent guid="guidTwinCatCmdSet" id="IDM_TWINCAT_MENU"\s*\/>\s*<\/Group>/);
+  assert.match(vsct, /<GuidSymbol name="guidTwinCatCmdSet" value="\{40ee08e0-8fb4-46e9-baab-100e60019b7b\}">\s*<IDSymbol name="IDM_TWINCAT_MENU" value="0x1001"\s*\/>\s*<\/GuidSymbol>/);
+  assert.match(vsct, /<IDSymbol name="TwinCatMenuGroup" value="0x0200"\s*\/>/);
+  assert.match(vsct, /<CommandPlacements>\s*<CommandPlacement guid="guidCommands" id="OpenAssistant" priority="0x0100">\s*<Parent guid="guidCommands" id="TwinCatMenuGroup"\s*\/>\s*<\/CommandPlacement>\s*<\/CommandPlacements>/);
+});
+
+test('native menu retains its resource name and advances the merge revision', async () => {
   const packageSource = await source('AssistantPackage.cs');
   const revision = Number(packageSource.match(/\[ProvideMenuResource\("Menus\.ctmenu",\s*(\d+)\)\]/)?.[1]);
-  assert.ok(revision >= 2, 'an installed version-1 menu must be eligible for remerge');
+  assert.ok(revision >= 3, 'an installed version-2 menu must be eligible for remerge');
   const hostProps = await source('Host.props');
   assert.match(hostProps, /<ResourceName>Menus\.ctmenu<\/ResourceName>/);
   const fileVersion = hostProps.match(/<FileVersion>([\d.]+)<\/FileVersion>/)?.[1];
