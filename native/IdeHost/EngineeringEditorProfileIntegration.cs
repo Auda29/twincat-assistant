@@ -81,13 +81,18 @@ namespace TwinCatAssistant.Native
             var session = _engineering;
             var binding = session?.Binding;
             var waitForResume = suspendWait > 0;
-            var timeout = Task.Delay(TimeSpan.FromSeconds(3), cancellation);
+            const int totalTimeoutMilliseconds = 3000;
+            var totalElapsed = Stopwatch.StartNew();
+            var timeout = Task.Delay(TimeSpan.FromMilliseconds(totalTimeoutMilliseconds), cancellation);
             while (!timeout.IsCompleted)
             {
+                var remainingTotal = totalTimeoutMilliseconds - (int)totalElapsed.ElapsedMilliseconds;
+                if (remainingTotal <= 0) return false;
+                var waitBudget = Math.Min(Math.Max(0, suspendWait), remainingTotal);
                 var elapsed = Stopwatch.StartNew();
-                if (!await WaitForTransientProjectResumeAsync(session, binding, cancellation, suspendWait, generation)
+                if (!await WaitForTransientProjectResumeAsync(session, binding, cancellation, waitBudget, generation)
                     || timeout.IsCompleted || !EditorProfileIsCurrent()) return false;
-                suspendWait -= (int)elapsed.ElapsedMilliseconds;
+                suspendWait = Math.Max(0, suspendWait - (int)elapsed.ElapsedMilliseconds);
                 var permissionGeneration = _engineeringPermissionGeneration;
                 var pending = ReadChatSelectionAsync();
                 var selection = await Task.WhenAny(pending, timeout) == pending ? await pending : null;
