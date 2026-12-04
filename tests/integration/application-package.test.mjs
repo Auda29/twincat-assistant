@@ -9,7 +9,7 @@ import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { EMBEDDED_PYTHON, KNOWLEDGE_MODULE } from '../../src/knowledge-command.mjs';
+import { EMBEDDED_PYTHON, KNOWLEDGE_MODULE, LEGACY_KNOWLEDGE } from '../../src/knowledge-command.mjs';
 import { createManifest, verifyManifest } from '../../scripts/application-manifest.mjs';
 import { ANALYSIS_PROFILE } from '../../src/agent-prompts.mjs';
 import { runtimeEnvironment as checkoutRuntimeEnvironment } from '../../src/state.mjs';
@@ -196,6 +196,113 @@ test('two installed versions rebase managed profile and project on update and ro
     if (child && child.exitCode === null) { child.stdin.end(); await Promise.race([once(child,'exit'),new Promise(r => setTimeout(r,5000))]); if (child.exitCode === null) child.kill(); }
     await rm(parent,{recursive:true,force:true,maxRetries:15,retryDelay:200});
   }
+});
+
+test('a quarantined Beta 13 launcher permits profile and project migration but blocks rollback', { skip: !canRunFixture, timeout: 120000 }, async t => {
+  const parent = await mkdtemp(join(tmpdir(), 'tc-quarantined-launcher-'));
+  t.after(() => rm(parent, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }));
+  const staged = await fixture(parent);
+  const installation = join(parent, 'installation');
+  const oldVersion = '0.2.0-beta.13', currentVersion = '0.2.0-beta.15';
+  const old = join(installation, 'versions', oldVersion, 'application');
+  const current = join(installation, 'versions', currentVersion, 'application');
+  await mkdir(join(current, '..'), { recursive: true });
+  await rename(staged, current);
+  await rm(join(current, 'application-manifest.json'));
+  await createManifest(current, { version: currentVersion, architecture: process.arch });
+  const engineering = 'runtime/mcp/engineering/packages/mcp/dist/index.js';
+  for (const entry of ['runtime/node/node.exe', 'src/knowledge-client.mjs', 'src/package-runtime.json', EMBEDDED_PYTHON, KNOWLEDGE_MODULE, engineering]) {
+    await mkdir(join(old, entry, '..'), { recursive: true });
+    await cp(join(current, entry), join(old, entry));
+  }
+  await writeFile(join(old, LEGACY_KNOWLEDGE), 'synthetic legacy launcher');
+  await createManifest(old, { version: oldVersion, architecture: process.arch });
+  await writeFile(join(installation, '.assistant-install-root'), 'TwinCatAssistant installation v1');
+  await writeFile(join(installation, 'state.json'), JSON.stringify({
+    targetId: 'tcxaeshell-x86-tc4024', current: currentVersion, previous: oldVersion,
+  }));
+  const probe = join(parent, 'upgrade.mjs');
+  await writeFile(probe, `
+    import assert from 'node:assert/strict';
+    import { lstat, readFile, rm, writeFile } from 'node:fs/promises';
+    import { join } from 'node:path';
+    import { pathToFileURL } from 'node:url';
+    const [current, old, parent, engineering] = process.argv.slice(2);
+    const load = name => import(pathToFileURL(join(current, 'src', name + '.mjs')));
+    const { initializeState } = await load('state');
+    const { prepareLaunch } = await load('launcher');
+    const { prepareNativeProject, previousProjectPolicies } = await load('native-mcp');
+    const { BETA13_ANALYSIS_PROMPTS } = await load('analysis-prompts-beta13');
+    const { ANALYSIS_PROFILE } = await load('agent-prompts');
+    const { previousOpenCodeConfigs } = await load('config');
+    const { EMBEDDED_PYTHON, LEGACY_KNOWLEDGE } = await load('knowledge-command');
+    const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
+    const writeJson = (file, value) => writeFile(file, JSON.stringify(value));
+    const runtime = { node: join(old, 'runtime/node/node.exe'), knowledgeClient: join(old, 'src/knowledge-client.mjs') };
+    const legacy = join(old, LEGACY_KNOWLEDGE);
+    const python = join(current, EMBEDDED_PYTHON);
+    const config = join(parent, 'corpus.toml');
+    await writeFile(config, '# synthetic corpus');
+    const oldProfile = settings => previousOpenCodeConfigs(settings, runtime).find(
+      profile => profile.agents[ANALYSIS_PROFILE].system === BETA13_ANALYSIS_PROMPTS.profile[2]);
+
+    const direct = join(parent, 'direct-state');
+    const directSettings = { knowledge: { executable: legacy, config } };
+    const directPaths = await initializeState(direct, directSettings);
+    await writeJson(directPaths.configPath, oldProfile(directSettings));
+
+    const state = join(parent, 'operator-state');
+    const mcpConfig = join(parent, 'mcp.json');
+    const solution = join(parent, 'Synthetic.sln'), project = join(parent, 'Synthetic.plcproj');
+    await writeJson(mcpConfig, { knowledge: { config }, engineering: {} });
+    await writeFile(solution, 'synthetic');
+    await writeFile(project, '<Project/>');
+    const statePaths = await initializeState(state, {});
+    const request = { state, mcpConfig, solution, project };
+    const { workspace } = await prepareNativeProject(request);
+    const receiptPath = join(workspace, 'project.json'), projectConfig = join(workspace, 'opencode.json');
+    const receipt = await readJson(receiptPath);
+    const bridged = { knowledge: { ...receipt.settings.knowledge, executable: legacy } };
+    receipt.settings = { ...bridged, engineering: { entrypoint: join(old, engineering) } };
+    await writeJson(receiptPath, receipt);
+    await writeJson(projectConfig, previousProjectPolicies({
+      ...receipt.settings, engineering: { ...receipt.settings.engineering, config: join(workspace, 'engineering.json') },
+    }, runtime).at(-1));
+    await writeJson(statePaths.settingsPath, bridged);
+    await writeJson(statePaths.configPath, oldProfile(bridged));
+    const sentinel = join(workspace, 'conversation-sentinel');
+    await writeFile(sentinel, 'preserved');
+
+    await rm(legacy);
+    const launchOptions = { openchamber: join(current, 'upstream/node_modules/@openchamber/web/bin/cli.js'),
+      opencode: join(current, 'runtime/opencode/opencode.exe'), port: 43210 };
+    await prepareLaunch(direct, launchOptions, { ...process.env, OPENCHAMBER_UI_PASSWORD: 'synthetic-password' });
+    assert.deepEqual((await readJson(directPaths.settingsPath)).knowledge, { executable: python, config });
+    assert.deepEqual((await readJson(directPaths.configPath)).mcp.servers.knowledge.command,
+      [python, '-I', '-B', '-m', 'twincat_knowledge', 'serve', '--transport', 'stdio', '--config', config]);
+
+    assert.equal((await prepareNativeProject(request)).workspace, workspace);
+    assert.equal((await readJson(statePaths.settingsPath)).knowledge.executable, python);
+    const global = await readJson(statePaths.configPath);
+    const scoped = await readJson(projectConfig);
+    assert.deepEqual(scoped.mcp.servers.knowledge.command, global.mcp.servers.knowledge.command);
+    assert.deepEqual(scoped.mcp.servers.knowledge.command,
+      [process.execPath, join(current, 'src/knowledge-client.mjs'), bridged.knowledge.bridge]);
+    assert.equal(scoped.mcp.servers.engineering.command[0], process.execPath);
+    const saved = await readJson(receiptPath);
+    assert.equal(saved.settings.knowledge.executable, python);
+    assert.equal(saved.settings.knowledge.config, config);
+    assert.equal(saved.settings.engineering.entrypoint, join(current, engineering));
+    assert.equal(await readFile(sentinel, 'utf8'), 'preserved');
+    await assert.rejects(lstat(legacy), { code: 'ENOENT' });
+  `);
+  await run(join(current, 'runtime/node/node.exe'), [probe, current, old, parent, engineering], { env, cwd: parent, timeout: 90000 });
+
+  const packageContract = join(repo, 'scripts/installer/PackageContract.ps1');
+  await assert.rejects(run('powershell.exe', ['-NoProfile', '-Command',
+    '. $env:TC_FIXTURE_PACKAGE_CONTRACT; Test-ApplicationPackage $env:TC_FIXTURE_OLD_PACKAGE'], {
+    env: { ...env, TC_FIXTURE_PACKAGE_CONTRACT: packageContract, TC_FIXTURE_OLD_PACKAGE: old }, cwd: parent,
+  }), /Missing or modified file: runtime\/mcp\/knowledge\/twincat-knowledge\.exe/);
 });
 
 test('builder rejects missing source assets without creating output', { skip: process.platform !== 'win32' }, async () => {

@@ -2,7 +2,7 @@ import { lstat, readFile, realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { applicationRoot, requirePackage, verifyPackageIfPresent } from './package-integrity.mjs';
 import { verifyOperationManifest } from './package-verification-scope.mjs';
-import { EMBEDDED_PYTHON, inventoriedKnowledgeEntry, managedKnowledgeRoot, samePath } from './knowledge-command.mjs';
+import { EMBEDDED_PYTHON, LEGACY_KNOWLEDGE, inventoriedKnowledgeEntry, managedKnowledgeRoot, samePath } from './knowledge-command.mjs';
 
 export function currentPackageSettings(settings) {
   if (!requirePackage) return true;
@@ -54,7 +54,8 @@ export async function previousPackageRuntime(actual, settings) {
   await verifyPackageIfPresent();
   const currentManifest = JSON.parse(await readFile(join(current, 'application-manifest.json'), 'utf8'));
   if (currentManifest.version !== selection.current) throw new Error('Current package identity mismatch');
-  const oldManifest = await verifyOperationManifest(oldRoot);
+  const directPython = inventoriedKnowledgeEntry(currentManifest) === EMBEDDED_PYTHON;
+  const oldManifest = await verifyOperationManifest(oldRoot, directPython ? { allowMissing: [LEGACY_KNOWLEDGE] } : undefined);
   if (oldManifest.platform !== process.platform || oldManifest.architecture !== process.arch
       || oldManifest.version !== dirname(oldRoot).slice(versions.length + 1)) throw new Error('Previous package identity mismatch');
   const marker = JSON.parse(await readFile(join(oldRoot, 'src', 'package-runtime.json'), 'utf8'));
@@ -65,7 +66,7 @@ export async function previousPackageRuntime(actual, settings) {
     const paths = new Set(manifest.files.map(file => file.path));
     if (required.some(path => !paths.has(path))) throw new Error('Required packaged entrypoint missing from inventory');
   }
-  if (settings.knowledge && (inventoriedKnowledgeEntry(currentManifest) !== EMBEDDED_PYTHON
+  if (settings.knowledge && (!directPython
       || !samePath(settings.knowledge.executable, join(oldRoot, inventoriedKnowledgeEntry(oldManifest))))) return null;
   const oldEngineering = join(oldRoot, 'runtime/mcp/engineering/packages/mcp/dist/index.js');
   if (settings.engineering && !samePath(settings.engineering.entrypoint, oldEngineering)) return null;

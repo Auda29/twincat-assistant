@@ -1,7 +1,7 @@
 import { open, rename, unlink, lstat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { inspectState, MAX_PROFILE_JOURNAL_BYTES, PROFILE_JOURNAL_NAME, readJsonFile, statePaths, verifyProfileConfiguration, verifyProfileReferences } from './state.mjs';
+import { inspectState, MAX_PROFILE_JOURNAL_BYTES, PROFILE_JOURNAL_NAME, readJsonFile, statePaths, verifyProfilePair } from './state.mjs';
 import { createOpenCodeConfig, validateSettings } from './config.mjs';
 import { rebasePackageSettings } from './managed-relocation.mjs';
 
@@ -42,9 +42,7 @@ export async function recoverProfileLocked(root) {
   if (journal?.version !== 1 || Object.keys(journal).sort().join(',') !== 'after,before,version') throw new Error('Invalid profile update journal');
   for (const pair of [journal.before, journal.after]) {
     if (!pair || Object.keys(pair).sort().join(',') !== 'config,settings') throw new Error('Invalid profile update journal');
-    validateSettings(pair.settings);
-    await verifyProfileConfiguration(pair.config, pair.settings);
-    await verifyProfileReferences(pair.settings);
+    await verifyProfilePair(pair.config, pair.settings);
   }
   const settings = await readJsonFile(paths.settingsPath);
   const config = await readJsonFile(paths.configPath);
@@ -71,9 +69,7 @@ export async function recoverProfile(root) {
 export async function writeProfilePair(root, before, after) {
   const paths = statePaths(root);
   for (const pair of [before, after]) {
-    validateSettings(pair.settings);
-    await verifyProfileConfiguration(pair.config, pair.settings);
-    await verifyProfileReferences(pair.settings);
+    await verifyProfilePair(pair.config, pair.settings);
   }
   if (!same(await readJsonFile(paths.settingsPath), before.settings)
       || !same(await readJsonFile(paths.configPath), before.config)) throw new Error('Profile changed under update lock');

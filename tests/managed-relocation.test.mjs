@@ -19,7 +19,7 @@ test('relocation accepts only inventoried sibling versions and exact packaged en
       for (const file of ['managed-relocation.mjs','knowledge-command.mjs','package-integrity.mjs','package-verification-scope.mjs']) await cp(resolve('src',file),join(root,'src',file));
       const integrity = join(root,'src/package-integrity.mjs');
       await writeFile(integrity,(await readFile(integrity,'utf8')).replace('const requirePackage = false;', 'const requirePackage = true;'));
-      await writeFile(join(root,'scripts/application-manifest.mjs'), (await readFile(resolve('scripts/application-manifest.mjs'),'utf8')).replace('export async function verifyManifest(root) {', 'export async function verifyManifest(root) { globalThis.inventoryChecks = (globalThis.inventoryChecks ?? 0) + 1;'));
+      await writeFile(join(root,'scripts/application-manifest.mjs'), (await readFile(resolve('scripts/application-manifest.mjs'),'utf8')).replace('export async function verifyManifest(root, options = {}) {', 'export async function verifyManifest(root, options = {}) { globalThis.inventoryChecks = (globalThis.inventoryChecks ?? 0) + 1;'));
       await cp(process.execPath,join(root,'runtime/node/node.exe'));
       await writeFile(join(root,'src/package-runtime.json'),' {"version":1} ');
       await writeFile(join(root,'src/knowledge-client.mjs'),'// fixture');
@@ -96,7 +96,25 @@ test('relocation accepts only inventoried sibling versions and exact packaged en
     assert.equal(await check(config,wrong),null);
     const source=join(old,'src/knowledge-client.mjs'); await writeFile(source,'changed');
     await assert.rejects(check()); await writeFile(source,'// fixture');
+    const launcher = join(old, LEGACY_KNOWLEDGE);
+    await rm(launcher);
+    assert.equal((await check()).node, join(old, 'runtime/node/node.exe'));
+    for (const entry of ['src/knowledge-client.mjs', EMBEDDED_PYTHON]) {
+      const file = join(old, entry), bytes = await readFile(file);
+      await rm(file);
+      await assert.rejects(check(), /Package inventory mismatch/);
+      await writeFile(file, bytes);
+    }
+    // A launcher-era destination must still verify the retained package strictly.
+    await writeFile(join(current, LEGACY_KNOWLEDGE), 'launcher-era destination');
+    await rm(join(current, 'application-manifest.json'));
+    await createManifest(current, { version: '2.0.0', architecture: process.arch });
+    await assert.rejects(check(), /Package inventory mismatch/);
+    // The destination's own inventory must also always be verified strictly.
+    await writeFile(launcher, 'fixture');
+    await rm(join(current, LEGACY_KNOWLEDGE));
+    await assert.rejects(check(), /Package inventory mismatch/);
     await writeFile(join(install,'state.json'),JSON.stringify({targetId:'tcxaeshell-x86-tc4024',current:'1.0.0'}));
-    await assert.rejects(check());
+    await assert.rejects(check(), /Installation selection mismatch/);
   } finally { await rm(temp,{recursive:true,force:true,maxRetries:15,retryDelay:200}); }
 });

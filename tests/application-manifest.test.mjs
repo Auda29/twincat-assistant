@@ -1,9 +1,10 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile, symlink, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createManifest, verifyManifest } from '../scripts/application-manifest.mjs';
+import { LEGACY_KNOWLEDGE } from '../src/knowledge-command.mjs';
 
 test('manifest detects changed, extra and missing files after relocation', async () => {
   const parent = await mkdtemp(join(tmpdir(), 'assistant-manifest-'));
@@ -30,6 +31,44 @@ test('manifest cannot be overwritten and forged paths are rejected', async () =>
     manifest.files[0].path = '../file'; await writeFile(path, JSON.stringify(manifest));
     await assert.rejects(verifyManifest(root));
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('allowMissing excuses only an absent inventoried file', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'assistant-manifest-optional-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const legacy = join(root, LEGACY_KNOWLEDGE);
+  const required = join(root, 'knowledge-client.mjs');
+  await mkdir(join(legacy, '..'), { recursive: true });
+  await writeFile(legacy, 'original');
+  await writeFile(required, 'required');
+  const manifest = await createManifest(root, { version: '0.2.0-beta.13', architecture: 'x64' });
+  const options = { allowMissing: [LEGACY_KNOWLEDGE] };
+  assert.deepEqual(await verifyManifest(root, options), manifest);
+
+  for (const tampered of ['modified', 'different size']) {
+    await writeFile(legacy, tampered);
+    await assert.rejects(verifyManifest(root, options), /inventory mismatch/);
+  }
+  await rm(legacy);
+  await mkdir(legacy);
+  await assert.rejects(verifyManifest(root, options), /inventory mismatch/);
+  await rm(legacy, { recursive: true });
+  await symlink(root, legacy, process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(verifyManifest(root, options), /Package links are not permitted/);
+  await unlink(legacy);
+
+  assert.deepEqual(await verifyManifest(root, options), manifest);
+  const unlisted = join(root, 'unlisted.exe');
+  await writeFile(unlisted, 'extra');
+  await assert.rejects(verifyManifest(root, { allowMissing: [LEGACY_KNOWLEDGE, 'unlisted.exe'] }), /inventory mismatch/);
+  await rm(unlisted);
+  await rm(required);
+  await assert.rejects(verifyManifest(root, options), /inventory mismatch/);
+
+  for (const allowMissing of [null, LEGACY_KNOWLEDGE, [42], Array(1), [''], ['/file'], ['C:/file'],
+    ['../file'], ['dir/./file'], ['dir//file'], ['dir/file/'], ['dir\\file'], ['dir/file.'], ['dir/NUL.txt']]) {
+    await assert.rejects(verifyManifest(root, { allowMissing }), /Invalid allowMissing package paths/);
+  }
 });
 
 test('redirected subdirectories and roots are rejected', async () => {

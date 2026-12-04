@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { isAbsolute, join } from 'node:path';
 import { lstat } from 'node:fs/promises';
-import { verifyManifest } from '../scripts/application-manifest.mjs';
+import { validateAllowMissing, verifyManifest } from '../scripts/application-manifest.mjs';
 
 const operations = new AsyncLocalStorage();
 
@@ -20,13 +20,15 @@ export async function withPackageVerificationScope(operation) {
   });
 }
 
-export async function verifyOperationManifest(root) {
+export async function verifyOperationManifest(root, options) {
   const context = operations.getStore();
-  if (!context?.active || !isAbsolute(root)) return verifyManifest(root);
-  const key = root; // Exact input only; never collapse paths across reparse components.
+  if (!context?.active || !isAbsolute(root)) return verifyManifest(root, options);
+  const allowMissing = validateAllowMissing(options);
+  // Keep the exact root spelling and isolate inventories with different allowances.
+  const key = JSON.stringify([root, allowMissing]);
   let verification = context.inventories.get(key);
   if (!verification) {
-    verification = verifyManifest(root);
+    verification = verifyManifest(root, { allowMissing });
     // Store the pending promise before awaiting: parallel callers share the full
     // inventory, including failures. A new operation always starts empty.
     context.inventories.set(key, verification);

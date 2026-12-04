@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { createOpenCodeConfig, previousOpenCodeConfigs, validateSettings } from './config.mjs';
 import { readWindowsJson, secureWindowsDirectory } from './windows-native.mjs';
 import { currentPackageSettings, previousPackageRuntime } from './managed-relocation.mjs';
+import { LEGACY_KNOWLEDGE, samePath } from './knowledge-command.mjs';
 import { installTwinCatCommands } from './commands.mjs';
 import { installTwinCatThemes, migrateTwinCatThemePreferences, withTwinCatThemes } from './themes.mjs';
 
@@ -57,28 +58,41 @@ export async function initializeState(root, input) {
     throw error;
   }
 }
-export async function verifyProfileConfiguration(actualConfig, settings) {
+async function inspectProfileConfiguration(actualConfig, settings) {
   const actual = JSON.stringify(actualConfig);
   // Exact earlier managed permissions and prompts can be upgraded in place.
-  const configurationCurrent = currentPackageSettings(settings) && actual === JSON.stringify(createOpenCodeConfig(settings));
-  let managed = configurationCurrent || (currentPackageSettings(settings)
+  const currentPaths = currentPackageSettings(settings);
+  const configurationCurrent = currentPaths && actual === JSON.stringify(createOpenCodeConfig(settings));
+  let managed = configurationCurrent || (currentPaths
     && previousOpenCodeConfigs(settings).some(config => JSON.stringify(config) === actual));
+  let runtime;
   if (!configurationCurrent && !managed) {
-    const runtime = await previousPackageRuntime(actualConfig, settings);
+    runtime = await previousPackageRuntime(actualConfig, settings);
     if (runtime) managed = [createOpenCodeConfig(settings, runtime), ...previousOpenCodeConfigs(settings, runtime)].some(config => JSON.stringify(config) === actual);
   }
   if (!configurationCurrent && !managed) {
     throw new Error('TwinCAT Assistant Core configuration modified: policy mismatch; restore or migrate the managed configuration');
   }
-  return configurationCurrent;
+  // The retained inventory already checked this launcher if it existed.
+  const legacyLauncherVerified = runtime && samePath(settings.knowledge?.executable, join(runtime.knowledgePackageRoot, LEGACY_KNOWLEDGE));
+  return { configurationCurrent, legacyLauncherVerified };
 }
 
-// Validate referenced scopes independently of the live settings/config pair.
-// Journal recovery must inspect BOTH recorded endpoints before its first write.
-export async function verifyProfileReferences(input) {
-  const settings = validateSettings(input);
+export async function verifyProfileConfiguration(actualConfig, settings) {
+  return (await inspectProfileConfiguration(actualConfig, settings)).configurationCurrent;
+}
+
+// Each journal endpoint must pass both policy and reference checks before any write.
+export async function verifyProfilePair(actualConfig, settings) {
+  settings = validateSettings(settings);
+  const { configurationCurrent, legacyLauncherVerified } = await inspectProfileConfiguration(actualConfig, settings);
+  return { configurationCurrent, files: await verifyProfileReferences(settings, legacyLauncherVerified) };
+}
+
+async function verifyProfileReferences(settings, legacyLauncherVerified) {
   const files = [];
-  for (const path of [settings.knowledge?.executable, settings.knowledge?.config, settings.engineering?.entrypoint, settings.engineering?.config].filter(Boolean)) {
+  const executable = legacyLauncherVerified ? undefined : settings.knowledge?.executable;
+  for (const path of [executable, settings.knowledge?.config, settings.engineering?.entrypoint, settings.engineering?.config].filter(Boolean)) {
     const metadata = await lstat(path);
     if (!metadata.isFile()) throw new Error('Configured MCP path is not a regular file');
     files.push({ path, exists: true });
@@ -100,12 +114,11 @@ export async function inspectState(root, { recovery = true } = {}) {
   const paths = statePaths(root);
   const settings = validateSettings(await readJsonFile(paths.settingsPath));
   const actualConfig = await readJsonFile(paths.configPath);
-  const configurationCurrent = await verifyProfileConfiguration(actualConfig, settings);
   for (const directory of [paths.root, dirname(paths.configPath), paths.home, paths.data, paths.cache, paths.state, paths.openchamber, paths.workspace]) {
     const metadata = await lstat(directory);
     if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw new Error('State directory must not be replaced by a symlink');
   }
-  const files = await verifyProfileReferences(settings);
+  const { configurationCurrent, files } = await verifyProfilePair(actualConfig, settings);
   return { configurationVerified: true, configurationCurrent, nativeEngineering: 'unavailable', corpus: settings.knowledge ? 'not_probed' : 'not_configured', modelCallsEnabled: settings.sourceCodeDisclosureAccepted === true && Boolean(settings.provider || settings.model), files, paths, settings };
 }
 

@@ -51,8 +51,8 @@ const trace = join(results, 'inventory.jsonl');
 const manifestSource = await readFile(join(workspace, 'scripts/application-manifest.mjs'), 'utf8');
 // Identical measurement instrumentation in both variants; full algorithm intact.
 const instrumented = "import { appendFileSync } from 'node:fs';\n" + manifestSource
-  .replace('export async function verifyManifest(root) {', `export async function verifyManifest(root) { appendFileSync(${JSON.stringify(trace)}, JSON.stringify({event:'start',root,at:Date.now()})+'\\n');`)
-  .replace("  if (JSON.stringify(manifest.files) !== JSON.stringify(actual)) throw new Error('Package inventory mismatch');", `  if (JSON.stringify(manifest.files) !== JSON.stringify(actual)) throw new Error('Package inventory mismatch'); appendFileSync(${JSON.stringify(trace)}, JSON.stringify({event:'complete',root,at:Date.now()})+'\\n');`);
+  .replace('export async function verifyManifest(root, options = {}) {', `export async function verifyManifest(root, options = {}) { appendFileSync(${JSON.stringify(trace)}, JSON.stringify({event:'start',root,at:Date.now()})+'\\n');`)
+  .replace("  if (JSON.stringify(expected) !== JSON.stringify(actual)) throw new Error('Package inventory mismatch');", `  if (JSON.stringify(expected) !== JSON.stringify(actual)) throw new Error('Package inventory mismatch'); appendFileSync(${JSON.stringify(trace)}, JSON.stringify({event:'complete',root,at:Date.now()})+'\\n');`);
 await writeFile(join(current, 'scripts/application-manifest.mjs'), instrumented);
 const report = {
   synthetic: true, sourceCheckpoint: (await run('git', ['rev-parse', 'HEAD'], { cwd: workspace })).stdout.trim(),

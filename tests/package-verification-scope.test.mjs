@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { createManifest } from '../scripts/application-manifest.mjs';
+import { LEGACY_KNOWLEDGE } from '../src/knowledge-command.mjs';
 
 async function fixture(t) {
   const base = await mkdtemp(join(tmpdir(), 'tc-inventory-scope-'));
@@ -13,7 +14,7 @@ async function fixture(t) {
   await cp(resolve('src/package-verification-scope.mjs'), join(base, 'src/package-verification-scope.mjs'));
   // Count actual full verifier calls, without substituting the inventory algorithm.
   const source = await readFile(resolve('scripts/application-manifest.mjs'), 'utf8');
-  await writeFile(join(base, 'scripts/application-manifest.mjs'), source.replace('export async function verifyManifest(root) {', 'export let calls = 0; export async function verifyManifest(root) { calls++;'));
+  await writeFile(join(base, 'scripts/application-manifest.mjs'), source.replace('export async function verifyManifest(root, options = {}) {', 'export let calls = 0; export async function verifyManifest(root, options = {}) { calls++;'));
   const scope = await import(pathToFileURL(join(base, 'src/package-verification-scope.mjs')));
   const counter = await import(pathToFileURL(join(base, 'scripts/application-manifest.mjs')));
   const packages = [];
@@ -38,6 +39,24 @@ test('parallel and nested calls verify each full package once per operation', as
   assert.equal(counter.calls, 4);
   await Promise.all([operation(() => verify(packages[0])), operation(() => verify(packages[0]))]);
   assert.equal(counter.calls, 6, 'independent concurrent operations do not share');
+});
+
+test('a retained package with an absent launcher never satisfies strict verification', async t => {
+  const { withPackageVerificationScope: operation, verifyOperationManifest: verify, counter, packages } = await fixture(t);
+  const [oldRoot] = packages;
+  const launcher = join(oldRoot, LEGACY_KNOWLEDGE);
+  await mkdir(join(launcher, '..'), { recursive: true });
+  await writeFile(launcher, 'legacy launcher');
+  await rm(join(oldRoot, 'application-manifest.json'));
+  const manifest = await createManifest(oldRoot, { version: '0.2.0-beta.13', architecture: 'x64' });
+  await rm(launcher);
+  await operation(async () => {
+    assert.deepEqual(await verify(oldRoot, { allowMissing: [LEGACY_KNOWLEDGE] }), manifest);
+    assert.deepEqual(await verify(oldRoot, { allowMissing: [LEGACY_KNOWLEDGE] }), manifest);
+    await assert.rejects(verify(oldRoot), /inventory mismatch/);
+    await assert.rejects(verify(oldRoot, { allowMissing: ['another.exe'] }), /inventory mismatch/);
+    assert.equal(counter.calls, 3);
+  });
 });
 
 test('fresh operations, later broker calls and inherited callbacks detect tampering', async t => {

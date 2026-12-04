@@ -4,6 +4,19 @@ import { isAbsolute, join } from 'node:path';
 import { createReadStream } from 'node:fs';
 
 const manifestName = 'application-manifest.json';
+function validPathSegment(name) {
+  return name !== '' && name !== '.' && name !== '..' && !/[\\:<>"|?*\x00-\x1f]/.test(name)
+    && !/[. ]$/.test(name) && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name);
+}
+
+export function validateAllowMissing({ allowMissing = [] } = {}) {
+  if (!Array.isArray(allowMissing)) throw new Error('Invalid allowMissing package paths');
+  const paths = Array.from(allowMissing);
+  if (!paths.every(path => typeof path === 'string' && path.split('/').every(validPathSegment)))
+    throw new Error('Invalid allowMissing package paths');
+  return paths;
+}
+
 async function digest(path) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(path)) hash.update(chunk);
@@ -32,7 +45,7 @@ async function inventory(root) {
   async function walk(dir, prefix = '') {
     for (const name of (await readdir(dir)).sort()) {
       const relative = prefix ? `${prefix}/${name}` : name;
-      if (name === '.' || name === '..' || /[\\:<>"|?*\x00-\x1f]/.test(name) || /[. ]$/.test(name) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) throw new Error('Invalid package path');
+      if (!validPathSegment(name)) throw new Error('Invalid package path');
       const folded = relative.toLowerCase();
       if (names.has(folded)) throw new Error('Ambiguous package path');
       names.add(folded);
@@ -52,7 +65,7 @@ async function inventory(root) {
   try { await walk(root); }
   finally { await Promise.all(pending); }
   if (failed) throw failed;
-  return files;
+  return { files, names };
 }
 function validateMetadata(m) {
   if (!m || m.schemaVersion !== 1 || typeof m.version !== 'string' || !/^[0-9A-Za-z][0-9A-Za-z.+-]*$/.test(m.version)
@@ -62,19 +75,31 @@ function validateMetadata(m) {
 export async function createManifest(root, { version, architecture }) {
   if (!isAbsolute(root)) throw new Error('Package directory must be absolute');
   // Never silently replace a previously issued manifest.
-  const manifest = { schemaVersion: 1, version, platform: 'win32', architecture, files: await inventory(root) };
+  const { files } = await inventory(root);
+  const manifest = { schemaVersion: 1, version, platform: 'win32', architecture, files };
   validateMetadata(manifest);
   await writeFile(join(root, manifestName), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });
   return manifest;
 }
-export async function verifyManifest(root) {
+export async function verifyManifest(root, options = {}) {
   if (!isAbsolute(root)) throw new Error('Package directory must be absolute');
+  const optional = new Set(validateAllowMissing(options));
   const path = join(root, manifestName);
   const stat = await lstat(path);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 32 * 1024 * 1024) throw new Error('Invalid manifest file');
   const manifest = JSON.parse(await readFile(path, 'utf8'));
   validateMetadata(manifest);
-  const actual = await inventory(root);
-  if (JSON.stringify(manifest.files) !== JSON.stringify(actual)) throw new Error('Package inventory mismatch');
+  const { files: actual, names: actualPaths } = await inventory(root);
+  // The walk tracks directories too, so a directory at a file's path is
+  // still an inventory mismatch. Keep the original inventory for callers.
+  const expected = optional.size ? manifest.files.filter(entry => {
+    if (!optional.has(entry?.path) || actualPaths.has(entry.path.toLowerCase())) return true;
+    if (Object.keys(entry).join(',') !== 'path,size,sha256' || !Number.isSafeInteger(entry.size)
+        || entry.size < 0 || typeof entry.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(entry.sha256))
+      throw new Error('Package inventory mismatch');
+    optional.delete(entry.path);
+    return false;
+  }) : manifest.files;
+  if (JSON.stringify(expected) !== JSON.stringify(actual)) throw new Error('Package inventory mismatch');
   return manifest;
 }
