@@ -22,6 +22,8 @@ const releases = [
   '201a9f0ccbbbc099ef5edc6a3675168c2f70536b',
   '95b2eab9b9d560e3a6752da4998a9d144f51165e',
   '60b3f037ed98c4631234de5f3a23e632c186aea0',
+  '41a5a79e80f33baadb6afd383f43fd087c795834',
+  '2ac20981aaa9d16d2bf7b184dcc063c2b026e46b',
 ];
 
 const imports = `
@@ -75,7 +77,7 @@ async function packaged(application, version, entries, revision) {
   await createManifest(application, { version, architecture: process.arch });
 }
 
-test(`Beta 6–14 profiles and project workspaces round-trip through ${currentVersion}`, {
+test('Beta 6–16 profiles and project workspaces round-trip through the current policy', {
   skip: process.platform !== 'win32', timeout: 360000,
 }, async t => {
   const parent = await mkdtemp(join(tmpdir(),'tc-knowledge-rollback-'));
@@ -89,8 +91,10 @@ test(`Beta 6–14 profiles and project workspaces round-trip through ${currentVe
       await t.test('Beta ' + beta, async () => {
         const installation = join(parent,'beta' + beta);
         const oldVersion = '0.2.0-beta.' + beta;
+        const candidateVersion = oldVersion === currentVersion ? currentVersion + '+timeout-test' : currentVersion;
+        const oldEntry = beta >= 15 ? EMBEDDED_PYTHON : LEGACY_KNOWLEDGE;
         const old = join(installation,'versions',oldVersion,'application');
-        const current = join(installation,'versions',currentVersion,'application');
+        const current = join(installation,'versions',candidateVersion,'application');
         const state = join(installation,'profile');
         const solution = join(installation,'Synthetic.sln');
         const project = join(installation,'Synthetic.plcproj');
@@ -106,16 +110,24 @@ test(`Beta 6–14 profiles and project workspaces round-trip through ${currentVe
         try {
           for (const path of [solution, project, owningProject]) await write(path, 'synthetic');
           await write(join(installation,'.assistant-install-root'), 'TwinCatAssistant installation v1');
-          await packaged(old, oldVersion, [LEGACY_KNOWLEDGE, EMBEDDED_PYTHON, KNOWLEDGE_MODULE], revision);
-          await packaged(current, currentVersion, [EMBEDDED_PYTHON, KNOWLEDGE_MODULE]);
+          await packaged(old, oldVersion, [...new Set([oldEntry, EMBEDDED_PYTHON, KNOWLEDGE_MODULE])], revision);
+          await packaged(current, candidateVersion, [EMBEDDED_PYTHON, KNOWLEDGE_MODULE]);
           await select(oldVersion, null);
           await run(old, `const { initializeState } = await source('state'); await initializeState(state,{}); console.log('{}');`);
           const before = await run(old, prepare, solution, project);
           const history = join(before.workspace,'synthetic-history.txt');
           await write(history, 'preserved');
 
-          await select(currentVersion, oldVersion);
+          const assertTimeouts = async (catalog, execution) => {
+            for (const dir of [join(state, 'config'), before.workspace]) {
+              const { mcp } = JSON.parse(await readFile(join(dir, 'opencode.json'), 'utf8'));
+              assert.deepEqual(mcp.servers.knowledge.timeout, { startup: 600000, catalog, execution });
+            }
+          };
+          await assertTimeouts(15000, 30000);
+          await select(candidateVersion, oldVersion);
           assert.equal((await run(current, prepare, solution, project, owningProject)).workspace, before.workspace);
+          await assertTimeouts(60000, 90000);
           assert.deepEqual(await run(current, inspect), {
             configurationCurrent: true, executable: join(current,EMBEDDED_PYTHON),
           });
@@ -134,9 +146,10 @@ test(`Beta 6–14 profiles and project workspaces round-trip through ${currentVe
             await holdPolicyRollback({ state, target: args[0], installation: args[1] }, () => console.log('{}'));
           `, old, installation);
 
-          await select(oldVersion, currentVersion);
+          await select(oldVersion, candidateVersion);
+          await assertTimeouts(15000, 30000);
           assert.deepEqual(await run(old, inspect), {
-            configurationCurrent: true, executable: join(old,LEGACY_KNOWLEDGE),
+            configurationCurrent: true, executable: join(old,oldEntry),
           });
           if (offline) {
             assert.equal(await readFile(offline.engineering, 'utf8'), offline.policy);
@@ -151,8 +164,9 @@ test(`Beta 6–14 profiles and project workspaces round-trip through ${currentVe
           const oldProjectArgs = beta >= 13 ? [solution, project, owningProject] : [solution, project];
           assert.equal((await run(old, prepare, ...oldProjectArgs)).workspace, before.workspace);
 
-          await select(currentVersion, oldVersion);
+          await select(candidateVersion, oldVersion);
           assert.equal((await run(current, prepare, solution, project, owningProject)).workspace, before.workspace);
+          await assertTimeouts(60000, 90000);
           assert.deepEqual(await run(current, inspect), {
             configurationCurrent: true, executable: join(current,EMBEDDED_PYTHON),
           });

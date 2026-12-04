@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { Server } from '@modelcontextprotocol/server';
 import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/stdio';
-import { READ_TOOLS, validateSettings } from './config.mjs';
+import { KNOWLEDGE_TIMEOUTS, READ_TOOLS, validateSettings } from './config.mjs';
 import { atomicJson } from './profile-update.mjs';
 import { knowledgeDirectory } from './knowledge-paths.mjs';
 import { knowledgeServerCommand } from './knowledge-command.mjs';
@@ -56,7 +56,7 @@ export async function startKnowledgeBroker({ root, knowledge, env, cwd, backendC
   const token = randomBytes(32).toString('hex'), id = randomBytes(16).toString('hex');
   const endpoint = process.platform === 'win32' ? '\\\\.\\pipe\\tc-knowledge-' + id : join(tmpdir(), 'tc-knowledge-' + id + '.sock');
   const sockets = new Set(), handles = new Set();
-  let backend, transport, revision, closing = false, queue = Promise.resolve(), queued = 0;
+  let backend, transport, revision, catalog, closing = false, queue = Promise.resolve(), queued = 0;
   const statistics = { starts: 0, calls: 0 };
   async function currentRevision() {
     const config = knowledge.config ? await boundedFile(knowledge.config) : '';
@@ -66,49 +66,59 @@ export async function startKnowledgeBroker({ root, knowledge, env, cwd, backendC
   }
   async function closeBackend() {
     const previous = backend, previousTransport = transport;
-    backend = transport = null; revision = null;
+    backend = transport = revision = catalog = null;
     await previous?.close().catch(() => {});
     await previousTransport?.close().catch(() => {});
   }
-  function withBackend(action) {
+  function withBackend(action, signal) {
     if (closing || queued >= 128) return Promise.reject(new Error('Knowledge unavailable or busy'));
     queued++;
     const work = queue.then(async () => {
       if (closing) throw new Error('Knowledge broker stopped');
+      signal?.throwIfAborted();
       const selected = await currentRevision();
       if (!backend || selected !== revision) {
         await closeBackend();
+        if (closing) throw new Error('Knowledge broker stopped');
         const command = backendCommand ?? knowledgeServerCommand(knowledge);
         transport = new KnowledgeTransport({ command: command[0], args: command.slice(1), env, cwd, stderr: 'ignore', maxBufferSize: 2097152 });
         const client = new Client({ name: 'twincat-assistant-shared-knowledge', version: '0.1.9' }, {
           capabilities: {}, listMaxPages: 4, versionNegotiation: { mode: { pin: '2026-07-28' } },
         });
         backend = client;
-        client.onclose = () => { if (backend === client) backend = null; };
+        client.onclose = () => { if (backend === client) backend = catalog = null; };
         statistics.starts++;
         try { await client.connect(transport, { timeout: knowledge.startupTimeout ?? 600000 }); revision = selected; }
         catch (error) { await closeBackend(); throw error; }
       }
+      signal?.throwIfAborted();
       return await action(backend);
     });
     queue = work.catch(() => {});
     return work.finally(() => queued--);
   }
+  async function listReviewedTools(client, signal) {
+    if (catalog) return catalog;
+    // Retry an unvalidated catalog against the backend, bypassing the SDK cache.
+    const result = await client.listTools({}, { timeout: KNOWLEDGE_TIMEOUTS.catalog, signal, cacheMode: 'refresh' });
+    const selected = result.tools.filter(tool => tools.has(tool.name));
+    if (new Set(selected.map(tool => tool.name)).size !== tools.size || selected.length !== tools.size)
+      throw new Error('Unexpected Knowledge tool catalog');
+    const validated = { tools: selected };
+    if (backend === client) catalog = validated;
+    return validated;
+  }
   function createFrontend() {
     const server = new Server({ name: 'twincat-assistant-knowledge', version: '0.1.9' }, { capabilities: { tools: {} } });
-    server.setRequestHandler('tools/list', () => withBackend(async client => {
-      const catalog = await client.listTools({}, { timeout: 15000 });
-      const selected = catalog.tools.filter(tool => tools.has(tool.name));
-      if (new Set(selected.map(tool => tool.name)).size !== tools.size || selected.length !== tools.size)
-        throw new Error('Unexpected Knowledge tool catalog');
-      return { tools: selected };
-    }));
+    server.setRequestHandler('tools/list', (_request, ctx) =>
+      withBackend(client => listReviewedTools(client, ctx.mcpReq.signal), ctx.mcpReq.signal));
     server.setRequestHandler('tools/call', (request, ctx) => {
       const params = request.params;
       if (!tools.has(params.name)) throw new Error('Knowledge tool not allowed');
       statistics.calls++;
+      const { signal } = ctx.mcpReq;
       return withBackend(async client => knowledgeResultForModel(await client.callTool(
-        { name: params.name, arguments: params.arguments ?? {} }, { timeout: 30000, signal: ctx.mcpReq.signal })));
+        { name: params.name, arguments: params.arguments ?? {} }, { timeout: KNOWLEDGE_TIMEOUTS.execution, signal })), signal);
     });
     return server;
   }
@@ -145,10 +155,9 @@ export async function startKnowledgeBroker({ root, knowledge, env, cwd, backendC
     await boundedFile(knowledge.bridge, true); // refuse redirected or oversized stale descriptors
     await atomicJson(knowledge.bridge, { version: 1, endpoint, token });
   } catch (error) { listener.close(); throw error; }
-  // Load the corpus right away. The first catalog request from a chat would
-  // otherwise start a full index load and outlast that request's timeout.
-  // A missing or not yet configured corpus fails here quietly; requests retry.
-  void withBackend(async () => {}).catch(() => {});
+  // Load the corpus and validate its catalog before the first chat when possible.
+  // Startup and catalog failures are quiet here so later requests can retry.
+  void withBackend(listReviewedTools).catch(() => {});
   return { statistics, async close() {
     if (closing) return; closing = true;
     for (const socket of sockets) socket.destroy();

@@ -22,6 +22,12 @@ const fixtureKnowledge = { executable: join(fixtureBase, 'knowledge.exe') };
 const fixtureEngineering = { entrypoint: join(fixtureBase, 'engineering.mjs'), config: join(fixtureBase, 'engineering.json') };
 const fixtureRuntime = { node: 'legacy-node', knowledgeClient: 'legacy-client' };
 
+function beta16Timeouts(config) {
+  const previous = structuredClone(config);
+  Object.assign(previous.mcp.servers.knowledge.timeout, { catalog: 15000, execution: 30000 });
+  return previous;
+}
+
 function policyHash(config) {
   const normalize = (_, value) => typeof value === 'string' && value.startsWith(fixtureBase)
     ? value.replace(fixtureBase, '<FIXTURES>').replaceAll('\\', '/') : value;
@@ -84,7 +90,7 @@ test('only the exact earlier profile configuration is accepted; other changes st
   } finally { await rm(parent, { recursive: true, force: true }); }
 });
 
-test('managed Beta 6–13 global policies migrate in place with the same settings', async t => {
+test('managed Beta 6–16 global policies migrate in place with the same settings', async t => {
   const capturedBeta13 = previousOpenCodeConfigs({ knowledge: fixtureKnowledge, engineering: fixtureEngineering }, fixtureRuntime)
     .find(config => config.agents[ANALYSIS_PROFILE].system === BETA13_ANALYSIS_PROMPTS.profile[3]);
   assert.equal(policyHash(capturedBeta13), 'ba3738356f2275434c4fed0f5225f261ba1d4fdc45477dd2e36871da064fb310');
@@ -92,7 +98,7 @@ test('managed Beta 6–13 global policies migrate in place with the same setting
   const parent = await mkdtemp(join(tmpdir(), 'tc-global-migration-'));
   try {
     const scoped = {
-      knowledge: { executable: join(parent, 'knowledge.exe') },
+      knowledge: { executable: join(parent, 'knowledge.exe'), startupTimeout: 600000 },
       engineering: { entrypoint: join(parent, 'engineering.mjs'), config: join(parent, 'engineering.json') },
     };
     await writeFile(scoped.knowledge.executable, '');
@@ -101,12 +107,14 @@ test('managed Beta 6–13 global policies migrate in place with the same setting
       readOnly: true, engineering: { enabled: true, backend: 'configuredProjectFiles' },
     }));
     const [, beta6, beta9, beta10, beta11, beta12, beta13] = previousOpenCodeConfigs(scoped);
-    for (const [release, previous] of Object.entries({ beta6, 'Beta 7–9': beta9, beta10, beta11, beta12, beta13 })) {
+    const beta16 = beta16Timeouts(createOpenCodeConfig(scoped));
+    for (const [release, previous] of Object.entries({ beta6, 'Beta 7–9': beta9, beta10, beta11, beta12, beta13, 'Beta 14–16': beta16 })) {
       await t.test(release, async () => {
-        const root = join(parent, release);
+        const root = join(parent, release, 'operator-state');
         const paths = await initializeState(root, scoped);
         await writeFile(paths.configPath, json(previous));
         const before = await readFile(paths.settingsPath);
+        assert.deepEqual(previous.mcp.servers.knowledge.timeout, { startup: 600000, catalog: 15000, execution: 30000 });
         assert.equal((await inspectState(root)).configurationCurrent, false);
         assert.equal(await upgradeProfileConfiguration(root), true);
         assert.deepEqual(JSON.parse(await readFile(paths.configPath)), createOpenCodeConfig(scoped));
@@ -131,7 +139,7 @@ async function project() {
   return { root, request, first, plcproj };
 }
 
-test('an exact earlier project configuration is upgraded in place, preserving identity and project files', async () => {
+test('earlier project configurations including Beta 16 upgrade in place, preserving identity and project files', async () => {
   const f = await project();
   try {
     const config = join(f.first.workspace, 'opencode.json');
@@ -155,13 +163,14 @@ test('an exact earlier project configuration is upgraded in place, preserving id
     await prepareNativeProject(f.request);
     assert.equal((await stat(config)).mtimeMs, written);
 
-    // Interrupted upgrade: journal written, configuration still the earlier one.
+    // Interrupted Beta 16 upgrade: journal written, configuration still the earlier one.
     const settingsValue = JSON.parse(receipt).settings;
-    await writeFile(config, json(legacy));
+    await writeFile(config, json(beta16Timeouts(current)));
     await writeFile(join(f.first.workspace, '.configuration.json'), JSON.stringify({ version: 1,
       solution: JSON.parse(receipt).solution, project: JSON.parse(receipt).project, before: settingsValue, after: settingsValue }));
     await prepareNativeProject(f.request);
     assert.deepEqual(JSON.parse(await readFile(config, 'utf8')), current);
+    assert.deepEqual(current.mcp.servers.knowledge.timeout, { startup: 600000, catalog: 60000, execution: 90000 });
     await assert.rejects(readFile(join(f.first.workspace, '.configuration.json')), { code: 'ENOENT' });
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });

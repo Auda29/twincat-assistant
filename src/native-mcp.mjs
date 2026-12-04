@@ -3,7 +3,7 @@ import { lstat, mkdir, open, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readJsonFile, inspectState } from './state.mjs';
-import { createOpenCodeConfig, previousPolicyConfig, validateSettings } from './config.mjs';
+import { createOpenCodeConfig, previousBeta16OpenCodeConfig, previousPolicyConfig, validateSettings } from './config.mjs';
 import { ANALYSIS_PROFILE, previousAnalysisPrompts, analysisSystemPrompt } from './agent-prompts.mjs';
 import { BETA12_ANALYSIS_PROMPTS } from './analysis-prompts-beta12.mjs';
 import { BETA13_ANALYSIS_PROMPTS } from './analysis-prompts-beta13.mjs';
@@ -109,15 +109,23 @@ export function savedEngineeringConfig({ project, twincatProject }) {
   };
 }
 
+function projectConfiguration({ mcp, agents }) {
+  // Provider and default model belong to the protected global profile.
+  const agent = { ...agents[ANALYSIS_PROFILE], system: analysisSystemPrompt({ knowledge: true, engineering: true, project: true }) };
+  return { mcp, agents: { [ANALYSIS_PROFILE]: agent } };
+}
+
 export function previousProjectPolicies(settings, runtime) {
   const index = Number(Boolean(settings.knowledge));
   const typedPrompts = [...new Set([C2_ANALYSIS_PROMPTS.project[index], BETA12_ANALYSIS_PROMPTS.project[index]])];
-  return [
+  const historical = [
     ...previousAnalysisPrompts({ knowledge: Boolean(settings.knowledge), engineering: true, project: true }, { includeBeta12: false })
       .map(system => previousPolicyConfig(settings, runtime, system)),
     ...typedPrompts.map(system => previousPolicyConfig(settings, runtime, system, { typedKnowledge: true })),
     previousPolicyConfig(settings, runtime, BETA13_ANALYSIS_PROMPTS.project[index], { beta13: true }),
   ].map(({ mcp, agents }) => ({ mcp, agents }));
+  if (settings.knowledge) historical.push(projectConfiguration(previousBeta16OpenCodeConfig(settings, runtime)));
+  return historical;
 }
 
 async function prepareNativeProjectOperation(input) {
@@ -149,12 +157,7 @@ async function prepareNativeProjectOperation(input) {
       return { knowledge: selected.knowledge,
         engineering: { entrypoint: selected.engineering.entrypoint, config: engineeringConfig } };
     };
-    const configuration = (selected, runtime) => {
-      const config = createOpenCodeConfig(configSettings(selected), runtime);
-      // Provider/default model belong to the protected global profile.
-      const agent = { ...config.agents[ANALYSIS_PROFILE], system: analysisSystemPrompt({ knowledge: true, engineering: true, project: true }) };
-      return { mcp: config.mcp, agents: { [ANALYSIS_PROFILE]: agent } };
-    };
+    const configuration = (selected, runtime) => projectConfiguration(createOpenCodeConfig(configSettings(selected), runtime));
     // Match the complete earlier tool policy for the exact recorded settings.
     const previous = async (selected, actual) => {
       const known = currentPackageSettings(selected) ? previousProjectPolicies(configSettings(selected), {}) : [];

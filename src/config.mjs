@@ -75,6 +75,8 @@ const LEGACY_READ_TOOLS = Object.freeze([
 ]);
 const BETA13_READ_TOOLS = Object.freeze([...LEGACY_READ_TOOLS, ...STATIC_TOPOLOGY_TOOLS]);
 export const READ_TOOLS = Object.freeze([...BETA13_READ_TOOLS, ...STATIC_REFERENCE_TOOLS]);
+export const KNOWLEDGE_TIMEOUTS = Object.freeze({ catalog: 60000, execution: 90000 });
+const LEGACY_KNOWLEDGE_TIMEOUTS = { catalog: 15000, execution: 30000 };
 
 function createBaseOpenCodeConfig(settings, runtime, era) {
   const node = runtime.node ?? process.execPath;
@@ -91,7 +93,8 @@ function createBaseOpenCodeConfig(settings, runtime, era) {
       command: settings.knowledge.bridge
         ? [node, knowledgeClient, settings.knowledge.bridge]
         : backendCommand,
-      timeout: { startup: settings.knowledge.startupTimeout ?? 15000, catalog: 15000, execution: 30000 },
+      timeout: { startup: settings.knowledge.startupTimeout ?? 15000,
+        ...(era ? LEGACY_KNOWLEDGE_TIMEOUTS : KNOWLEDGE_TIMEOUTS) },
     };
   }
   if (settings.engineering) {
@@ -142,10 +145,18 @@ const editorDescription = 'Native-approved ST source edits, object creation and 
 const debugDescription = 'Approved live PLC reads and local PLC builds';
 
 export function createOpenCodeConfig(settings = {}, runtime = {}) {
+  return createModernProfileConfig(settings, runtime);
+}
+
+export function previousBeta16OpenCodeConfig(settings, runtime) {
+  return createModernProfileConfig(settings, runtime, 'beta16');
+}
+
+function createModernProfileConfig(settings, runtime, era) {
   return createNativeProfileConfig(settings, runtime, [
     [EDITOR_PROFILE, editorDescription, DEVELOPMENT_EDITOR_ACTIONS, editorSystemPrompt],
     [DEBUG_PROFILE, debugDescription, DEBUG_ACTIONS, debugSystemPrompt],
-  ], [...ANALYSIS_ACTIONS, ...DEVELOPMENT_EDITOR_ACTIONS, ...DEBUG_ACTIONS]);
+  ], [...ANALYSIS_ACTIONS, ...DEVELOPMENT_EDITOR_ACTIONS, ...DEBUG_ACTIONS], era);
 }
 
 function createNativeProfileConfig(settings, runtime, nativeAgents, nativeActions, era) {
@@ -213,5 +224,6 @@ export function previousOpenCodeConfigs(settings = {}, runtime = {}) {
   ], [...ANALYSIS_ACTIONS, ...DEVELOPMENT_EDITOR_ACTIONS, ...DEBUG_ACTIONS], 'beta13');
   const earlierPrompts = previousAnalysisPrompts(scope, { includeBeta12: false });
   return [c3, beta6, beta9, beta10, beta11, beta12, beta13, ...earlierPrompts.map(system => previousPolicyConfig(settings, runtime, system)),
+    ...(scope.knowledge ? [previousBeta16OpenCodeConfig(settings, runtime)] : []),
     previousPolicyConfig(settings, runtime, c2, { typedKnowledge: true })];
 }

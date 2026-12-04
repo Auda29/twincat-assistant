@@ -23,8 +23,20 @@ test('structured Knowledge results expose complete IDs, article bodies and sourc
   assert.throws(() => knowledgeResultForModel({structuredContent:{text:'x'.repeat(1048576)}}), /limit/);
 });
 
-test('concurrent native contexts share one Knowledge backend, retain it after disconnect and reload an activated revision once', {timeout:30000}, async () => {
+test('concurrent native contexts share a Knowledge backend and catalog, then refresh both after activation', {timeout:30000}, async t => {
   const root = await mkdtemp(join(tmpdir(), 'tc-knowledge-shared-'));
+  const { listTools, callTool } = Client.prototype;
+  const catalogTimeouts = [];
+  const slowBackendCall = Promise.withResolvers();
+  t.mock.method(Client.prototype, 'listTools', function (params, options) {
+    if (this.getServerVersion()?.name === 'synthetic-knowledge') catalogTimeouts.push(options.timeout);
+    return listTools.call(this, params, options);
+  });
+  t.mock.method(Client.prototype, 'callTool', function (params, options) {
+    if (this.getServerVersion()?.name === 'synthetic-knowledge' && params.arguments?.query === 'slow')
+      slowBackendCall.resolve(options);
+    return callTool.call(this, params, options);
+  });
   let broker;
   try {
     const base = join(root, 'knowledge'); await mkdir(base); await mkdir(join(base, 'state'));
@@ -37,6 +49,7 @@ test('concurrent native contexts share one Knowledge backend, retain it after di
     const search = query => probeServer('knowledge',server,{name:'tc_search',arguments:{query}}, {cwd:root,env:process.env});
     const results = await Promise.all(['first','second','third'].map(search));
     assert.equal(broker.statistics.starts,1);
+    assert.deepEqual(catalogTimeouts, [60000]);
     for (let i=0;i<results.length;i++) {
       const text = results[i].result.content.at(-1).text;
       assert.equal(JSON.parse(text).data.items[0].topic_id,'fixture-topic-1');
@@ -55,15 +68,21 @@ test('concurrent native contexts share one Knowledge backend, retain it after di
       await cancelled.connect(cancelledTransport);
       const abort = new AbortController();
       const slow = cancelled.callTool({name:'tc_search',arguments:{query:'slow'}},{signal:abort.signal});
-      const timer = setTimeout(()=>abort.abort(),100);
-      try { await assert.rejects(slow); } finally { clearTimeout(timer); }
+      const rejected = assert.rejects(slow);
+      const options = await slowBackendCall.promise;
+      assert.equal(options.timeout, 90000);
+      assert.equal(options.signal.aborted, false);
+      abort.abort();
+      await rejected;
       assert.match(JSON.stringify((await search('after-cancel')).result),/after-cancel/);
+      assert.equal(options.signal.aborted, true);
       assert.equal(broker.statistics.starts,1,'one cancelled frontend must not restart the shared backend');
       await assert.rejects(cancelled.callTool({name:'unreviewed_write',arguments:{}}));
     } finally {await cancelled.close();await cancelledTransport.close();}
     await writeFile(join(base,'state','active.json'),JSON.stringify({active:{manifest_sha256:'new-revision'}}));
     await Promise.all([search('new-a'),search('new-b')]);
     assert.equal(broker.statistics.starts,2,'only one replacement backend after activation');
+    assert.deepEqual(catalogTimeouts, [60000, 60000], 'a revision change invalidates the validated catalog');
     assert.equal((await readFile(starts,'utf8')).trim().split('\n').length,2);
     const descriptor = await readBrokerDescriptor(bridge);
     const unauthorized = connect(descriptor.endpoint); unauthorized.on('error',()=>{});
@@ -74,8 +93,15 @@ test('concurrent native contexts share one Knowledge backend, retain it after di
   } finally { await broker?.close(); await rm(root,{recursive:true,force:true}); }
 });
 
-test('the broker loads a configured corpus at start before any chat asks for its catalog', {timeout:30000}, async () => {
+test('the broker loads a configured corpus and catalogs it before the first chat', {timeout:30000}, async t => {
   const root = await mkdtemp(join(tmpdir(), 'tc-knowledge-warm-'));
+  const { listTools } = Client.prototype;
+  const prewarm = Promise.withResolvers();
+  t.mock.method(Client.prototype, 'listTools', function (params, options) {
+    const result = listTools.call(this, params, options);
+    if (this.getServerVersion()?.name === 'synthetic-knowledge') prewarm.resolve(result);
+    return result;
+  });
   let broker;
   try {
     const base = join(root, 'knowledge'); await mkdir(base); await mkdir(join(base, 'state'));
@@ -83,8 +109,8 @@ test('the broker loads a configured corpus at start before any chat asks for its
     await writeFile(config, '[paths]\n');
     const knowledge = { executable:process.execPath, config, bridge, startupTimeout:15000 };
     broker = await startKnowledgeBroker({root, knowledge, cwd:root, env:{...process.env,TC_TEST_KNOWLEDGE_STARTS:starts}, backendCommand:[process.execPath, resolve('tests/fixtures/knowledge-server.mjs')]});
-    const deadline = Date.now() + 10000;
-    while (Date.now() < deadline && (await readFile(starts,'utf8').catch(() => '')).trim() === '') await new Promise(done => setTimeout(done, 50));
+    const catalog = await prewarm.promise;
+    assert.ok(catalog.tools.some(tool => tool.name === 'tc_find_symbols'));
     assert.equal(broker.statistics.starts,1,'the backend starts without a client request');
     const server = createOpenCodeConfig({knowledge}).mcp.servers.knowledge;
     await probeServer('knowledge',server,{name:'tc_search',arguments:{query:'after-warm'}}, {cwd:root,env:process.env});
@@ -106,7 +132,7 @@ test('a broker without a configured corpus starts quietly and loads nothing', {t
 });
 
 
-test('broker refuses a backend catalog missing a reviewed typed tool', {timeout:30000}, async () => {
+test('broker refuses incomplete catalogs and retries after a quiet prewarm failure', {timeout:30000}, async () => {
   const root = await mkdtemp(join(tmpdir(), 'tc-knowledge-incomplete-'));
   let broker;
   try {
@@ -115,10 +141,14 @@ test('broker refuses a backend catalog missing a reviewed typed tool', {timeout:
     await writeFile(config, '[paths]\n');
     const knowledge = { executable: process.execPath, config, bridge, startupTimeout: 15000 };
     broker = await startKnowledgeBroker({ root, knowledge, cwd: root,
-      env: { ...process.env, TC_TEST_OMIT_TOOL: 'tc_get_symbol' },
+      env: { ...process.env, TC_TEST_INCOMPLETE_CATALOGS: '2' },
       backendCommand: [process.execPath, resolve('tests/fixtures/knowledge-server.mjs')] });
     const server = createOpenCodeConfig({ knowledge }).mcp.servers.knowledge;
     await assert.rejects(probeServer('knowledge', server, { name: 'tc_search', arguments: { query: 'test' } },
       { cwd: root, env: process.env }), /Read-only MCP probe failed/);
+    const retry = await probeServer('knowledge', server, { name: 'tc_search', arguments: { query: 'retry' } },
+      { cwd: root, env: process.env });
+    assert.ok(retry.toolNames.includes('tc_get_symbol'));
+    assert.equal(broker.statistics.starts, 1, 'an incomplete catalog is retried on the connected backend');
   } finally { await broker?.close(); await rm(root, { recursive: true, force: true }); }
 });

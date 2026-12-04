@@ -5,7 +5,13 @@ if (process.env.TC_TEST_KNOWLEDGE_STARTS) await appendFile(process.env.TC_TEST_K
 await new Promise(resolve => setTimeout(resolve, 150));
 serveStdio(() => {
   const server = new Server({ name: 'synthetic-knowledge', version: '1.0.0' }, { capabilities: { tools: {} } });
-  server.setRequestHandler('tools/list', async () => ({ tools: ['tc_browse_topics', 'tc_get_corpus_status', 'tc_get_topic', 'tc_search', 'tc_find_symbols', 'tc_get_symbol', 'tc_find_libraries', 'tc_get_library', 'tc_lookup_error', 'unreviewed_write'].filter(name => name !== process.env.TC_TEST_OMIT_TOOL).map(name => ({ name, description: name, inputSchema: { type: 'object', properties: {}, additionalProperties: true } })) }));
+  let catalogs = 0;
+  server.setRequestHandler('tools/list', async () => {
+    const omitted = ++catalogs <= Number(process.env.TC_TEST_INCOMPLETE_CATALOGS) ? 'tc_get_symbol' : undefined;
+    return { tools: ['tc_browse_topics', 'tc_get_corpus_status', 'tc_get_topic', 'tc_search', 'tc_find_symbols',
+      'tc_get_symbol', 'tc_find_libraries', 'tc_get_library', 'tc_lookup_error', 'unreviewed_write']
+      .filter(name => name !== omitted).map(name => ({ name, description: name, inputSchema: { type: 'object', properties: {}, additionalProperties: true } })) };
+  });
   server.setRequestHandler('tools/call', async (request,ctx) => {
     if(request.params.arguments?.query==='slow')await new Promise((resolve,reject)=>{
       const timer=setTimeout(resolve,2000);

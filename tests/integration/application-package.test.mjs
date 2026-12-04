@@ -268,7 +268,7 @@ test('a quarantined Beta 13 launcher permits profile and project migration but b
     await writeJson(receiptPath, receipt);
     await writeJson(projectConfig, previousProjectPolicies({
       ...receipt.settings, engineering: { ...receipt.settings.engineering, config: join(workspace, 'engineering.json') },
-    }, runtime).at(-1));
+    }, runtime).find(policy => policy.agents[ANALYSIS_PROFILE].system === BETA13_ANALYSIS_PROMPTS.project[1]));
     await writeJson(statePaths.settingsPath, bridged);
     await writeJson(statePaths.configPath, oldProfile(bridged));
     const sentinel = join(workspace, 'conversation-sentinel');
