@@ -55,11 +55,13 @@ function Read-InstallerProfileJson([string]$Path) {
  $text=$encoding.GetString($bytes).TrimStart([char]0xFEFF)
  return ($text | ConvertFrom-Json)
 }
+function Test-InstallerProfileOverridePresent {
+ return ([Environment]::GetEnvironmentVariables('Process').Keys -icontains 'TWINCAT_ASSISTANT_TEST_CONFIG')
+}
 function Resolve-InstallerProfile([string]$LocalAppData=$env:LOCALAPPDATA,[string]$SystemDotNetRoot) {
  if(-not $SystemDotNetRoot){$programs=if($env:ProgramW6432){$env:ProgramW6432}else{$env:ProgramFiles};$SystemDotNetRoot=Join-Path $programs 'dotnet'}
  if(-not [IO.Path]::IsPathRooted($LocalAppData)){throw 'Local application data path must be absolute.'}
- $overridePresent=[Environment]::GetEnvironmentVariables('Process').Contains('TWINCAT_ASSISTANT_TEST_CONFIG')
- if($overridePresent) {
+ if(Test-InstallerProfileOverridePresent) {
   if($env:WEBVIEW2_USER_DATA_FOLDER -or $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS){throw 'Inherited WebView2 overrides are incompatible with isolated host tests.'}
   $override=[Environment]::GetEnvironmentVariable('TWINCAT_ASSISTANT_TEST_CONFIG','Process')
   if(-not $override -or -not [IO.Path]::IsPathRooted($override) -or -not [string]::Equals($override,[IO.Path]::GetFullPath($override),[StringComparison]::OrdinalIgnoreCase)){throw 'Invalid host-test override path; global fallback forbidden.'}

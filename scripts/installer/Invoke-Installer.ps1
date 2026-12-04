@@ -12,7 +12,7 @@ Write-Host 'Pruefe Benutzerprofil und TwinCAT-Host ...'
 # Machine-wide deployment must not inspect the operator's profile.
 $policyStateRoot = $null
 if ($MachineWide) {
-    $privateOverride = [Environment]::GetEnvironmentVariables('Process').Contains('TWINCAT_ASSISTANT_TEST_CONFIG')
+    $privateOverride = Test-InstallerProfileOverridePresent
 } else {
     $profile = Resolve-InstallerProfile
     $policyStateRoot = $profile.StateRoot

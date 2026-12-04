@@ -12,7 +12,11 @@ $systemDotNet=Join-Path $env:ProgramFiles 'dotnet'
 $config=Join-Path $profile 'native-chat.json';$root=Join-Path $profile 'state'
 function Write-TestConfig($value){[IO.File]::WriteAllText($config,($value|ConvertTo-Json),[Text.UTF8Encoding]::new($false))}
 function Refused([scriptblock]$action){$failed=$false;try{& $action|Out-Null}catch{$failed=$true};if(-not $failed){throw 'Unsafe profile accepted'};if(-not [Linq.Enumerable]::SequenceEqual([byte[]]$original,[byte[]][IO.File]::ReadAllBytes($global))){throw 'Global configuration changed'};if(Test-Path $root){throw 'Preflight created state'}}
-$prior=[Environment]::GetEnvironmentVariable('TWINCAT_ASSISTANT_TEST_CONFIG','Process')
+$overrideName = 'TWINCAT_ASSISTANT_TEST_CONFIG'
+$mixedCaseOverrideName = 'TwinCat_Assistant_Test_Config'
+$priorOverrideName = [Environment]::GetEnvironmentVariables('Process').Keys |
+ Where-Object { $_ -ieq $overrideName } | Select-Object -First 1
+$prior=[Environment]::GetEnvironmentVariable($overrideName,'Process')
 try {
  [Environment]::SetEnvironmentVariable('TWINCAT_ASSISTANT_TEST_CONFIG',$null,'Process')
  $result=Resolve-InstallerProfile -LocalAppData $local -SystemDotNetRoot $systemDotNet
@@ -22,6 +26,17 @@ try {
  Write-TestConfig @{StateRoot=$root;DotNetRoot=$systemDotNet}
  $result=Resolve-InstallerProfile -LocalAppData $local -SystemDotNetRoot $systemDotNet
  if($result.StateRoot -cne $root -or $result.Contract -cne 'host-test-override-v1'){throw 'Valid override not selected'}
+ [Environment]::SetEnvironmentVariable($overrideName, $null, 'Process')
+ try {
+  [Environment]::SetEnvironmentVariable($mixedCaseOverrideName, $config, 'Process')
+  $result = Resolve-InstallerProfile -LocalAppData $local -SystemDotNetRoot $systemDotNet
+  if ($result.StateRoot -cne $root -or $result.Contract -cne 'host-test-override-v1') {
+   throw 'Valid mixed-case override not selected'
+  }
+ } finally {
+  [Environment]::SetEnvironmentVariable($mixedCaseOverrideName, $null, 'Process')
+  [Environment]::SetEnvironmentVariable($overrideName, $config, 'Process')
+ }
  foreach($value in @(@{StateRoot=$globalRoot;DotNetRoot=$systemDotNet},@{StateRoot=$root;DotNetRoot='C:\OtherSDK'},@{StateRoot=$root;DotNetRoot=$systemDotNet;NodePath='C:\foreign.exe'},@{StateRoot=$root;DotNetRoot=$systemDotNet;RepositoryRoot='C:\foreign'},@{StateRoot=$root;DotNetRoot=$systemDotNet;McpSettingsPath='C:\foreign.json'})) {
   Write-TestConfig $value;Refused {Resolve-InstallerProfile -LocalAppData $local -SystemDotNetRoot $systemDotNet}
  }
@@ -87,12 +102,21 @@ if ($options -cne '-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -Fil
    } catch {
     if ($_.Exception.Message -notlike 'Select exactly one eligible host*') { throw }
    }
-   [Environment]::SetEnvironmentVariable('TWINCAT_ASSISTANT_TEST_CONFIG', $config, 'Process')
-   try {
-    & $entryPoint -MachineWide -Action $action -InstallRoot $blockedInstall | Out-Null
-    throw "Machine-wide $action accepted a private data override."
-   } catch {
-    if ($_.Exception.Message -notlike 'Private data override is validated, but registered-host deployment is forbidden*') { throw }
+   foreach ($name in @($overrideName, $mixedCaseOverrideName, $overrideName.ToLowerInvariant())) {
+    try {
+     [Environment]::SetEnvironmentVariable($name, $config, 'Process')
+     if ([Environment]::GetEnvironmentVariables('Process').Keys -cnotcontains $name) {
+      throw "The fixture did not preserve the override name: $name"
+     }
+     try {
+      & $entryPoint -MachineWide -Action $action -InstallRoot $blockedInstall | Out-Null
+      throw "Machine-wide $action accepted a private data override named $name."
+     } catch {
+      if ($_.Exception.Message -notlike 'Private data override is validated, but registered-host deployment is forbidden*') { throw }
+     }
+    } finally {
+     [Environment]::SetEnvironmentVariable($name, $null, 'Process')
+    }
    }
    if (Test-Path -LiteralPath $blockedInstall) { throw "Machine-wide preflight mutated the install root: $action" }
   }
@@ -101,8 +125,9 @@ if ($options -cne '-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -Fil
   $restrictedAcl.RemoveAccessRuleSpecific($denyRead)
   [IO.Directory]::SetAccessControl($restricted, $restrictedAcl)
  }
- Write-Host 'PASS machine-wide Install and Uninstall skipped the unreadable profile, launched inventory with RemoteSigned and NonInteractive, and refused private data overrides.'
+ Write-Host 'PASS machine-wide Install and Uninstall skipped the unreadable profile, launched inventory with RemoteSigned and NonInteractive, and refused uppercase, mixed-case, and lowercase private data overrides.'
 
+ [Environment]::SetEnvironmentVariable($overrideName, $config, 'Process')
  $link=Join-Path $profile 'config-link.json';New-Item -ItemType HardLink -Path $link -Target $config|Out-Null
  Refused {Resolve-InstallerProfile -LocalAppData $local -SystemDotNetRoot $systemDotNet}
  Remove-Item -LiteralPath $link
@@ -110,4 +135,7 @@ if ($options -cne '-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -Fil
  $junction=Join-Path $profile 'redirected';New-Item -ItemType Junction -Path $junction -Target $outside|Out-Null
  Refused {Resolve-InstallerProfile -LocalAppData $local -SystemDotNetRoot $systemDotNet}
  Write-Output 'Installer profile preflight passed: normal path, valid override, registered-host Install/Rollback/Uninstall refusal, missing/foreign/extra-field/path/hardlink/reparse refusal, unchanged global bytes and no state creation.'
-} finally {[Environment]::SetEnvironmentVariable('TWINCAT_ASSISTANT_TEST_CONFIG',$prior,'Process')}
+} finally {
+ [Environment]::SetEnvironmentVariable($overrideName, $null, 'Process')
+ if ($priorOverrideName) { [Environment]::SetEnvironmentVariable($priorOverrideName, $prior, 'Process') }
+}
