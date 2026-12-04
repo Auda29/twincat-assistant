@@ -48,7 +48,7 @@
   <data name="H047" xml:space="preserve"><value>New general chat</value><comment>native/IdeHost/ChatIntegration.cs:487</comment></data>
   <data name="H048" xml:space="preserve"><value>New chat for {0}</value><comment>native/IdeHost/ChatIntegration.cs:409</comment></data>
   <data name="H049" xml:space="preserve"><value>{0}: Open an ST object to attach it.</value><comment>native/IdeHost/ChatIntegration.cs:354</comment></data>
-  <data name="H050" xml:space="preserve"><value>This version of {0} is queued for the next message. It reaches the model only when you send.</value><comment>native/IdeHost/ChatIntegration.cs:355</comment></data>
+  <data name="H050" xml:space="preserve"><value>An attachment for {0} is queued for the next message. It reaches the model only when you send.</value><comment>native/IdeHost/ChatIntegration.cs:355</comment></data>
   <data name="H051" xml:space="preserve"><value>{0}: Queues the current version of {1} for the next message. It reaches the model only when you send. The PLC project is not changed.</value><comment>native/IdeHost/ChatIntegration.cs:356</comment></data>
   <data name="H052" xml:space="preserve"><value>General chat</value><comment>native/IdeHost/ChatIntegration.cs:414</comment></data>
   <data name="H054" xml:space="preserve"><value>Chat from {0}</value><comment>native/IdeHost/ChatIntegration.cs:361</comment></data>

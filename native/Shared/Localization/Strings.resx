@@ -48,7 +48,7 @@
   <data name="H047" xml:space="preserve"><value>Neuer allgemeiner Chat</value><comment>native/IdeHost/ChatIntegration.cs:487</comment></data>
   <data name="H048" xml:space="preserve"><value>Neuer Chat für {0}</value><comment>native/IdeHost/ChatIntegration.cs:409</comment></data>
   <data name="H049" xml:space="preserve"><value>{0}: Öffne einen ST-Baustein, um ihn anzuhängen.</value><comment>native/IdeHost/ChatIntegration.cs:354</comment></data>
-  <data name="H050" xml:space="preserve"><value>Dieser Stand von {0} ist für die nächste Nachricht vorgemerkt. Erst Absenden überträgt ihn an das Modell.</value><comment>native/IdeHost/ChatIntegration.cs:355</comment></data>
+  <data name="H050" xml:space="preserve"><value>Ein Anhang für {0} ist für die nächste Nachricht vorgemerkt. Erst Absenden überträgt ihn an das Modell.</value><comment>native/IdeHost/ChatIntegration.cs:355</comment></data>
   <data name="H051" xml:space="preserve"><value>{0}: Gibt den aktuellen Stand von {1} für die nächste Nachricht frei. Erst Absenden überträgt ihn an das Modell. Das PLC-Projekt wird nicht verändert.</value><comment>native/IdeHost/ChatIntegration.cs:356</comment></data>
   <data name="H052" xml:space="preserve"><value>Allgemeiner Chat</value><comment>native/IdeHost/ChatIntegration.cs:414</comment></data>
   <data name="H054" xml:space="preserve"><value>Chat aus {0}</value><comment>native/IdeHost/ChatIntegration.cs:361</comment></data>
