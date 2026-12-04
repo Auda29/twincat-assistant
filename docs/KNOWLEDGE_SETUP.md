@@ -7,7 +7,7 @@ files are bundled with the Assistant.
 
 ## Knowledge software version
 
-The Assistant pins Knowledge MCP **0.1.3** separately in
+Beta 16 pins Knowledge MCP **0.1.3** separately in
 [knowledge-lock.json](../upstream/knowledge-lock.json). On Windows,
 [Install-Knowledge.ps1](../scripts/Install-Knowledge.ps1) installs the verified
 release wheel and hashed dependencies in a versioned environment. Native setup
@@ -15,6 +15,11 @@ selects that executable; the existing TOML, active snapshot and documentation
 package remain in place. See [native MCP configuration](NATIVE_MCP.md).
 
 The release retains the existing corpus packages and adds five typed symbol, library and error lookup tools to the four topic/status tools. The typed index is built lazily from the existing packages. Results carry documented metadata and sources, report ambiguity and missing fields, and do not establish installed library versions. Restart the Assistant runtime after switching its MCP executable so the shared broker starts the selected installation.
+
+Managed Beta 16 installations launch Knowledge through the bundled Python.
+On upgrades from Beta 6–14, profile and workspace migration also supports a
+legacy launcher missing from the retained version, for example after antivirus
+quarantine. Rollback requires the complete retained payload.
 
 ## Normal use
 

@@ -9,6 +9,14 @@ then [Roadmap](ROADMAP.md) for remaining work and exit gates. [MVP](MVP.md)
 defines the full product requirements. Dated prototype and planning documents
 retain their historical scope; they do not override the current profile guide.
 
+## Beta 16
+
+[0.2.0 Beta 16](releases/native-v0.2.0-beta.16.md) delivers a per-machine
+[Windows MSI](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.16/TwinCAT-Assistant-0.2.0-beta.16-x64.msi) alongside the [Setup EXE](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.16/TwinCAT-Assistant-0.2.0-beta.16-x64-setup.exe), adds
+**TwinCAT → TwinCAT Assistant** alongside **View → Other Windows → TwinCAT Assistant**,
+and migrates older profiles when endpoint protection has quarantined the legacy
+Knowledge launcher. Installed-host acceptance remains open.
+
 ## Beta 15
 
 [0.2.0 Beta 15](releases/native-v0.2.0-beta.15.md) adds managed uninstall,
@@ -29,7 +37,7 @@ Engineering approvals and source diffs open on the [owning IDE monitor](ENGINEER
 [0.2.0 Beta 12](releases/native-v0.2.0-beta.12.md) adopts Engineering MCP 0.5.13
 with Debug waits and watches, separate dynamic MCP server names,
 side-by-side source approvals, reliable profile switching and corrected
-selective build preflight. The [latest published release](https://github.com/Auda29/twincat-assistant/releases/latest)
+selective build preflight. The [Beta 12 release](https://github.com/Auda29/twincat-assistant/releases/tag/native-v0.2.0-beta.12)
 includes the installer, checksums and provenance.
 
 Published on **2026-11-27**, application `0.2.0-beta.12` / native `0.2.0.18`
@@ -39,7 +47,7 @@ acceptance and real-corpus quality/performance checks remain open.
 
 ## Start here
 
-- [Install Beta 15 and review verification](releases/native-v0.2.0-beta.15.md)
+- [Install Beta 16 and review verification](releases/native-v0.2.0-beta.16.md)
 - [Profiles and native approvals](EDITOR_PROFILE.md)
 - [Project chats and attachments](CHAT_INTEGRATION.md)
 - [Set up Beckhoff documentation search](KNOWLEDGE_SETUP.md)
@@ -47,7 +55,7 @@ acceptance and real-corpus quality/performance checks remain open.
 - [Windows release code signing](CODE_SIGNING.md)
 - [Current status](STATUS.md) and [remaining work](ROADMAP.md)
 
-The Beta 15 MCP inputs are Engineering 0.7.0 and Knowledge 0.1.3. The
+The Beta 16 MCP inputs are Engineering 0.7.0 and Knowledge 0.1.3. The
 [MCP-first integration record](MCP_P1_INTEGRATION_20261112.md) retains earlier
 private-development evidence.
 

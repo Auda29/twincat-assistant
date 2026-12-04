@@ -203,7 +203,8 @@ test('a quarantined Beta 13 launcher permits profile and project migration but b
   t.after(() => rm(parent, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }));
   const staged = await fixture(parent);
   const installation = join(parent, 'installation');
-  const oldVersion = '0.2.0-beta.13', currentVersion = '0.2.0-beta.15';
+  const oldVersion = '0.2.0-beta.13';
+  const { version: currentVersion } = JSON.parse(await readFile(join(staged, 'package.json'), 'utf8'));
   const old = join(installation, 'versions', oldVersion, 'application');
   const current = join(installation, 'versions', currentVersion, 'application');
   await mkdir(join(current, '..'), { recursive: true });

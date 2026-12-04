@@ -8,7 +8,7 @@ Explain Structured Text, explore PLC project code and find relevant Beckhoff
 documentation in a docked chat window. TwinCAT Assistant connects the active
 project and POU to a conversation that you can return to later.
 
-**0.2.0 Beta 15 · Analysis, Editor and Debug**
+**0.2.0 Beta 16 · Analysis, Editor and Debug**
 
 [Get started](#getting-started) · [Documentation](docs/README.md) · [Releases](https://github.com/Auda29/twincat-assistant/releases)
 
@@ -36,22 +36,20 @@ Host and chat support German and English with a shared, saved language choice.
 The chat includes model selection, streamed responses, tool activity, code
 blocks and attachments. Model requests go to the provider you configure.
 
-## New in Beta 15
+## New in Beta 16
 
-Knowledge MCP **0.1.3** ships under MIT and runs directly through the bundled
-Python runtime in managed installations. The Assistant and Engineering
-repositories also use MIT. Managed Beta 6–14 installations support in-place
-upgrades and rollback, and standalone Knowledge executable configurations
-remain supported.
+The per-machine Windows MSI is available alongside the Setup EXE. The MSI
+registers in Windows **Apps & Features** for uninstall. Both installers are
+unsigned pending Authenticode provider onboarding.
 
-Windows Setup adds **Uninstall** in the wizard and CLI. It removes the managed
-application and IDE extension while preserving chats, settings and Knowledge
-data. Setup includes installer hardening and a two-phase signing hook.
-Beta 15 installers are unsigned pending Authenticode provider onboarding.
+Open the tool window from **TwinCAT → TwinCAT Assistant** or **View → Other Windows → TwinCAT Assistant**.
+Managed Beta 6–14 profiles and project workspaces can migrate to bundled Python
+even when endpoint protection has quarantined the old Knowledge launcher.
+Rollback still verifies the entire retained payload.
 
-[Beta 15 release notes and verification](docs/releases/native-v0.2.0-beta.15.md) ·
-[Checksums](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.15/SHA256.txt) ·
-[Build provenance](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.15/BUILD_PROVENANCE.json)
+[Beta 16 release notes and verification](docs/releases/native-v0.2.0-beta.16.md) ·
+[Checksums](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.16/SHA256.txt) ·
+[Build provenance](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.16/BUILD_PROVENANCE.json)
 
 ## New in Beta 14
 
@@ -96,19 +94,19 @@ workflow acceptance remains open.
 
 ## Getting started
 
-Download the [Beta 15 Windows installer](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.15/TwinCAT-Assistant-0.2.0-beta.15-x64-setup.exe)
+Download the [Beta 16 Windows MSI](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.16/TwinCAT-Assistant-0.2.0-beta.16-x64.msi)
+or the companion [Setup EXE](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.16/TwinCAT-Assistant-0.2.0-beta.16-x64-setup.exe)
 for TwinCAT 3.1.4024.78 / TcXaeShell 15 x86 on Windows x64. You also need
-.NET 8 runtime, WebView2 and access to a supported model provider. Documentation search uses the
-Knowledge MCP with a prepared corpus, which can be created from locally
-installed Beckhoff InfoSys help.
+.NET 8 runtime, WebView2 and access to a supported model provider. Documentation
+search uses the Knowledge MCP with a prepared corpus from locally installed
+Beckhoff InfoSys help.
 
-1. Close TcXaeShell, verify the downloaded setup checksum and double-click the
-   EXE. Confirm UAC with your normal Windows account. The setup window handles
-   installation and managed updates without Git, npm or compilation. See the
-   [Beta 15 installation instructions](docs/releases/native-v0.2.0-beta.15.md#installation-and-pinned-inputs) and the separate
-   [migration notes for old unpackaged prototypes](docs/PROTOTYPE_PROFILE_MIGRATION_20261109.md).
-2. Open the TwinCAT Assistant tool window, connect your model provider and
-   select a model in the chat.
+1. Close TcXaeShell, verify the installer checksum and run the MSI or Setup EXE.
+   For an EXE installation, confirm UAC with your normal Windows account.
+   See the [Beta 16 installation instructions](docs/releases/native-v0.2.0-beta.16.md#installation-and-pinned-inputs)
+   and the [migration notes for old unpackaged prototypes](docs/PROTOTYPE_PROFILE_MIGRATION_20261109.md).
+2. Open the TwinCAT Assistant tool window from **TwinCAT → TwinCAT Assistant** or
+   **View → Other Windows → TwinCAT Assistant**, connect your model provider and select a model.
 3. Open a PLC project and select a Structured Text POU. Attach its snapshot
    when you want the assistant to examine that code, then ask your question.
 4. For documentation questions, use **Knowledge search** to discover and prepare
@@ -170,6 +168,7 @@ indexes and user project files are not bundled with the application.
 
 ## Documentation
 
+- [0.2.0 Beta 16 — Windows MSI, TwinCAT menu and Knowledge migration](docs/releases/native-v0.2.0-beta.16.md)
 - [0.2.0 Beta 15 — Managed uninstall, Knowledge 0.1.3 and installer hardening](docs/releases/native-v0.2.0-beta.15.md)
 - [0.2.0 Beta 14 — Semantic cross-references, call hierarchy and profile stability](docs/releases/native-v0.2.0-beta.14.md)
 - [0.2.0 Beta 13 — Saved hardware and tasks, live IDE snapshots and Engineering 0.6.0](docs/releases/native-v0.2.0-beta.13.md)

@@ -1,6 +1,6 @@
 # Implementation Roadmap
 
-Release and source status reconciled on **2026-12-03**.
+Release and source status reconciled on **2026-12-04**.
 [Status](STATUS.md) records evidence. [MVP](MVP.md) describes the eventual product.
 This roadmap defines work order and exit gates.
 
@@ -18,30 +18,20 @@ x64.
 
 ## Current release and remaining work
 
-[Beta 15 (`native-v0.2.0-beta.15`)](releases/native-v0.2.0-beta.15.md) targets
-TwinCAT 3.1.4024.78 with TcXaeShell 15 x86 and retains Engineering MCP 0.7.0.
-[Beta 14](releases/native-v0.2.0-beta.14.md) added semantic cross-references,
-call hierarchy and profile stability across transient TwinCAT XAE events.
-[Beta 13](releases/native-v0.2.0-beta.13.md) added saved hardware topology,
-I/O links and PLC tasks, plus live IDE snapshots and monitor-aware dialogs.
+[Beta 16 (`native-v0.2.0-beta.16`)](releases/native-v0.2.0-beta.16.md) targets
+TwinCAT 3.1.4024.78 with TcXaeShell 15 x86 and retains Engineering MCP 0.7.0
+and Knowledge MCP 0.1.3. It offers a per-machine Windows MSI with **Apps & Features**
+registration and uninstall alongside the Setup EXE. Open the tool window from
+**TwinCAT → TwinCAT Assistant** or **View → Other Windows → TwinCAT Assistant**.
+Managed Beta 6–14 upgrades can migrate profiles after quarantine of the old
+Knowledge launcher. Rollback still requires an intact retained payload.
 
-Beta 15 includes:
-
-- The Assistant, Engineering and Knowledge repositories use MIT licensing.
-  The Assistant pins the MIT-licensed Knowledge MCP 0.1.3 wheel and starts it
-  with embedded Python via `python.exe -I -B -m twincat_knowledge`, which
-  replaces the `twincat-knowledge.exe` launcher.
-- Installer hardening adds isolated interop metadata inspection with
-  `Inspect-HostInterop.ps1`, ACL-protected temporary staging and PE VersionInfo
-  metadata. The provider-agnostic signing hook signs staged artifacts before
-  packaging and signs the finished installer after linking.
-  [Signing policy](CODE_SIGNING.md)
-- The native setup wizard can uninstall a managed installation and refresh the
-  host extension cache while preserving per-user data. Synthetic fixtures
-  verify removal and ownership checks. [Installer contract](INSTALLER_CONTRACT.md)
-- Hosted `Portable checks` passed on `main` after the dependency audit and
-  source contract fixes, including commit `f2665e9674cc86c938454bee0a3c82dc97879cb2`.
-  [Successful run](https://github.com/Auda29/twincat-assistant/actions/runs/47087689058)
+[Beta 15](releases/native-v0.2.0-beta.15.md) introduced managed uninstall and
+direct Python launch for Knowledge. [Beta 14](releases/native-v0.2.0-beta.14.md)
+added semantic cross-references, call hierarchy and profile stability across
+transient TwinCAT XAE events. [Beta 13](releases/native-v0.2.0-beta.13.md) added
+saved hardware topology, I/O links and PLC tasks, plus live IDE snapshots and
+monitor-aware dialogs.
 
 Remaining work and exit gates:
 
@@ -53,7 +43,7 @@ Remaining work and exit gates:
   3.1.4024.78.
 - **Authenticode signing:** complete provider onboarding and verify signed
   release artifacts end to end. SignPath Foundation prequalification remains
-  open. Beta 15 installers are unsigned pending provider onboarding.
+  open. Both Beta 16 installers are unsigned pending provider onboarding.
 - **Knowledge acceptance:** verify typed extraction quality, citations and
   startup/search performance on a real operator corpus. Earlier local corpus
   measurements do not establish acceptance for the released typed tools.

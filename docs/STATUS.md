@@ -1,5 +1,20 @@
 # Implementation status
 
+## Beta 16
+
+Application `0.2.0-beta.16` / native `0.2.0.22` adds a per-machine
+Windows MSI alongside the Setup EXE. Use **Apps & Features** to remove an
+MSI installation. Both installers are unsigned pending provider onboarding.
+
+The tool window opens from **TwinCAT → TwinCAT Assistant** or **View → Other Windows → TwinCAT Assistant**.
+Managed Beta 6–14 profiles can migrate to bundled Python when the previous
+Knowledge launcher is missing. Rollback retains full payload validation.
+Engineering MCP remains at 0.7.0 and Knowledge MCP at 0.1.3.
+
+Installed-host acceptance on TwinCAT 3.1.4024.78 remains open. TwinCAT 4026 /
+Shell64 remains disabled. See the [Beta 16 release notes](releases/native-v0.2.0-beta.16.md)
+for verification.
+
 ## Beta 15
 
 Application `0.2.0-beta.15` / native `0.2.0.21` pins the MIT-licensed

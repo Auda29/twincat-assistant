@@ -1,17 +1,22 @@
 # Local development and operator setup
 
-For packaged installation, use the [Beta 15 release instructions](releases/native-v0.2.0-beta.15.md#installation-and-pinned-inputs).
+For packaged installation, download the [Beta 16 Windows MSI](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.16/TwinCAT-Assistant-0.2.0-beta.16-x64.msi)
+or the companion [Setup EXE](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.16/TwinCAT-Assistant-0.2.0-beta.16-x64-setup.exe). See the
+[Beta 16 release instructions](releases/native-v0.2.0-beta.16.md#installation-and-pinned-inputs).
 The development commands below apply to source checkouts.
 
 Run the development commands at the repository root. Windows operator commands
 require the built native helper for safe JSON reads and Job Object ownership.
 Build it before running `init`, `doctor`, tests or `start` on Windows.
-Beta 15's packaged installation target is TcXaeShell 15 x86 / TwinCAT
+Beta 16's packaged installation target is TcXaeShell 15 x86 / TwinCAT
 3.1.4024.78 on Windows x64. The separate amd64 build is development groundwork;
 4026/Shell64 is not an enabled installer target. Full installed-host workflow
 acceptance remains open. See [Windows acceptance](WINDOWS_ACCEPTANCE.md).
 
-Beta 15 setup is unsigned pending Authenticode signing provider onboarding.
+Both Beta 16 installers are unsigned pending Authenticode signing provider onboarding.
+After installation, open the tool window from **TwinCAT → TwinCAT Assistant** or
+**View → Other Windows → TwinCAT Assistant**.
+
 Close TcXaeShell before using **Deinstallieren** (**Uninstall**) in the setup wizard or running
 `& $setup -Action Uninstall -InstallRoot '<managed installation directory>'`.
 Setup removes the managed installation and its IDE extension and preserves
@@ -20,7 +25,7 @@ data under `%LOCALAPPDATA%\TwinCatAssistant`. See the
 
 ## Windows Installer (MSI)
 
-Release builds also produce `TwinCAT-Assistant-<version>-<arch>.msi`. Close
+The Windows MSI installs per machine and registers with Windows. Close
 TcXaeShell, verify the release checksum and open the MSI to choose the managed
 installation directory. The default is `C:\Program Files\TwinCatAssistant`.
 The MSI starts Windows PowerShell under Local System with
