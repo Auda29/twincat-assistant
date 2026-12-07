@@ -255,8 +255,9 @@ test('literal fallback charges nonmatching chunk bytes and checks cancellation b
   const prepare = DatabaseSync.prototype.prepare;
   const batchStarts = [];
   const controller = new AbortController();
-  let cancelAfterBatch = false, examined = 0;
+  let cancelAfterBatch = false, readTransactionOpen = false, examined = 0;
   t.mock.method(DatabaseSync.prototype, 'prepare', function (sql) {
+    const db = this;
     const statement = prepare.call(this, sql);
     if (!sql.includes('octet_length(c.content)')) return statement;
     assert.match(sql, /WHERE c\.id > \?.* ORDER BY c\.id LIMIT 256/);
@@ -266,7 +267,10 @@ test('literal fallback charges nonmatching chunk bytes and checks cancellation b
         examined++;
         yield row;
       }
-      if (cancelAfterBatch) controller.abort();
+      if (cancelAfterBatch) setImmediate(() => {
+        readTransactionOpen = db.isTransaction;
+        controller.abort();
+      });
     } };
   });
 
@@ -279,6 +283,7 @@ test('literal fallback charges nonmatching chunk bytes and checks cancellation b
   examined = 0;
   cancelAfterBatch = true;
   await assert.rejects(search('missing', { signal: controller.signal }), { name: 'AbortError' });
+  assert.equal(readTransactionOpen, true);
   assert.deepEqual(batchStarts, [0]);
   assert.equal(examined, 256);
 });

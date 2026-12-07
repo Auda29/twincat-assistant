@@ -56,6 +56,7 @@
     <Reference Include="System.Xml.Linq" />
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Security" />
+    <Reference Include="System.Runtime.Serialization" />
     <Reference Include="TCatSysManagerLib"><HintPath>$(TwinCatInteropPath)</HintPath><Private>true</Private><EmbedInteropTypes>false</EmbedInteropTypes></Reference>
     <Compile Include="../AssistantPackage.cs;../AssistantControl.cs;../AssistantTheme.cs;../ActiveEditorTracker.cs;../NativeChatRuntime.cs;../ChatIntegration.cs;../DiagnosticsIntegration.cs;../SplashIntegration.cs;../ChatBindingStore.cs;../../Shared/ChatContextBinding.cs;../../Shared/ChatConnectionState.cs;../../Shared/NativeProjectReader.cs;../../Shared/DirtyEvidence.cs;../../Shared/ActiveEditorContext.cs;../../Shared/ActivePouSource.cs;../../Shared/NativeActiveEditorReader.cs" Link="Shared/%(Filename)%(Extension)" />
     <EmbeddedResource Include="../obj/EmbeddedChat.js" LogicalName="TwinCatAssistant.EmbeddedChat.js" />
@@ -63,6 +64,7 @@
     <Compile Include="../NativeInstallationSelection.cs" Link="Shared/NativeInstallationSelection.cs" />
     <Compile Include="../NativeKnowledgeInventory.cs" Link="Shared/NativeKnowledgeInventory.cs" />
     <Compile Include="../ThreadExportIntegration.cs" Link="Shared/ThreadExportIntegration.cs" />
+    <Compile Include="../ProjectDocsIntegration.cs;../ProjectDocsDialog.cs;../ProjectDocsConfigStore.cs;../ProjectDocsAttachment.cs" Link="Shared/%(Filename)%(Extension)" />
     <Compile Include="../ProjectChatPicker.cs" Link="Shared/ProjectChatPicker.cs" />
     <Compile Include="../ProjectChatViewState.cs" Link="Shared/ProjectChatViewState.cs" />
     <Compile Include="../ProjectChatNavigation.cs" Link="Shared/ProjectChatNavigation.cs" />

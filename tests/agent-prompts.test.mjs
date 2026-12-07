@@ -22,7 +22,7 @@ const SCOPES = [
   { knowledge: true, engineering: true, project: false },
   { knowledge: true, engineering: true, project: true },
 ];
-const mentionedTools = prompt => new Set(prompt.match(/\b(?:knowledge|engineering)_[a-z]+_[a-z_]+\b/g) ?? []);
+const mentionedTools = prompt => new Set(prompt.match(/\b(?:(?:knowledge|engineering)_[a-z]+_|project_docs_)[a-z_]+\b/g) ?? []);
 const source = path => readFile(new URL('../' + path, import.meta.url), 'utf8');
 
 test('Editor stages related changes for one review and handles partial or unknown outcomes', () => {
@@ -39,16 +39,18 @@ test('Editor stages related changes for one review and handles partial or unknow
 });
 
 test('prompt tool names are exactly the reviewed tools of the configured servers', () => {
-  assert.deepEqual(new Set([...ANALYSIS_TOOL_NAMES.knowledge, ...ANALYSIS_TOOL_NAMES.engineering]), new Set(READ_TOOLS),
+  assert.deepEqual(new Set(Object.values(ANALYSIS_TOOL_NAMES).flat()), new Set(READ_TOOLS),
     'every allowed MCP tool is described, and no other tool is');
   for (const scope of SCOPES) {
     const tools = mentionedTools(analysisSystemPrompt(scope));
     for (const name of tools) {
       assert.ok(READ_TOOLS.includes(name) || (scope.project && ANALYSIS_ACTIONS.includes(name)), name + ' is not an allowed tool');
-      assert.ok(name.startsWith('knowledge_') ? scope.knowledge : scope.engineering, name + ' named without its server: ' + JSON.stringify(scope));
+      const available = name.startsWith('project_docs_') ? scope.project : name.startsWith('knowledge_') ? scope.knowledge : scope.engineering;
+      assert.ok(available, name + ' named without its server: ' + JSON.stringify(scope));
     }
     if (scope.knowledge) assert.ok(tools.has('knowledge_tc_get_corpus_status'));
     if (scope.engineering) assert.ok(tools.has('engineering_plc_read_pou'));
+    if (scope.project) for (const name of ANALYSIS_TOOL_NAMES.projectDocs) assert.ok(tools.has(name));
   }
   assert.throws(() => analysisSystemPrompt({ project: true }), /requires the engineering tools/);
 });

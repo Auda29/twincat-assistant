@@ -40,8 +40,14 @@ async function exclusiveJson(path, value) {
   try { await file.writeFile(JSON.stringify(value, null, 2) + '\n'); await file.sync(); }
   finally { await file.close(); }
 }
-export async function initializeState(root, input) {
+function validateProfileSettings(input) {
   const settings = validateSettings(input);
+  if (settings.projectDocs) throw new Error('Project documents require a managed project workspace');
+  return settings;
+}
+
+export async function initializeState(root, input) {
+  const settings = validateProfileSettings(input);
   const config = createOpenCodeConfig(settings);
   const paths = statePaths(root);
   await mkdir(dirname(paths.root), { recursive: true, mode: 0o700 });
@@ -59,6 +65,7 @@ export async function initializeState(root, input) {
   }
 }
 async function inspectProfileConfiguration(actualConfig, settings) {
+  if (settings.projectDocs) throw new Error('Project documents require a managed project workspace');
   const actual = JSON.stringify(actualConfig);
   // Exact earlier managed permissions and prompts can be upgraded in place.
   const currentPaths = currentPackageSettings(settings);

@@ -4,7 +4,7 @@ import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } f
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runtimePaths } from '../src/runtime-paths.mjs';
-import { createManifest, verifyManifest } from './application-manifest.mjs';
+import { createManifest, PROJECT_DOCS_PACKAGE_FILES, verifyManifest } from './application-manifest.mjs';
 import { runVersion } from '../src/launcher.mjs';
 import { applySourceOverlay } from './source-overlay.mjs';
 import { trimChatPackage } from './trim-chat-package.mjs';
@@ -104,7 +104,7 @@ export async function buildApplicationPackage(output, inputs) {
   const ownSources = git(root, 'ls-files', '--', 'src').split(/\r?\n/).filter(Boolean);
   const pdfRenderer = 'src/project-docs-render-pdf.ps1';
   if (!ownSources.includes('src/native-chat.mjs') || !ownSources.includes('src/package-integrity.mjs')
-      || ownSources.includes('src/project-docs-render.mjs') !== ownSources.includes(pdfRenderer)
+      || PROJECT_DOCS_PACKAGE_FILES.some(file => !ownSources.includes(file))
       || ownSources.some(file => file !== pdfRenderer && !/^src\/[a-z0-9-]+\.mjs$/.test(file)))
     throw new Error('Unexpected Core source inventory');
   const receipt = JSON.parse(await readFile(join(root, 'artifacts/source-runtime/runtime.json'), 'utf8'));

@@ -6,12 +6,12 @@ import { createInterface } from 'node:readline';
 import { verifyManifest } from '../scripts/application-manifest.mjs';
 import { applicationRoot, requirePackage, verifyPackageIfPresent } from './package-integrity.mjs';
 import { readJsonFile, statePaths, inspectState } from './state.mjs';
-import { createOpenCodeConfig, previousBeta16OpenCodeConfig, previousFocusOpenCodeConfig, previousBatchOpenCodeConfig, previousOpenCodeConfigs, previousPolicyConfig, validateSettings } from './config.mjs';
-import { ANALYSIS_PROFILE, analysisSystemPrompt } from './agent-prompts.mjs';
-import { owningTwinCatProjectPath, previousProjectPolicies, savedEngineeringConfig, verifiedTwinCatProject } from './native-mcp.mjs';
+import { createOpenCodeConfig, previousBeta16OpenCodeConfig, previousFocusOpenCodeConfig, previousBatchOpenCodeConfig, previousProjectDocsOpenCodeConfig, previousOpenCodeConfigs, previousPolicyConfig, validateSettings } from './config.mjs';
+import { ANALYSIS_PROFILE } from './agent-prompts.mjs';
+import { owningTwinCatProjectPath, previousProjectPolicies, projectConfiguration, savedEngineeringConfig, verifiedTwinCatProject } from './native-mcp.mjs';
 import { C0_ANALYSIS_PROMPTS } from './analysis-prompts-c0.mjs';
 import { atomicJson, recoverProfileLocked, withProfileLock, writeProfilePair } from './profile-update.mjs';
-import { projectKey, withProjectLock, updateProjectConfiguration } from './project-workspace.mjs';
+import { projectKey, withProjectDocsSettings, withProjectLock, updateProjectConfiguration } from './project-workspace.mjs';
 import { EMBEDDED_PYTHON, inventoriedKnowledgeEntry } from './knowledge-command.mjs';
 
 // Actual first CI 46f96a source, UTF-8 with CRLF normalized to LF. Full package
@@ -41,11 +41,13 @@ const LEGACY_BETA_POLICIES = new Map([
 const BETA16_CONFIG = '653dead6b630be8674e692edf6100873d069476c94ea08004631a325e106af41';
 const BEFORE_FOCUS_CONFIG = '16ca61b13cdedede8f57a58fba299d369a97248b1a1c62fdf1e96a493d4089bd';
 const BEFORE_BATCH_CONFIG = 'c46a9e68c6af976455eb64f455fcd4c5ce7e757eee3cd3ecc0f69ed8099c5fe3';
+const BEFORE_PROJECT_DOCS_CONFIG = 'd8699729f413af31be359aa3cce3171fdab18ec36a9f7080b6710b6b8fb916d1';
 const C0_COMPATIBLE_CONFIGS = new Set([
  BETA16_CONFIG,
  BEFORE_FOCUS_CONFIG,
  BEFORE_BATCH_CONFIG,
- 'd8699729f413af31be359aa3cce3171fdab18ec36a9f7080b6710b6b8fb916d1',
+ BEFORE_PROJECT_DOCS_CONFIG,
+ '3bda1d566edaf7e548e2ff3326aacf85ce0bc331f1fb319a316d06df72fe9c5a',
 ]);
 const hash = text => createHash('sha256').update(text).digest('hex');
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
@@ -82,10 +84,12 @@ export async function verifyRollbackTarget(target, installation) {
  let policy = LEGACY_BETA_POLICIES.get(targetHash);
  if (targetEntry === EMBEDDED_PYTHON) {
    if (targetHash !== BETA16_CONFIG && targetHash !== BEFORE_FOCUS_CONFIG && targetHash !== BEFORE_BATCH_CONFIG
+       && targetHash !== BEFORE_PROJECT_DOCS_CONFIG
        && targetHash !== hash(await source(applicationRoot,'config')))
      throw new Error('Unknown embedded Knowledge target policy');
    policy = { owningProject: true, legacyKnowledgeTimeouts: targetHash === BETA16_CONFIG,
-     beforeFocus: targetHash === BEFORE_FOCUS_CONFIG, beforeBatch: targetHash === BEFORE_BATCH_CONFIG };
+     beforeFocus: targetHash === BEFORE_FOCUS_CONFIG, beforeBatch: targetHash === BEFORE_BATCH_CONFIG,
+     beforeProjectDocs: targetHash === BEFORE_PROJECT_DOCS_CONFIG };
  } else if (!policy) {
    for(const [name,digest] of Object.entries(C0_SOURCES)) if(hash(await source(target,name))!==digest) throw new Error('Unknown C0 target capability');
    if (!C0_COMPATIBLE_CONFIGS.has(hash(await source(applicationRoot,'config'))))
@@ -100,7 +104,10 @@ function settingsAt(settings, root, entry) {
   ...(settings.knowledge ? {knowledge:{...settings.knowledge,executable:join(root,entry)}} : {}),
   ...(settings.engineering ? {engineering:{...settings.engineering,entrypoint:join(root,'runtime/mcp/engineering/packages/mcp/dist/index.js')}} : {})};
 }
-function runtime(root) { return {node:join(root,'runtime/node/node.exe'),knowledgeClient:join(root,'src/knowledge-client.mjs'),knowledgePackageRoot:root}; }
+function runtime(root) {
+ return {node:join(root,'runtime/node/node.exe'),knowledgeClient:join(root,'src/knowledge-client.mjs'),
+  projectDocsClient:join(root,'src/project-docs-mcp.mjs'),knowledgePackageRoot:root};
+}
 function projectConfig(config, system) {
  return {mcp:config.mcp,agents:{[ANALYSIS_PROFILE]:{...config.agents[ANALYSIS_PROFILE],system}}};
 }
@@ -109,16 +116,18 @@ function downgrade(settings, root, project) {
  const config=previousPolicyConfig(settings,runtime(root),system);
  return project ? projectConfig(config,system) : config;
 }
-function targetConfiguration(settings, { target, policy }, project = false) {
- if (policy.c0) return downgrade(settings, target, project);
+function targetConfiguration(settings, { target, policy }, workspace) {
+ if (policy.c0) return downgrade(settings, target, Boolean(workspace));
  const run = runtime(target);
- if (project && policy.project !== undefined) return previousProjectPolicies(settings, run)[policy.project];
- if (!project && policy.profile !== undefined) return previousOpenCodeConfigs(settings, run)[policy.profile];
+ if (workspace && policy.project !== undefined) return previousProjectPolicies(settings, run)[policy.project];
+ if (!workspace && policy.profile !== undefined) return previousOpenCodeConfigs(settings, run)[policy.profile];
  const generate = policy.legacyKnowledgeTimeouts ? previousBeta16OpenCodeConfig
-   : policy.beforeFocus ? previousFocusOpenCodeConfig : policy.beforeBatch ? previousBatchOpenCodeConfig : createOpenCodeConfig;
- const config = generate(settings, run);
+   : policy.beforeFocus ? previousFocusOpenCodeConfig : policy.beforeBatch ? previousBatchOpenCodeConfig
+   : policy.beforeProjectDocs ? previousProjectDocsOpenCodeConfig : createOpenCodeConfig;
+ const input = workspace && generate === createOpenCodeConfig ? withProjectDocsSettings(settings, workspace) : settings;
+ const config = generate(input, run);
  const activeObjectFocus = !policy.legacyKnowledgeTimeouts && !policy.beforeFocus;
- return project ? projectConfig(config, analysisSystemPrompt({ knowledge:true, engineering:true, project:true }, { activeObjectFocus })) : config;
+ return workspace ? projectConfiguration(config, activeObjectFocus) : config;
 }
 function c0(settings, project) {
  return C0_ANALYSIS_PROMPTS[project?'project':'profile'][project?Number(Boolean(settings.knowledge)):2*Number(Boolean(settings.knowledge))+Number(Boolean(settings.engineering))];
@@ -129,11 +138,11 @@ function rootsFor(settings, packages) {
  if(!matches.length) throw new Error('Foreign executable settings');
  return matches;
 }
-function known(actual, settings, project, packages) {
+function known(actual, settings, workspace, packages) {
  return rootsFor(settings,packages).some(root=>{
-  const run=runtime(root), current=createOpenCodeConfig(settings,run);
-  const candidates=project
-   ? [projectConfig(current,analysisSystemPrompt({knowledge:true,engineering:true,project:true})), ...previousProjectPolicies(settings,run)]
+  const run=runtime(root), current=createOpenCodeConfig(workspace ? withProjectDocsSettings(settings, workspace) : settings,run);
+  const candidates=workspace
+   ? [projectConfiguration(current), ...previousProjectPolicies(settings,run)]
    : [current,...previousOpenCodeConfigs(settings,run)];
   return candidates.some(config=>same(actual,config));
  });
@@ -146,7 +155,8 @@ async function projectPlan(parent, entry, packages) {
  if(await exists(join(workspace,'.configuration.json'))) throw new Error('Recover pending project journal with C1 before rollback');
  const selected=receipt.settings;
  if(!selected || Object.keys(selected).some(k=>!['knowledge','engineering'].includes(k))
-   || !selected.knowledge || !selected.engineering || Object.keys(selected.engineering).join(',')!=='entrypoint') throw new Error('Native project rollback requires both MCPs');
+   || !selected.knowledge || !selected.engineering || Object.keys(selected.engineering).join(',')!=='entrypoint')
+  throw new Error('Native project rollback requires Knowledge and Engineering settings');
  const engineeringConfig=join(workspace,'engineering.json');
  const engineering=await readJsonFile(engineeringConfig);
  const plcOnly=savedEngineeringConfig({project:receipt.project});
@@ -162,10 +172,10 @@ async function projectPlan(parent, entry, packages) {
  }
  const full=value=>({...value,engineering:{...value.engineering,config:engineeringConfig}});
  const actual=await readJsonFile(join(workspace,'opencode.json'));
- if(!known(actual,full(selected),true,packages)) throw new Error('Unknown project policy');
+ if(!known(actual,full(selected),workspace,packages)) throw new Error('Unknown project policy');
  const after=settingsAt(full(selected),packages.target,packages.targetEntry); delete after.engineering.config;
- const configuration=value=>targetConfiguration(full(value),packages,true);
- const previous=(value,config)=>known(config,full(value),true,packages)?[config]:[];
+ const configuration=value=>targetConfiguration(full(value),packages,workspace);
+ const previous=(value,config)=>known(config,full(value),workspace,packages)?[config]:[];
  return {workspace,receipt,after,configuration,previous,engineeringConfig,downgradeEngineering,plcOnly,key:projectKey(receipt.solution,receipt.project)};
 }
 export async function holdPolicyRollback({state,target,installation}, ready) {
@@ -202,7 +212,7 @@ export async function holdPolicyRollback({state,target,installation}, ready) {
     await recoverProfileLocked(state);
     const current=await inspectState(state,{recovery:false});
     const before={settings:current.settings,config:await readJsonFile(paths.configPath)};
-    if(!known(before.config,before.settings,false,packages)) throw new Error('Unknown global policy');
+    if(!known(before.config,before.settings,undefined,packages)) throw new Error('Unknown global policy');
     const settings=settingsAt(before.settings,packages.target,packages.targetEntry);
     const after={settings,config:targetConfiguration(settings,packages)};
     await writeProfilePair(state,before,after);

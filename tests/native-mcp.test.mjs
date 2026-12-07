@@ -93,7 +93,8 @@ test('native MCP project locations isolate two PLCs and retain provider policy a
     assert.equal(local.experimental, undefined);
     assert.deepEqual(local.agents['twincat-readonly'].permissions[0], { action:'*', resource:'*', effect:'deny' });
     assert.ok(!local.agents['twincat-readonly'].permissions.some(rule => rule.effect==='allow' && /write|edit|shell|build|ads/i.test(rule.action)));
-    assert.deepEqual(Object.keys(local.mcp.servers).sort(), ['engineering', 'knowledge']);
+    assert.deepEqual(Object.keys(local.mcp.servers).sort(), ['engineering', 'knowledge', 'project_docs']);
+    assert.equal(local.mcp.servers.project_docs.command[2], join(again.workspace, 'project-docs.json'));
     const status = await inspectState(f.state);
     assert.equal(status.settings.provider, 'openai');
     assert.equal(status.modelCallsEnabled, true);

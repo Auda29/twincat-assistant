@@ -8,7 +8,7 @@ import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/prom
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { EMBEDDED_PYTHON } from '../../src/knowledge-command.mjs';
-import { createManifest, verifyManifest } from '../../scripts/application-manifest.mjs';
+import { createManifest, PROJECT_DOCS_PACKAGE_FILES, verifyManifest } from '../../scripts/application-manifest.mjs';
 import { optimizeKnowledgeValidation, lfOriginalSha256, lfPatchedSha256 } from '../../scripts/knowledge-validation-overlay.mjs';
 import { verifyEngineeringModule } from '../../scripts/build-application-package.mjs';
 const run = promisify(execFile);
@@ -132,8 +132,8 @@ test('builder stages a bounded synthetic source build and verifies its output', 
     assert.equal(result.version, '0.1.0-fixture');
     assert.ok(result.files.some(file => file.path === 'runtime/opencode/opencode.exe'));
     assert.ok(result.files.some(file => file.path === 'runtime/node/node.exe'));
-    const pdfRenderer = 'src/project-docs-render-pdf.ps1';
-    assert.equal(result.files.find(file => file.path === pdfRenderer)?.sha256, digest(await readFile(join(repo, pdfRenderer))));
+    for (const path of PROJECT_DOCS_PACKAGE_FILES)
+      assert.equal(result.files.find(file => file.path === path)?.sha256, digest(await readFile(join(repo, path))));
     assert.ok(result.files.some(file => file.path === 'host/x86/TwinCatAssistant.IdeHost.dll'));
     assert.equal(digest(await readFile(join(output, 'host/x86/TwinCatMcp.Engineering.Host.dll'))), digest(await readFile(provider)));
     assert.ok(result.files.some(file => file.path === 'host/x86/en/TwinCatAssistant.IdeHost.resources.dll'));

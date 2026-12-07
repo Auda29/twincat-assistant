@@ -58,7 +58,7 @@ export async function storedProjectSessions(fetch, directory, includeArchived = 
 }
 
 export function mcpStates(entries) {
-  return (Array.isArray(entries) ? entries : []).filter(entry => ['knowledge', 'engineering'].includes(entry?.name))
+  return (Array.isArray(entries) ? entries : []).filter(entry => ['knowledge', 'engineering', 'project_docs'].includes(entry?.name))
     .map(entry => ({ name: entry.name, status: ['connected', 'pending', 'disabled', 'failed', 'needs_auth'].includes(entry.status?.status)
       ? entry.status.status : 'unknown' }));
 }

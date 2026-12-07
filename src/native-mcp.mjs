@@ -3,14 +3,14 @@ import { lstat, mkdir, open, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readJsonFile, inspectState } from './state.mjs';
-import { createOpenCodeConfig, previousBeta16OpenCodeConfig, previousFocusOpenCodeConfig, previousPolicyConfig, validateSettings } from './config.mjs';
-import { ANALYSIS_PROFILE, previousAnalysisPrompts, analysisSystemPrompt } from './agent-prompts.mjs';
+import { createOpenCodeConfig, previousBeta16OpenCodeConfig, previousFocusOpenCodeConfig, previousProjectDocsOpenCodeConfig, previousPolicyConfig, validateSettings } from './config.mjs';
+import { ANALYSIS_PROFILE, previousAnalysisPrompts, analysisSystemPrompt, previousProjectDocsAnalysisSystemPrompt } from './agent-prompts.mjs';
 import { BETA12_ANALYSIS_PROMPTS } from './analysis-prompts-beta12.mjs';
 import { BETA13_ANALYSIS_PROMPTS } from './analysis-prompts-beta13.mjs';
 import { C2_ANALYSIS_PROMPTS } from './analysis-prompts-c2.mjs';
 import { atomicJson, updateProfile } from './profile-update.mjs';
 import { effectiveKnowledge } from './knowledge-paths.mjs';
-import { findProjectWorkspace, projectKey, updateProjectConfiguration, withProjectLock } from './project-workspace.mjs';
+import { findProjectWorkspace, projectKey, updateProjectConfiguration, withProjectDocsSettings, withProjectLock } from './project-workspace.mjs';
 import { currentPackageSettings, previousPackageRuntime } from './managed-relocation.mjs';
 import { applicationRoot, requirePackage, verifyPackageIfPresent } from './package-integrity.mjs';
 import { EMBEDDED_PYTHON, KNOWLEDGE_MODULE } from './knowledge-command.mjs';
@@ -109,10 +109,11 @@ export function savedEngineeringConfig({ project, twincatProject }) {
   };
 }
 
-function projectConfiguration({ mcp, agents }, activeObjectFocus = true) {
+export function projectConfiguration({ mcp, agents }, activeObjectFocus = true) {
   // Provider, default model and Editor permissions belong to the protected
-  // global profile. The pre-batch project configuration is still current.
-  const agent = { ...agents[ANALYSIS_PROFILE], system: analysisSystemPrompt({ knowledge: true, engineering: true, project: true }, { activeObjectFocus }) };
+  // global profile.
+  const prompt = mcp.servers.project_docs ? analysisSystemPrompt : previousProjectDocsAnalysisSystemPrompt;
+  const agent = { ...agents[ANALYSIS_PROFILE], system: prompt({ knowledge: true, engineering: true, project: true }, { activeObjectFocus }) };
   return { mcp, agents: { [ANALYSIS_PROFILE]: agent } };
 }
 
@@ -127,6 +128,7 @@ export function previousProjectPolicies(settings, runtime) {
   ].map(({ mcp, agents }) => ({ mcp, agents }));
   if (settings.knowledge) historical.push(projectConfiguration(previousBeta16OpenCodeConfig(settings, runtime), false));
   historical.push(projectConfiguration(previousFocusOpenCodeConfig(settings, runtime), false));
+  historical.push(projectConfiguration(previousProjectDocsOpenCodeConfig(settings, runtime)));
   return historical;
 }
 
@@ -159,7 +161,8 @@ async function prepareNativeProjectOperation(input) {
       return { knowledge: selected.knowledge,
         engineering: { entrypoint: selected.engineering.entrypoint, config: engineeringConfig } };
     };
-    const configuration = (selected, runtime) => projectConfiguration(createOpenCodeConfig(configSettings(selected), runtime));
+    const configuration = (selected, runtime) =>
+      projectConfiguration(createOpenCodeConfig(withProjectDocsSettings(configSettings(selected), workspace), runtime));
     // Match the complete earlier tool policy for the exact recorded settings.
     const previous = async (selected, actual) => {
       const known = currentPackageSettings(selected) ? previousProjectPolicies(configSettings(selected), {}) : [];

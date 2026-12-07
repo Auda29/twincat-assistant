@@ -22,6 +22,8 @@
     <Compile Include="../Shared/ChatConnectionState.cs" Link="ChatConnectionState.cs" />
     <Compile Include="../IdeHost/ProjectChatViewState.cs" Link="ProjectChatViewState.cs" />
     <Compile Include="../IdeHost/NativeKnowledgeInventory.cs" Link="NativeKnowledgeInventory.cs" />
+    <Compile Include="../IdeHost/ProjectDocsConfigStore.cs" Link="ProjectDocsConfigStore.cs" />
+    <Compile Include="../IdeHost/ProjectDocsAttachment.cs" Link="ProjectDocsAttachment.cs" />
     <Compile Include="../Shared/HostIdentity.cs" Link="HostIdentity.cs" />
     <Compile Include="../Shared/HostText.cs" Link="HostText.cs" />
     <Compile Include="../Shared/HostStatusText.cs" Link="HostStatusText.cs" />

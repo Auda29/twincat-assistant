@@ -35,4 +35,5 @@ var profileOperationCases = EngineeringProfileOperationTests.Run();
 var revocationCases = await EngineeringProfileOperationTests.RunRevocationAsync();
 var dirtyStateCases = OperatingSystem.IsWindows() ? EngineeringDirtyStateProbe.Run() : 0;
 var knowledgeCases = NativeKnowledgeInventoryTests.Run();
-Console.WriteLine($"{cases.Length + activeCases + workspaceCases + chatCases + bindingCases + viewStateCases + hostCases + languageCases + engineeringCases + diffCases + profileCases + profileOperationCases + revocationCases + dirtyStateCases + knowledgeCases} native policy/context/chat regressions passed (not live IDE/editor acceptance).");
+var projectDocsCases = ProjectDocsTests.Run();
+Console.WriteLine($"{cases.Length + activeCases + workspaceCases + chatCases + bindingCases + viewStateCases + hostCases + languageCases + engineeringCases + diffCases + profileCases + profileOperationCases + revocationCases + dirtyStateCases + knowledgeCases + projectDocsCases} native policy/context/chat regressions passed (not live IDE/editor acceptance).");

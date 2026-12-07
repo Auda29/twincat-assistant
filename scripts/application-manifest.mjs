@@ -4,6 +4,16 @@ import { isAbsolute, join } from 'node:path';
 import { createReadStream } from 'node:fs';
 
 const manifestName = 'application-manifest.json';
+export const PROJECT_DOCS_PACKAGE_FILES = Object.freeze([
+  'src/project-docs-extract.mjs',
+  'src/project-docs-index.mjs',
+  'src/project-docs-mcp.mjs',
+  'src/project-docs-pdf.mjs',
+  'src/project-docs-render.mjs',
+  'src/project-docs-render-pdf.ps1',
+  'src/project-docs-store.mjs',
+]);
+
 function validPathSegment(name) {
   return name !== '' && name !== '.' && name !== '..' && !/[\\:<>"|?*\x00-\x1f]/.test(name)
     && !/[. ]$/.test(name) && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name);

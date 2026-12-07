@@ -7,12 +7,15 @@ import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { verifyManifest } from './application-manifest.mjs';
+import { PROJECT_DOCS_PACKAGE_FILES, verifyManifest } from './application-manifest.mjs';
 import { probeServer } from '../src/probe.mjs';
+import { textPdf } from '../tests/fixtures/project-docs.mjs';
 
 const application = resolve(process.argv[2] ?? '');
 if (!process.argv[2]) throw new Error('Supply an application package directory');
-await verifyManifest(application);
+const manifest = await verifyManifest(application);
+for (const path of PROJECT_DOCS_PACKAGE_FILES)
+  assert.ok(manifest.files.some(file => file.path === path), 'Missing packaged project document asset: ' + path);
 const { runtimeEnvironment } = await import(pathToFileURL(join(application, 'src/state.mjs')).href);
 // A packaged source build must enforce the same delivery boundary as the
 // development source runtime. Protected startup and MCP checks follow below.
@@ -99,13 +102,23 @@ try {
   assert.notEqual(engineering.result.isError, true); assert.match(JSON.stringify(engineering.result), /combined-package-probe/);
   const knowledge = await probeServer('knowledge', config.mcp.servers.knowledge, { name: 'tc_get_corpus_status', arguments: {} }, options);
   assert.equal(knowledge.result.structuredContent.status, 'not_available');
+  const global = JSON.parse(await readFile(join(state, 'config', 'opencode.json'), 'utf8'));
+  assert.equal(global.mcp.servers.project_docs, undefined);
+  const docs = join(location.workspace, 'project-docs.json');
+  assert.deepEqual(config.mcp.servers.project_docs.command, [node, join(application, 'src', 'project-docs-mcp.mjs'), docs]);
+  await writeFile(join(temporary, 'wiring.pdf'), textPdf());
+  await writeFile(docs, JSON.stringify({ version: 1, folders: [temporary], exclusions: [] }));
+  const rendered = await probeServer('project_docs', config.mcp.servers.project_docs,
+    { name: 'render_page', arguments: { path: 'wiring.pdf', page: 1 } }, options);
+  assert.equal(rendered.protocol, '2026-07-28');
+  assert.ok(rendered.result.content.some(part => part.type === 'image' && part.mimeType === 'image/png'));
   assert.equal(await readFile(project, 'utf8'), projectText);
   const sentinel = join(state, 'data/build-smoke-sentinel'); await writeFile(sentinel, 'preserved');
   await stop(); await start();
   assert.equal(await readFile(sentinel, 'utf8'), 'preserved');
   await stop();
   await verifyManifest(application);
-  console.log('Built package passed protected startup, both real MCP probes, restart, state preservation and unchanged-package checks. No provider or PLC action.');
+  console.log('Built package passed protected startup, three MCP probes, PDF rendering, restart, state preservation and unchanged-package checks. No provider or PLC action.');
 } finally {
   await stop();
   await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

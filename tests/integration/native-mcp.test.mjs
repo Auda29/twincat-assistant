@@ -14,13 +14,35 @@ import { probeServer } from '../../src/probe.mjs';
 import { startKnowledgeBroker } from '../../src/knowledge-broker.mjs';
 import { inspectState } from '../../src/state.mjs';
 import { knowledgeBrokerStatus, knowledgeBrokerAvailable } from '../../src/knowledge-client.mjs';
+import { createOpenCodeConfig } from '../../src/config.mjs';
+import { PROJECT_DOCS_MCP_TOOL_NAMES } from '../../src/project-docs-store.mjs';
 
 const capture = promisify(execFile);
 const knowledge = process.env.TC_KNOWLEDGE_CHECKOUT;
 const engineering = process.env.TC_ENGINEERING_CHECKOUT;
 const available = Boolean(knowledge && engineering);
 
-test('native project locations connect both real MCPs and read only their configured PLC', {
+test('project documents use the pinned protocol and the configured workspace', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'tc-project-docs-probe-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, 'project-docs.json');
+  const server = createOpenCodeConfig({ projectDocs: { config: path } }).mcp.servers.project_docs;
+  assert.equal(createOpenCodeConfig().mcp.servers.project_docs, undefined);
+  assert.throws(() => createOpenCodeConfig({ projectDocs: { config: 'relative.json' } }), /absolute paths/);
+  await assert.rejects(initializeState(join(root, 'general'), { projectDocs: { config: path } }), /managed project workspace/);
+  const call = { name: 'list', arguments: {} };
+  const options = { env: runtimeEnvironment(root, {}), cwd: root };
+  const unconfigured = await probeServer('project_docs', server, call, options);
+  assert.equal(unconfigured.protocol, '2026-07-28');
+  assert.deepEqual(unconfigured.toolNames, PROJECT_DOCS_MCP_TOOL_NAMES);
+  assert.equal(unconfigured.result.structuredContent.configured, false);
+  await writeFile(join(root, 'fixture.txt'), 'synthetic project evidence');
+  await writeFile(path, JSON.stringify({ version: 1, folders: [root], exclusions: ['project-docs.json'] }));
+  const configured = await probeServer('project_docs', server, call, options);
+  assert.deepEqual(configured.result.structuredContent.files.map(file => file.path), ['fixture.txt']);
+});
+
+test('native project locations connect all three MCPs and read only their configured PLC and documents', {
   skip: !available, timeout: 150000,
 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'tc-native-mcp-real-'));
@@ -47,6 +69,13 @@ test('native project locations connect both real MCPs and read only their config
       const location = await prepareNativeProject({ state, mcpConfig: settingsFile, solution, project });
       const config = JSON.parse(await readFile(join(location.workspace, 'opencode.json'), 'utf8'));
       const options = { env: runtimeEnvironment(state, {}), cwd: location.workspace };
+      const docsConfig = join(location.workspace, 'project-docs.json');
+      assert.equal(config.mcp.servers.project_docs.command[2], docsConfig);
+      await writeFile(join(folder, name + '.txt'), name + ' documentation');
+      await writeFile(docsConfig, JSON.stringify({ version: 1, folders: [folder], exclusions: ['*.plcproj', '*.TcPOU'] }));
+      const documents = await probeServer('project_docs', config.mcp.servers.project_docs,
+        { name: 'list', arguments: {} }, options);
+      assert.deepEqual(documents.result.structuredContent.files.map(file => file.path), [name + '.txt']);
       const code = await probeServer('engineering', config.mcp.servers.engineering,
         { name: 'plc_read_pou', arguments: { pou: 'FB_Station' } }, options);
       assert.match(JSON.stringify(code.result), new RegExp(name + '_ONLY'));
@@ -102,11 +131,16 @@ test('native project locations connect both real MCPs and read only their config
       do {
         const response=await fetch(origin+'/api/mcp',{headers});
         assert.equal(response.status,200); catalog=(await response.json()).data;
-        if (catalog.filter(server=>server.status.status==='connected').length===2) break;
+        if (catalog.filter(server=>server.status.status==='connected').length===3) break;
         await new Promise(resolve=>setTimeout(resolve,300));
       } while(Date.now()<deadline);
-      assert.deepEqual(catalog.map(server=>[server.name,server.status.status]).sort(), [['engineering','connected'],['knowledge','connected']]);
+      assert.deepEqual(catalog.map(server=>[server.name,server.status.status]).sort(),
+        [['engineering','connected'],['knowledge','connected'],['project_docs','connected']]);
     }
+    const generalHeaders = { cookie, 'x-opencode-directory': encodeURIComponent(join(state, 'workspace')), 'x-opencode-directory-encoding': 'uri' };
+    const general = await fetch(origin + '/api/mcp', { headers: generalHeaders });
+    assert.equal(general.status, 200);
+    assert.deepEqual((await general.json()).data.map(server => server.name), ['knowledge']);
     const bridge=join(state,'knowledge/broker.json');
     assert.equal((await knowledgeBrokerStatus(bridge)).backendStarts,1,'both actual runtime project contexts share one loaded corpus');
     child.kill(); await closed; // deliberately lose the Node owner with both contexts connected

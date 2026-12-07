@@ -553,4 +553,47 @@ Betroffene Änderungen ({2}):
 TwinCAT hat möglicherweise bereits Änderungen übernommen. Prüfen Sie den Projektbaum, die Editorinhalte, die betroffenen Dateien und vorhandene Journaleinträge der Bearbeitungen. Bestätigen Sie Ihre Prüfung, um weitere Änderungen wieder zuzulassen.</value></data>
   <data name="EngineeringSourceBatchInspected" xml:space="preserve"><value>Ich habe die Änderungen geprüft</value></data>
   <data name="EngineeringSourceBatchAcknowledged" xml:space="preserve"><value>Prüfung für Änderungssatz {0} bestätigt. Weitere Änderungen sind wieder möglich.</value></data>
+  <data name="ProjectDocsTitle" xml:space="preserve"><value>Projekt-Dokumente…</value></data>
+  <data name="ProjectDocsDescription" xml:space="preserve"><value>Der Assistent kann Dateien in diesen Ordnern im Projektchat suchen und lesen.</value></data>
+  <data name="ProjectDocsOff" xml:space="preserve"><value>Aus</value></data>
+  <data name="ProjectDocsOneFolder" xml:space="preserve"><value>1 Ordner</value></data>
+  <data name="ProjectDocsFolderCount" xml:space="preserve"><value>{0} Ordner</value></data>
+  <data name="ProjectDocsUnavailable" xml:space="preserve"><value>Nicht verfügbar</value></data>
+  <data name="ProjectDocsAddFolder" xml:space="preserve"><value>Ordner hinzufügen…</value></data>
+  <data name="ProjectDocsAddSolution" xml:space="preserve"><value>Solution-Ordner hinzufügen</value></data>
+  <data name="ProjectDocsRemove" xml:space="preserve"><value>Entfernen</value></data>
+  <data name="ProjectDocsRemoveFolder" xml:space="preserve"><value>Ordner {0} entfernen</value></data>
+  <data name="ProjectDocsExclude" xml:space="preserve"><value>Dateien / Ordner ausschließen (optional)</value></data>
+  <data name="ProjectDocsExcludeExamples" xml:space="preserve"><value>Ein Muster pro Zeile, zum Beispiel *.bak, archive/ oder **/drafts/**.</value></data>
+  <data name="ProjectDocsProtection" xml:space="preserve"><value>Der Zugriff ist schreibgeschützt. Symbolische Links werden übersprungen. Standardausschlüsse wie .git, bin, obj, .env, *.key und *.pfx sind immer aktiv.</value></data>
+  <data name="ProjectDocsSave" xml:space="preserve"><value>Speichern</value></data>
+  <data name="ProjectDocsCancel" xml:space="preserve"><value>Abbrechen</value></data>
+  <data name="ProjectDocsClose" xml:space="preserve"><value>Schließen</value></data>
+  <data name="ProjectDocsConfigError" xml:space="preserve"><value>Die Projekt-Dokumenteinstellungen konnten nicht gelesen oder gespeichert werden.</value></data>
+  <data name="ProjectDocsFolderError" xml:space="preserve"><value>Wählen Sie einen vorhandenen Ordner ohne symbolische Links oder Verzeichnisumleitungen im Pfad.</value></data>
+  <data name="ProjectDocsFolderLimit" xml:space="preserve"><value>Es können höchstens 16 Ordner hinzugefügt werden.</value></data>
+  <data name="ProjectDocsExclusionsError" xml:space="preserve"><value>Prüfen Sie die Ausschlüsse. Erlaubt sind bis zu 128 Muster mit jeweils höchstens 256 Zeichen.</value></data>
+  <data name="ProjectDocsProjectChanged" xml:space="preserve"><value>Das aktive Projekt hat gewechselt. Öffnen Sie die Projekt-Dokumente erneut.</value></data>
+  <data name="ProjectDocsAttachTitle" xml:space="preserve"><value>Datei / PDF-Seite anhängen…</value></data>
+  <data name="ProjectDocsAttachDetail" xml:space="preserve"><value>Bild, Dokument oder gerenderte PDF-Seite an den aktiven Chat anhängen.</value></data>
+  <data name="ProjectDocsAttachmentFilter" xml:space="preserve"><value>Unterstützte Dateien</value></data>
+  <data name="ProjectDocsAttachmentType" xml:space="preserve"><value>Dieser Dateityp wird nicht unterstützt.</value></data>
+  <data name="ProjectDocsAttachmentFileError" xml:space="preserve"><value>Die Datei konnte nicht gelesen werden. Wählen Sie eine vorhandene, nicht leere Datei ohne symbolische Links.</value></data>
+  <data name="ProjectDocsAttachmentFileLimit" xml:space="preserve"><value>Die Datei darf höchstens 4 MiB groß sein.</value></data>
+  <data name="ProjectDocsAttachmentPdfLimit" xml:space="preserve"><value>Die PDF-Datei darf höchstens 25 MiB groß sein.</value></data>
+  <data name="ProjectDocsAttachmentRejected" xml:space="preserve"><value>Der Anhang konnte nicht hinzugefügt werden. Prüfen Sie, ob der Chat zum Schreiben bereit ist und Platz für weitere Anhänge hat.</value></data>
+  <data name="ProjectDocsAttachmentAdded" xml:space="preserve"><value>{0} wurde dem Chat-Entwurf hinzugefügt.</value></data>
+  <data name="ProjectDocsChatChanged" xml:space="preserve"><value>Der ausgewählte Chat hat gewechselt oder ist nicht mehr bereit. Wählen Sie den gewünschten Chat und versuchen Sie es erneut.</value></data>
+  <data name="ProjectDocsPdfTitle" xml:space="preserve"><value>PDF-Seite auswählen</value></data>
+  <data name="ProjectDocsPdfPage" xml:space="preserve"><value>Seitennummer (beginnend bei 1)</value></data>
+  <data name="ProjectDocsPdfResolution" xml:space="preserve"><value>Auflösung</value></data>
+  <data name="ProjectDocsPdfStandard" xml:space="preserve"><value>Standard (1536 px)</value></data>
+  <data name="ProjectDocsPdfCompact" xml:space="preserve"><value>Kompakt (1024 px)</value></data>
+  <data name="ProjectDocsAttachPage" xml:space="preserve"><value>Seite anhängen</value></data>
+  <data name="ProjectDocsPdfInvalidPage" xml:space="preserve"><value>Geben Sie eine ganze Seitennummer ab 1 ein.</value></data>
+  <data name="ProjectDocsPdfRenderError" xml:space="preserve"><value>Die PDF-Seite konnte nicht gerendert werden.</value></data>
+  <data name="ProjectDocsPdfEncrypted" xml:space="preserve"><value>Die PDF-Datei ist passwortgeschützt.</value></data>
+  <data name="ProjectDocsPdfRange" xml:space="preserve"><value>Die gewählte Seite liegt außerhalb des Dokuments. Seiten im Dokument: {0}.</value></data>
+  <data name="ProjectDocsPdfImageLimit" xml:space="preserve"><value>Das gerenderte Bild ist zu groß. Versuchen Sie die kompakte Auflösung.</value></data>
+  <data name="ProjectDocsPdfTimeout" xml:space="preserve"><value>Das Rendern der PDF-Seite hat länger als 15 Sekunden gedauert.</value></data>
 </root>

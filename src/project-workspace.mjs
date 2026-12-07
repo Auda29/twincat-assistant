@@ -8,6 +8,11 @@ export function projectKey(solution, project) {
   return createHash('sha256').update(JSON.stringify({ version: 2, solution, project })).digest('hex');
 }
 
+// Derive the server input from the managed workspace, outside its settings receipt.
+export function withProjectDocsSettings(settings, workspace) {
+  return { ...settings, projectDocs: { config: join(workspace, 'project-docs.json') } };
+}
+
 async function optionalJson(file) {
   const stat = await lstat(file).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
   if (!stat) return null;

@@ -320,7 +320,11 @@ try {
         ((Get-ViewField '_previewPopup').ReadLocalValue($taskIsOpen) -eq $false) -and
         [Windows.Automation.AutomationProperties]::GetName($taskAttachRow) -like 'Aktuellen Baustein als Snapshot anh*ngen' -and
         -not $taskAttachRow.IsEnabled -and
-        [Windows.Automation.AutomationProperties]::GetName($taskItems[5]) -like '*Baustein automatisch anh*ngen') 'overflow contains the disabled snapshot action next to automatic attachment before chat readiness'
+        [Windows.Automation.AutomationProperties]::GetName($taskItems[7]) -like '*Baustein automatisch anh*ngen') 'overflow contains the disabled snapshot action and automatic attachment before chat readiness'
+    Assert-View ([Windows.Automation.AutomationProperties]::GetName($taskItems[5]) -like 'Projekt-Dokumente*' -and
+        [Windows.Automation.AutomationProperties]::GetHelpText($taskItems[5]) -eq 'Aus' -and -not $taskItems[5].IsEnabled -and
+        [Windows.Automation.AutomationProperties]::GetName($taskItems[6]) -like 'Datei / PDF-Seite anh*ngen*' -and
+        -not $taskItems[6].IsEnabled) 'project folders and file attachment are disabled before readiness'
     $taskLanguage = $taskAssembly.GetType('TwinCatAssistant.Native.HostText').GetMethod('SetLanguage',[Reflection.BindingFlags]'Static,NonPublic,Public')
     $taskLanguage.Invoke($null,@('en'))
     Assert-View ([Windows.Automation.AutomationProperties]::GetName($taskAttachRow) -eq 'Attach active block as snapshot' -and

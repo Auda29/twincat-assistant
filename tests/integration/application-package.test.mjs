@@ -118,10 +118,10 @@ test('relocated package resolves and starts the protected launcher with syntheti
 test('two installed versions rebase managed profile and project on update and rollback', { skip: !canRunFixture, timeout: 300000 }, async t => {
   const parent = await mkdtemp(join(tmpdir(), 'tc-two-versions-'));
   let child;
-  async function invoke(root, module, input) {
+  async function invoke(root, module, input, confirmation = '') {
     const p = spawn(join(root, 'runtime/node/node.exe'), [join(root, 'src', module)], { env, cwd: parent, stdio: ['pipe','pipe','pipe'], windowsHide: true });
     let out = '', err = ''; p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { err += d; });
-    p.stdin.end(JSON.stringify(input) + '\n');
+    p.stdin.end(JSON.stringify(input) + '\n' + confirmation);
     const [code] = await once(p, 'exit'); assert.equal(code, 0, err + out); return JSON.parse(out.trim());
   }
   async function start(root, state, mcpConfig) {
@@ -137,19 +137,21 @@ test('two installed versions rebase managed profile and project on update and ro
   try {
     const staged = await fixture(parent);
     const installation = join(parent, 'installation'); const versions = join(installation, 'versions');
-    const v1 = join(versions, '1.0.0', 'application'), v2 = join(versions, '2.0.0', 'application');
-    await mkdir(join(versions, '1.0.0'), { recursive:true }); await rename(staged, v1);
-    await rm(join(v1, 'application-manifest.json')); await createManifest(v1, {version:'1.0.0', architecture:process.arch});
-    await mkdir(join(versions, '2.0.0'), {recursive:true}); await cp(v1, v2, {recursive:true});
-    await rm(join(v2, 'application-manifest.json')); await createManifest(v2, {version:'2.0.0', architecture:process.arch});
+    const version1 = '0.2.1', version2 = '0.2.1+relocated';
+    const v1 = join(versions, version1, 'application'), v2 = join(versions, version2, 'application');
+    await mkdir(join(versions, version1), { recursive:true }); await rename(staged, v1);
+    await rm(join(v1, 'application-manifest.json')); await createManifest(v1, {version:version1, architecture:process.arch});
+    await mkdir(join(versions, version2), {recursive:true}); await cp(v1, v2, {recursive:true});
+    await rm(join(v2, 'application-manifest.json')); await createManifest(v2, {version:version2, architecture:process.arch});
     await writeFile(join(installation, '.assistant-install-root'), 'TwinCatAssistant installation v1');
-    const select = async version => writeFile(join(installation, 'state.json'), JSON.stringify({targetId:'tcxaeshell-x86-tc4024',current:version,previous:version === '1.0.0' ? '2.0.0' : '1.0.0'}));
+    const select = async (version, previous = version === version1 ? version2 : version1) =>
+      writeFile(join(installation, 'state.json'), JSON.stringify({targetId:'tcxaeshell-x86-tc4024',current:version,previous}));
     const state = join(parent, 'state'), settings = join(parent, 'mcp.json');
     await writeFile(settings, JSON.stringify({knowledge:{},engineering:{}}));
     const solution = join(parent, 'Synthetic.sln'), project = join(parent, 'Synthetic.plcproj');
     await writeFile(solution, 'synthetic'); await writeFile(project, '<Project/>');
     const request = {state, mcpConfig:settings, solution, project};
-    await select('1.0.0'); await start(v1,state,settings);
+    await select(version1); await start(v1,state,settings);
     const first = await invoke(v1, 'native-mcp.mjs', request);
     await t.test('packaged runtime environment accepts persisted embedded Python settings', async () => {
       await verifyManifest(v1);
@@ -161,10 +163,13 @@ test('two installed versions rebase managed profile and project on update and ro
     });
     const sentinels = [join(state,'data','chat-sentinel'),join(state,'home','login-sentinel'),join(first.workspace,'binding-sentinel')];
     for (const path of sentinels) await writeFile(path,'preserved');
+    const docsFile = join(first.workspace, 'project-docs.json');
+    const folderSelection = JSON.stringify({ version: 1, folders: [parent], exclusions: ['*.bak'] });
+    await writeFile(docsFile, folderSelection);
     const globalPath = join(state,'config/opencode.json'), scopedPath = join(first.workspace,'opencode.json');
     const olderGlobal = JSON.parse(await readFile(globalPath,'utf8'));
     const olderProject = JSON.parse(await readFile(scopedPath,'utf8'));
-    await select('2.0.0');
+    await select(version2);
     const widened = structuredClone(olderGlobal); widened.agents[ANALYSIS_PROFILE].permissions.push({action:'edit',resource:'*',effect:'allow'});
     await writeFile(globalPath,JSON.stringify(widened));
     await assert.rejects(invoke(v2,'native-mcp.mjs',request));
@@ -185,12 +190,41 @@ test('two installed versions rebase managed profile and project on update and ro
     let scoped = JSON.parse(await readFile(join(first.workspace,'opencode.json'),'utf8'));
     assert.equal(global.mcp.servers.knowledge.command[0],join(v2,'runtime/node/node.exe'));
     assert.equal(scoped.mcp.servers.engineering.command[0],join(v2,'runtime/node/node.exe'));
-    await select('1.0.0'); await start(v1,state,settings);
+    assert.equal(global.mcp.servers.project_docs, undefined);
+    assert.deepEqual(scoped.mcp.servers.project_docs.command, [join(v2,'runtime/node/node.exe'), join(v2,'src/project-docs-mcp.mjs'), docsFile]);
+    await select(version1); await start(v1,state,settings);
     const rolled = await invoke(v1, 'native-mcp.mjs', request); assert.equal(rolled.workspace,first.workspace);
     global = JSON.parse(await readFile(join(state,'config/opencode.json'),'utf8'));
     scoped = JSON.parse(await readFile(join(first.workspace,'opencode.json'),'utf8'));
     assert.equal(global.mcp.servers.knowledge.command[0],join(v1,'runtime/node/node.exe'));
     assert.equal(scoped.mcp.servers.engineering.command[0],join(v1,'runtime/node/node.exe'));
+    assert.deepEqual(scoped.mcp.servers.project_docs.command, [join(v1,'runtime/node/node.exe'), join(v1,'src/project-docs-mcp.mjs'), docsFile]);
+    assert.equal(await readFile(docsFile, 'utf8'), folderSelection);
+
+    await t.test('0.2.0 rollback and re-upgrade preserve the folder selection', async () => {
+      const released = '0.2.0';
+      const old = join(versions, released, 'application');
+      await cp(v1, old, { recursive: true, filter: path => path !== join(v1, 'src') && path !== join(v1, 'application-manifest.json') });
+      const archive = join(parent, 'released-source.tar');
+      await run('git', ['archive', '--output=' + archive, '9a269eb9b8f8d2e7f00d177b244589edc6fe0e28', 'src', 'scripts/application-manifest.mjs'], { cwd: repo });
+      await run('tar.exe', ['-xf', archive, '-C', old], { cwd: parent });
+      const integrity = join(old, 'src/package-integrity.mjs');
+      await writeFile(integrity, (await readFile(integrity, 'utf8')).replace('const requirePackage = false;', 'const requirePackage = true;'));
+      await writeFile(join(old, 'src/package-runtime.json'), '{"version":1}\n');
+      await createManifest(old, { version: released, architecture: process.arch });
+      await select(version1, released);
+      assert.deepEqual(await invoke(v1, 'rollback-policy.mjs', { state, target: old, installation }, 'swap-complete\n'),
+        { status: 'policy-ready' });
+      await select(released, version1);
+      assert.equal((await invoke(old, 'native-mcp.mjs', request)).workspace, first.workspace);
+      assert.equal(JSON.parse(await readFile(scopedPath)).mcp.servers.project_docs, undefined);
+      assert.equal(await readFile(docsFile, 'utf8'), folderSelection);
+      await select(version1, released);
+      assert.equal((await invoke(v1, 'native-mcp.mjs', request)).workspace, first.workspace);
+      assert.deepEqual(JSON.parse(await readFile(scopedPath)).mcp.servers.project_docs.command,
+        [join(v1,'runtime/node/node.exe'), join(v1,'src/project-docs-mcp.mjs'), docsFile]);
+      assert.equal(await readFile(docsFile, 'utf8'), folderSelection);
+    });
     for (const path of sentinels) assert.equal(await readFile(path,'utf8'),'preserved');
   } finally {
     if (child && child.exitCode === null) { child.stdin.end(); await Promise.race([once(child,'exit'),new Promise(r => setTimeout(r,5000))]); if (child.exitCode === null) child.kill(); }

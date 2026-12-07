@@ -10,7 +10,7 @@ import { EMBEDDED_PYTHON, KNOWLEDGE_MODULE, LEGACY_KNOWLEDGE } from '../../src/k
 
 const exec = promisify(execFile);
 const cleanup = { recursive: true, force: true, maxRetries: 12, retryDelay: 200 };
-const { version: currentVersion } = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
+const candidateVersion = '0.2.1';
 const helper = 'native/WindowsHost/bin/Release/net8.0-windows';
 const releases = [
   '7dc06ea636c201f42583de9b6a91e80f107ed61a',
@@ -29,6 +29,8 @@ const releases = [
 const policyCheckpoints = [
   '5704ba83c5966f327cf9b16797030c46dfe238e5',
   '714eff6144d05cd77d0111429da667873144833c',
+  '9a269eb9b8f8d2e7f00d177b244589edc6fe0e28',
+  '46f96a17697128721c6c1651a8a0f09dc2297d43',
 ];
 
 const imports = `
@@ -82,8 +84,8 @@ async function packaged(application, version, entries, revision) {
   await createManifest(application, { version, architecture: process.arch });
 }
 
-test('Beta 6–17, Slice 1 and Slice 2 round-trip through the current policy', {
-  skip: process.platform !== 'win32', timeout: 480000,
+test('C0, Beta 6–17 and 0.2.0 round-trip through the current policy', {
+  skip: process.platform !== 'win32', timeout: 720000,
 }, async t => {
   const parent = await mkdtemp(join(tmpdir(),'tc-knowledge-rollback-'));
   try {
@@ -94,12 +96,15 @@ test('Beta 6–17, Slice 1 and Slice 2 round-trip through the current policy', {
     for (const [index, revision] of [...releases, ...policyCheckpoints].entries()) {
       const beforeFocus = index === releases.length;
       const beforeBatch = index === releases.length + 1;
-      const beta = beforeFocus || beforeBatch ? 16 : index + 6;
-      await t.test(beforeBatch ? 'Slice 2 before staged change-sets' : beforeFocus ? 'Policy before active-object focus' : 'Beta ' + beta, async () => {
-        const installation = join(parent,'beta' + beta);
-        const oldVersion = '0.2.0-beta.' + beta;
-        const candidateVersion = oldVersion === currentVersion ? currentVersion + '+policy-test' : currentVersion;
-        const oldEntry = beta >= 15 ? EMBEDDED_PYTHON : LEGACY_KNOWLEDGE;
+      const beforeProjectDocs = index === releases.length + 2;
+      const c0 = index === releases.length + 3;
+      const beta = index < releases.length ? index + 6 : 16;
+      const release = c0 ? 'C0' : beforeProjectDocs ? '0.2.0' : beforeBatch ? 'Slice 2 before staged change-sets'
+        : beforeFocus ? 'Policy before active-object focus' : 'Beta ' + beta;
+      await t.test(release, async () => {
+        const installation = join(parent, 'release-' + index);
+        const oldVersion = c0 ? '0.1.0-dev.1' : beforeProjectDocs ? '0.2.0' : '0.2.0-beta.' + beta;
+        const oldEntry = !c0 && beta >= 15 ? EMBEDDED_PYTHON : LEGACY_KNOWLEDGE;
         const old = join(installation,'versions',oldVersion,'application');
         const current = join(installation,'versions',candidateVersion,'application');
         const state = join(installation,'profile');
@@ -131,7 +136,7 @@ test('Beta 6–17, Slice 1 and Slice 2 round-trip through the current policy', {
           }));
           const releasedPrompts = await promptTexts();
           const policyTexts = () => Promise.all(policyPaths.map(path => readFile(path, 'utf8').then(JSON.parse)));
-          const releasedPolicies = beforeBatch || beta === 17 ? await policyTexts() : null;
+          const releasedPolicies = c0 || beforeProjectDocs || beforeBatch || beta === 17 ? await policyTexts() : null;
 
           const assertTimeouts = async (catalog, execution) => {
             for (const dir of [join(state, 'config'), before.workspace]) {
@@ -139,10 +144,22 @@ test('Beta 6–17, Slice 1 and Slice 2 round-trip through the current policy', {
               assert.deepEqual(mcp.servers.knowledge.timeout, { startup: 600000, catalog, execution });
             }
           };
-          const priorTimeouts = beforeFocus || beforeBatch || beta === 17 ? [60000, 90000] : [15000, 30000];
+          const priorTimeouts = beforeFocus || beforeBatch || beforeProjectDocs || beta === 17 ? [60000, 90000] : [15000, 30000];
           await assertTimeouts(...priorTimeouts);
+          const projectDocs = join(before.workspace, 'project-docs.json');
+          await json(projectDocs, { version: 1, folders: [installation], exclusions: ['*.bak'] });
+          const folderSelection = await readFile(projectDocs);
+          const currentProjectArgs = c0 ? [solution, project] : [solution, project, owningProject];
+          const assertProjectDocs = async enabled => {
+            const [general, projectPolicy] = await policyTexts();
+            assert.equal(general.mcp.servers.project_docs, undefined);
+            assert.deepEqual(projectPolicy.mcp.servers.project_docs?.command, enabled
+              ? [join(current, 'runtime/node/node.exe'), join(current, 'src/project-docs-mcp.mjs'), projectDocs] : undefined);
+            assert.deepEqual(await readFile(projectDocs), folderSelection);
+          };
           await select(candidateVersion, oldVersion);
-          assert.equal((await run(current, prepare, solution, project, owningProject)).workspace, before.workspace);
+          assert.equal((await run(current, prepare, ...currentProjectArgs)).workspace, before.workspace);
+          await assertProjectDocs(true);
           await assertTimeouts(60000, 90000);
           assert.match((await promptTexts())[1]['twincat-readonly'], /Read the source directly before asking for an attachment/);
           assert.match((await promptTexts())[0]['twincat-editor'], /engineering_editor_plc_source_apply_batch/);
@@ -166,6 +183,7 @@ test('Beta 6–17, Slice 1 and Slice 2 round-trip through the current policy', {
 
           await select(oldVersion, candidateVersion);
           await assertTimeouts(...priorTimeouts);
+          await assertProjectDocs(false);
           assert.deepEqual(await promptTexts(), releasedPrompts);
           if (releasedPolicies) assert.deepEqual(await policyTexts(), releasedPolicies);
           assert.deepEqual(await run(old, inspect), {
@@ -181,11 +199,12 @@ test('Beta 6–17, Slice 1 and Slice 2 round-trip through the current policy', {
             ]);
             await assert.rejects(run(old, prepare, ...offline.files), /ENOENT/);
           }
-          const oldProjectArgs = beta >= 13 ? [solution, project, owningProject] : [solution, project];
+          const oldProjectArgs = !c0 && beta >= 13 ? [solution, project, owningProject] : [solution, project];
           assert.equal((await run(old, prepare, ...oldProjectArgs)).workspace, before.workspace);
 
           await select(candidateVersion, oldVersion);
-          assert.equal((await run(current, prepare, solution, project, owningProject)).workspace, before.workspace);
+          assert.equal((await run(current, prepare, ...currentProjectArgs)).workspace, before.workspace);
+          await assertProjectDocs(true);
           await assertTimeouts(60000, 90000);
           assert.deepEqual(await run(current, inspect), {
             configurationCurrent: true, executable: join(current,EMBEDDED_PYTHON),

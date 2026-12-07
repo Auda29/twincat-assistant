@@ -553,4 +553,47 @@ Affected changes ({2}):
 TwinCAT may already have applied changes. Inspect the project tree, editor contents, affected files and any available edit journal entries. Acknowledge your inspection to allow further changes.</value></data>
   <data name="EngineeringSourceBatchInspected" xml:space="preserve"><value>I inspected the changes</value></data>
   <data name="EngineeringSourceBatchAcknowledged" xml:space="preserve"><value>Inspection acknowledged for change-set {0}. Source changes are available again.</value></data>
+  <data name="ProjectDocsTitle" xml:space="preserve"><value>Project documents…</value></data>
+  <data name="ProjectDocsDescription" xml:space="preserve"><value>The assistant can search and read files in these folders in the project chat.</value></data>
+  <data name="ProjectDocsOff" xml:space="preserve"><value>Off</value></data>
+  <data name="ProjectDocsOneFolder" xml:space="preserve"><value>1 folder</value></data>
+  <data name="ProjectDocsFolderCount" xml:space="preserve"><value>{0} folders</value></data>
+  <data name="ProjectDocsUnavailable" xml:space="preserve"><value>Unavailable</value></data>
+  <data name="ProjectDocsAddFolder" xml:space="preserve"><value>Add folder…</value></data>
+  <data name="ProjectDocsAddSolution" xml:space="preserve"><value>Add solution folder</value></data>
+  <data name="ProjectDocsRemove" xml:space="preserve"><value>Remove</value></data>
+  <data name="ProjectDocsRemoveFolder" xml:space="preserve"><value>Remove folder {0}</value></data>
+  <data name="ProjectDocsExclude" xml:space="preserve"><value>Exclude files or folders (optional)</value></data>
+  <data name="ProjectDocsExcludeExamples" xml:space="preserve"><value>Enter one pattern per line, for example *.bak, archive/ or **/drafts/**.</value></data>
+  <data name="ProjectDocsProtection" xml:space="preserve"><value>Read-only access, symlink protection, and built-in exclusions such as .git, bin, obj, .env, *.key, and *.pfx are always active.</value></data>
+  <data name="ProjectDocsSave" xml:space="preserve"><value>Save</value></data>
+  <data name="ProjectDocsCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="ProjectDocsClose" xml:space="preserve"><value>Close</value></data>
+  <data name="ProjectDocsConfigError" xml:space="preserve"><value>The project document settings could not be read or saved.</value></data>
+  <data name="ProjectDocsFolderError" xml:space="preserve"><value>Choose an existing folder with no symbolic links or directory redirects in its path.</value></data>
+  <data name="ProjectDocsFolderLimit" xml:space="preserve"><value>You can add up to 16 folders.</value></data>
+  <data name="ProjectDocsExclusionsError" xml:space="preserve"><value>Check the exclusions. Use up to 128 patterns with at most 256 characters each.</value></data>
+  <data name="ProjectDocsProjectChanged" xml:space="preserve"><value>The active project changed. Open Project documents again.</value></data>
+  <data name="ProjectDocsAttachTitle" xml:space="preserve"><value>Attach file or PDF page…</value></data>
+  <data name="ProjectDocsAttachDetail" xml:space="preserve"><value>Attach an image, document, or rendered PDF page to the active chat.</value></data>
+  <data name="ProjectDocsAttachmentFilter" xml:space="preserve"><value>Supported files</value></data>
+  <data name="ProjectDocsAttachmentType" xml:space="preserve"><value>This file type is unsupported.</value></data>
+  <data name="ProjectDocsAttachmentFileError" xml:space="preserve"><value>Could not read the file. Choose an existing nonempty file with no symbolic links.</value></data>
+  <data name="ProjectDocsAttachmentFileLimit" xml:space="preserve"><value>The file must be 4 MiB or smaller.</value></data>
+  <data name="ProjectDocsAttachmentPdfLimit" xml:space="preserve"><value>The PDF must be 25 MiB or smaller.</value></data>
+  <data name="ProjectDocsAttachmentRejected" xml:space="preserve"><value>Could not add the attachment. Check that the chat is ready and has room for another attachment.</value></data>
+  <data name="ProjectDocsAttachmentAdded" xml:space="preserve"><value>Added {0} to the chat draft.</value></data>
+  <data name="ProjectDocsChatChanged" xml:space="preserve"><value>The selected chat changed or is no longer ready. Select the intended chat and try again.</value></data>
+  <data name="ProjectDocsPdfTitle" xml:space="preserve"><value>Select PDF page</value></data>
+  <data name="ProjectDocsPdfPage" xml:space="preserve"><value>Page number (starting at 1)</value></data>
+  <data name="ProjectDocsPdfResolution" xml:space="preserve"><value>Resolution</value></data>
+  <data name="ProjectDocsPdfStandard" xml:space="preserve"><value>Standard (1536 px)</value></data>
+  <data name="ProjectDocsPdfCompact" xml:space="preserve"><value>Compact (1024 px)</value></data>
+  <data name="ProjectDocsAttachPage" xml:space="preserve"><value>Attach page</value></data>
+  <data name="ProjectDocsPdfInvalidPage" xml:space="preserve"><value>Enter a whole page number of 1 or higher.</value></data>
+  <data name="ProjectDocsPdfRenderError" xml:space="preserve"><value>Could not render the PDF page.</value></data>
+  <data name="ProjectDocsPdfEncrypted" xml:space="preserve"><value>The PDF is password-protected.</value></data>
+  <data name="ProjectDocsPdfRange" xml:space="preserve"><value>The selected page is outside the document. Pages in the document: {0}.</value></data>
+  <data name="ProjectDocsPdfImageLimit" xml:space="preserve"><value>The rendered image is too large. Try Compact resolution.</value></data>
+  <data name="ProjectDocsPdfTimeout" xml:space="preserve"><value>Rendering the PDF page took longer than 15 seconds.</value></data>
 </root>

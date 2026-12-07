@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { ANALYSIS_PROFILE, DEBUG_PROFILE, EDITOR_PROFILE, PREVIOUS_ANALYSIS_PROMPTS, analysisSystemPrompt } from '../src/agent-prompts.mjs';
-import { createOpenCodeConfig, previousBeta16OpenCodeConfig, previousFocusOpenCodeConfig, previousBatchOpenCodeConfig, previousOpenCodeConfigs, previousPolicyConfig } from '../src/config.mjs';
+import { createOpenCodeConfig, previousBeta16OpenCodeConfig, previousFocusOpenCodeConfig, previousBatchOpenCodeConfig, previousProjectDocsOpenCodeConfig, previousOpenCodeConfigs, previousPolicyConfig } from '../src/config.mjs';
+import { PROJECT_DOCS_ACTIONS } from '../src/project-docs-store.mjs';
 import { initializeState, inspectState } from '../src/state.mjs';
 import { upgradeProfileConfiguration } from '../src/profile-update.mjs';
 import { prepareLaunch } from '../src/launcher.mjs';
@@ -84,10 +85,15 @@ test('only the exact earlier profile configuration is accepted; other changes st
   } finally { await rm(parent, { recursive: true, force: true }); }
 });
 
-test('managed Beta 6–16, Slice 1 and Slice 2 global policies migrate in place with the same settings', async t => {
+test('managed Beta 6–17 and 0.2.0 global policies migrate in place with the same settings', async t => {
   const capturedBeta13 = previousOpenCodeConfigs({ knowledge: fixtureKnowledge, engineering: fixtureEngineering }, fixtureRuntime)
     .find(config => config.agents[ANALYSIS_PROFILE].system === BETA13_ANALYSIS_PROMPTS.profile[3]);
   assert.equal(policyHash(capturedBeta13), 'ba3738356f2275434c4fed0f5225f261ba1d4fdc45477dd2e36871da064fb310');
+  // Captured from the released native-v0.2.0 generator using the same scope.
+  const released = previousProjectDocsOpenCodeConfig({ knowledge: fixtureKnowledge, engineering: fixtureEngineering }, fixtureRuntime);
+  assert.equal(policyHash(released), 'f2ba0ce6799c046acb937dade8e127709f1d1706c058b6b2a531ad8947837bb9');
+  const project = previousProjectPolicies({ knowledge: fixtureKnowledge, engineering: fixtureEngineering }, fixtureRuntime).at(-1);
+  assert.equal(policyHash(project), 'ed9285c2a7a87bb3bf09191c8ff391404297d084012ec97a21ded9ec84b6b54f');
 
   const parent = await mkdtemp(join(tmpdir(), 'tc-global-migration-'));
   try {
@@ -104,19 +110,26 @@ test('managed Beta 6–16, Slice 1 and Slice 2 global policies migrate in place 
     const beta16 = previousBeta16OpenCodeConfig(scoped, {});
     const beforeFocus = previousFocusOpenCodeConfig(scoped, {});
     const beforeBatch = previousBatchOpenCodeConfig(scoped, {});
+    const beforeProjectDocs = previousProjectDocsOpenCodeConfig(scoped, {});
     for (const [release, previous] of Object.entries({ beta6, 'Beta 7–9': beta9, beta10, beta11, beta12, beta13,
-      'Beta 14–16': beta16, 'Before active-object focus': beforeFocus, 'Slice 2 before staged change-sets': beforeBatch })) {
+      'Beta 14–16': beta16, 'Before active-object focus': beforeFocus, 'Slice 2 before staged change-sets': beforeBatch,
+      '0.2.0': beforeProjectDocs })) {
       await t.test(release, async () => {
         const root = join(parent, release, 'operator-state');
         const paths = await initializeState(root, scoped);
         await writeFile(paths.configPath, json(previous));
         const before = await readFile(paths.settingsPath);
-        const [catalog, execution] = previous === beforeFocus || previous === beforeBatch ? [60000, 90000] : [15000, 30000];
-        assert.doesNotMatch(previous.agents[EDITOR_PROFILE].system, /plc_source_apply_batch/);
+        const [catalog, execution] = [beforeFocus, beforeBatch, beforeProjectDocs].includes(previous) ? [60000, 90000] : [15000, 30000];
+        if (previous !== beforeProjectDocs) assert.doesNotMatch(previous.agents[EDITOR_PROFILE].system, /plc_source_apply_batch/);
+        assert.ok(Object.values(previous.agents).every(agent => !agent.system.includes('project_docs_')));
         assert.deepEqual(previous.mcp.servers.knowledge.timeout, { startup: 600000, catalog, execution });
         assert.equal((await inspectState(root)).configurationCurrent, false);
         assert.equal(await upgradeProfileConfiguration(root), true);
-        assert.deepEqual(JSON.parse(await readFile(paths.configPath)), createOpenCodeConfig(scoped));
+        const current = JSON.parse(await readFile(paths.configPath));
+        assert.deepEqual(current, createOpenCodeConfig(scoped));
+        assert.equal(current.mcp.servers.project_docs, undefined);
+        for (const agent of Object.values(current.agents))
+          for (const action of PROJECT_DOCS_ACTIONS) assert.ok(agent.permissions.some(rule => rule.action === action && rule.effect === 'allow'));
         assert.deepEqual(await readFile(paths.settingsPath), before);
       });
     }
@@ -138,7 +151,7 @@ async function project() {
   return { root, request, first, plcproj };
 }
 
-test('earlier project configurations including Beta 16 upgrade in place, preserving identity and project files', async () => {
+test('earlier project configurations including Beta 16 and 0.2.0 upgrade in place', async () => {
   const f = await project();
   try {
     const config = join(f.first.workspace, 'opencode.json');
@@ -167,16 +180,24 @@ test('earlier project configurations including Beta 16 upgrade in place, preserv
     const earlier = previousProjectPolicies({ ...settingsValue, engineering: {
       ...settingsValue.engineering, config: join(f.first.workspace, 'engineering.json'),
     } }, {});
-    await writeFile(config, json(earlier.at(-2)));
+    await writeFile(config, json(earlier.at(-3)));
     await writeFile(join(f.first.workspace, '.configuration.json'), JSON.stringify({ version: 1,
       solution: JSON.parse(receipt).solution, project: JSON.parse(receipt).project, before: settingsValue, after: settingsValue }));
     await prepareNativeProject(f.request);
     assert.deepEqual(JSON.parse(await readFile(config, 'utf8')), current);
     assert.deepEqual(current.mcp.servers.knowledge.timeout, { startup: 600000, catalog: 60000, execution: 90000 });
     await assert.rejects(readFile(join(f.first.workspace, '.configuration.json')), { code: 'ENOENT' });
-    await writeFile(config, json(earlier.at(-1)));
-    await prepareNativeProject(f.request);
-    assert.deepEqual(JSON.parse(await readFile(config, 'utf8')), current);
+    const projectDocsFile = join(f.first.workspace, 'project-docs.json');
+    const folderSelection = json({ version: 1, folders: [f.root], exclusions: ['*.bak'] });
+    await writeFile(projectDocsFile, folderSelection);
+    for (const previous of earlier.slice(-2)) {
+      assert.equal(previous.mcp.servers.project_docs, undefined);
+      await writeFile(config, json(previous));
+      await prepareNativeProject(f.request);
+      assert.deepEqual(JSON.parse(await readFile(config, 'utf8')), current);
+      assert.equal(current.mcp.servers.project_docs.command[2], projectDocsFile);
+      assert.equal(await readFile(projectDocsFile, 'utf8'), folderSelection);
+    }
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 

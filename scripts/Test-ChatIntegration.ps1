@@ -393,8 +393,35 @@ try {
     Assert-Integration ((Field '_strip').Visibility -eq [Windows.Visibility]::Visible -and (Field '_browser').Visibility -eq [Windows.Visibility]::Visible) 'mounting the real chat completes loading'
     Assert-DockingOverlays
     if ($McpSettingsPath) {
-        Wait-JS "window.__twinCatChat.state().mcp.filter(s=>s.status==='connected').length===2" $(if($KnowledgeStateSource){600}else{45})
+        Wait-JS "window.__twinCatChat.state().mcp.filter(s=>s.status==='connected').length===3 && window.__twinCatChat.state().mcp.some(s=>s.name==='project_docs' && s.status==='connected')" $(if($KnowledgeStateSource){600}else{45})
         Assert-Integration ((Field '_chatSelection').directory.Replace('\','/').Contains('/projects/')) 'native project chat uses its isolated MCP workspace'
+        $taskDocsStatus = $taskControl.GetType().GetMethod('ProjectDocsStatus',$taskFlags)
+        $taskDocsWorkspace = $taskControl.GetType().GetMethod('ActiveProjectDocsWorkspace',$taskFlags).Invoke($taskControl,@())
+        $taskDocsPath = Join-Path $taskDocsWorkspace 'project-docs.json'
+        Assert-Integration ($taskDocsStatus.Invoke($taskControl,@($taskDocsWorkspace)) -eq 'Aus') 'project documents default to off'
+        $taskDocsFixture = Join-Path $taskRoot 'synthetic-documents'
+        [IO.Directory]::CreateDirectory($taskDocsFixture) | Out-Null
+        $taskDocsStore = $taskAssembly.GetType('TwinCatAssistant.Native.ProjectDocsConfigStore')
+        $taskDocsStore.GetMethod('Write',[Reflection.BindingFlags]'Static,NonPublic').Invoke($null,
+            [object[]]@($taskDocsWorkspace,[string[]]@($taskDocsFixture),[string[]]@('*.bak')))
+        Assert-Integration ($taskDocsStatus.Invoke($taskControl,@($taskDocsWorkspace)) -eq '1 Ordner' -and
+            (Get-Content -LiteralPath $taskDocsPath -Raw | ConvertFrom-Json).exclusions[0] -eq '*.bak') 'project document status reads the saved folders and exclusions'
+    }
+    if ((JS 'typeof window.__twinCatSource?.attachFile') -eq '"function"') {
+        Wait-Native { (Field '_chatSelection').presentationReady } 'file attachment composer'
+        $taskFileSelection = Field '_chatSelection'
+        $taskAttachFile = $taskControl.GetType().GetMethod('AttachProjectFileToComposerAsync',$taskFlags)
+        $taskFileData = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('native attachment fixture'))
+        Await-Task ($taskAttachFile.Invoke($taskControl,[object[]]@($taskFileSelection,(Field '_chatDocumentGeneration'),
+            'native-fixture.txt','text/plain',$taskFileData))) | Out-Null
+        Assert-Integration ((JS 'window.__twinCatSource.stores.input.getState().attachedFiles.some(file=>file.filename==="native-fixture.txt" && file.mimeType==="text/plain")') -eq 'true') 'native file attachment stages a local draft file'
+        $taskStaleRejected = $false
+        try {
+            Await-Task ($taskAttachFile.Invoke($taskControl,[object[]]@($taskFileSelection,((Field '_chatDocumentGeneration')-1),
+                'stale-fixture.txt','text/plain',$taskFileData))) | Out-Null
+        } catch { $taskStaleRejected = $true }
+        Assert-Integration ($taskStaleRejected -and (JS '!window.__twinCatSource.stores.input.getState().attachedFiles.some(file=>file.filename==="stale-fixture.txt")') -eq 'true') 'native file attachment refuses a stale chat document'
+        JS 'window.__twinCatSource.stores.input.getState().clearAttachedFiles()' | Out-Null
     }
     if ($KnowledgeStateSource) {
         Assert-Integration ((Field '_knowledgeState').ready -and (Field '_knowledgeState').topics -gt 49000) 'the real installed German corpus is recognized in an isolated native chat profile'
@@ -688,7 +715,7 @@ console.log(JSON.stringify({ backendStarts: status.backendStarts, backendConnect
         (Field '_bannerText').Text.Contains('ist aus')) 'turning automatic attachment off shows its visible confirmation'
     (Field '_bannerDismiss').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
     Pump 100
-    Assert-Integration ((Field '_noticeText') -eq $null -and ((Field '_banner').Visibility -eq [Windows.Visibility]::Collapsed -or ($taskMissingCorpus -and (Field '_bannerText').Text.Contains('kein Dokumentationskorpus')))) 'the native dismiss button clears a visible notice'
+    Assert-Integration ((Field '_noticeText') -eq $null -and -not (Field '_bannerDismiss').IsVisible) 'the native dismiss button clears a visible notice'
     $global:taskIntegrationSnapshot = $null
     $taskControl.GetType().GetMethod('RenderContext',$taskFlags).Invoke($taskControl,[object[]]@($null,'Synthetic unsupported editor'))
     Invoke-Chat 'PollChatSelectionAsync'
@@ -704,8 +731,8 @@ console.log(JSON.stringify({ backendStarts: status.backendStarts, backendConnect
     Assert-Integration ($taskControl.GetType().GetMethod('CanPromptCurrentChat',$taskFlags).Invoke($taskControl,@())) 'general chat accepts normal conversation without a project wizard'
     Assert-Integration (-not (Snapshot-MenuState).Item4) 'general chat does not authorize native source disclosure'
     if ($McpSettingsPath) {
-        Wait-JS "window.__twinCatChat.state().mcp.some(s=>s.name==='knowledge') && !window.__twinCatChat.state().mcp.some(s=>s.name==='engineering')"
-        Assert-Integration $true 'a general chat has Knowledge tools and no engineering server'
+        Wait-JS "window.__twinCatChat.state().mcp.some(s=>s.name==='knowledge') && !window.__twinCatChat.state().mcp.some(s=>['engineering','project_docs'].includes(s.name))"
+        Assert-Integration $true 'a general chat has Knowledge tools without project servers'
     }
     Set-Snapshot 'PLC_A'
     if ((JS '!!window.__twinCatSource') -eq 'true') {

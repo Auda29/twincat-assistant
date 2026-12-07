@@ -25,7 +25,8 @@ export function rebasePackageSettings(settings) {
 export async function previousPackageRuntime(actual, settings) {
   if (!requirePackage) return null;
   const servers = actual?.mcp?.servers;
-  const commands = [settings.knowledge?.bridge ? servers?.knowledge?.command : null, servers?.engineering?.command].filter(Array.isArray);
+  const commands = [settings.knowledge?.bridge ? servers?.knowledge?.command : null, servers?.engineering?.command,
+    servers?.project_docs?.command].filter(Array.isArray);
   const nodes = [...new Set(commands.map(command => command[0]))];
   // A CLI profile may invoke Knowledge directly, without a Node broker.
   const knowledgeRoot = managedKnowledgeRoot(settings.knowledge?.executable);
@@ -61,6 +62,7 @@ export async function previousPackageRuntime(actual, settings) {
   const marker = JSON.parse(await readFile(join(oldRoot, 'src', 'package-runtime.json'), 'utf8'));
   if (JSON.stringify(marker) !== JSON.stringify({ version: 1 })) throw new Error('Previous package marker mismatch');
   const required = ['runtime/node/node.exe', 'src/knowledge-client.mjs',
+    ...(servers?.project_docs ? ['src/project-docs-mcp.mjs'] : []),
     ...(settings.engineering ? ['runtime/mcp/engineering/packages/mcp/dist/index.js'] : [])];
   for (const manifest of [oldManifest, currentManifest]) {
     const paths = new Set(manifest.files.map(file => file.path));
@@ -70,5 +72,6 @@ export async function previousPackageRuntime(actual, settings) {
       || !samePath(settings.knowledge.executable, join(oldRoot, inventoriedKnowledgeEntry(oldManifest))))) return null;
   const oldEngineering = join(oldRoot, 'runtime/mcp/engineering/packages/mcp/dist/index.js');
   if (settings.engineering && !samePath(settings.engineering.entrypoint, oldEngineering)) return null;
-  return { node, knowledgeClient: join(oldRoot, 'src', 'knowledge-client.mjs'), knowledgePackageRoot: oldRoot };
+  return { node, knowledgeClient: join(oldRoot, 'src', 'knowledge-client.mjs'),
+    projectDocsClient: join(oldRoot, 'src', 'project-docs-mcp.mjs'), knowledgePackageRoot: oldRoot };
 }

@@ -3,12 +3,14 @@ import { fileURLToPath } from 'node:url';
 import { Config } from '@opencode/schema';
 import { Schema } from 'effect';
 import { knowledgeServerCommand, validateKnowledgeExecutable } from './knowledge-command.mjs';
+import { PROJECT_DOCS_ACTIONS } from './project-docs-store.mjs';
 import {
   ANALYSIS_PROFILE, EDITOR_PROFILE, DEBUG_PROFILE, previousAnalysisPrompts, analysisSystemPrompt,
   editorSystemPrompt, debugSystemPrompt, previousBeta9DebugSystemPrompt,
   previousC3EditorSystemPrompt, previousC4EditorSystemPrompt, previousBeta10EditorSystemPrompt,
   previousBeta11EditorSystemPrompt, previousBeta11DebugSystemPrompt,
   previousBeta12EditorSystemPrompt, previousBeta12DebugSystemPrompt, STATIC_TOPOLOGY_TOOLS, STATIC_REFERENCE_TOOLS,
+  previousProjectDocsAnalysisSystemPrompt, previousProjectDocsEditorSystemPrompt, previousProjectDocsDebugSystemPrompt,
 } from './agent-prompts.mjs';
 import { C2_ANALYSIS_PROMPTS } from './analysis-prompts-c2.mjs';
 import { BETA12_ANALYSIS_PROMPTS } from './analysis-prompts-beta12.mjs';
@@ -31,7 +33,7 @@ function absolute(value) {
   }
 }
 export function validateSettings(settings) {
-  object(settings, ['knowledge', 'engineering', 'provider', 'model', 'sourceCodeDisclosureAccepted']);
+  object(settings, ['knowledge', 'engineering', 'projectDocs', 'provider', 'model', 'sourceCodeDisclosureAccepted']);
   if (settings.knowledge !== undefined) {
     object(settings.knowledge, ['executable', 'config', 'startupTimeout', 'bridge']);
     absolute(settings.knowledge.executable);
@@ -44,6 +46,10 @@ export function validateSettings(settings) {
   if (settings.engineering !== undefined) {
     object(settings.engineering, ['entrypoint', 'config']);
     absolute(settings.engineering.entrypoint); absolute(settings.engineering.config);
+  }
+  if (settings.projectDocs !== undefined) {
+    object(settings.projectDocs, ['config']);
+    absolute(settings.projectDocs.config);
   }
   if (settings.sourceCodeDisclosureAccepted !== undefined && typeof settings.sourceCodeDisclosureAccepted !== 'boolean') {
     throw new Error('Invalid source code disclosure settings');
@@ -74,7 +80,8 @@ const LEGACY_READ_TOOLS = Object.freeze([
   'engineering_plc_describe_library',
 ]);
 const BETA13_READ_TOOLS = Object.freeze([...LEGACY_READ_TOOLS, ...STATIC_TOPOLOGY_TOOLS]);
-export const READ_TOOLS = Object.freeze([...BETA13_READ_TOOLS, ...STATIC_REFERENCE_TOOLS]);
+const BEFORE_PROJECT_DOCS_READ_TOOLS = Object.freeze([...BETA13_READ_TOOLS, ...STATIC_REFERENCE_TOOLS]);
+export const READ_TOOLS = Object.freeze([...BEFORE_PROJECT_DOCS_READ_TOOLS, ...PROJECT_DOCS_ACTIONS]);
 export const KNOWLEDGE_TIMEOUTS = Object.freeze({ catalog: 60000, execution: 90000 });
 const LEGACY_KNOWLEDGE_TIMEOUTS = { catalog: 15000, execution: 30000 };
 
@@ -84,7 +91,8 @@ function createBaseOpenCodeConfig(settings, runtime, era) {
   settings = validateSettings(settings);
   const servers = {};
   const historicalPrompts = { legacy: BETA12_ANALYSIS_PROMPTS, beta13: BETA13_ANALYSIS_PROMPTS }[era];
-  const readTools = { legacy: LEGACY_READ_TOOLS, beta13: BETA13_READ_TOOLS }[era] ?? READ_TOOLS;
+  const readTools = { legacy: LEGACY_READ_TOOLS, beta13: BETA13_READ_TOOLS }[era]
+    ?? (era ? BEFORE_PROJECT_DOCS_READ_TOOLS : READ_TOOLS);
   const scope = { knowledge: Boolean(settings.knowledge), engineering: Boolean(settings.engineering) };
   if (settings.knowledge) {
     const backendCommand = knowledgeServerCommand(settings.knowledge, runtime.knowledgePackageRoot);
@@ -94,13 +102,21 @@ function createBaseOpenCodeConfig(settings, runtime, era) {
         ? [node, knowledgeClient, settings.knowledge.bridge]
         : backendCommand,
       timeout: { startup: settings.knowledge.startupTimeout ?? 15000,
-        ...(era && era !== 'before-focus' ? LEGACY_KNOWLEDGE_TIMEOUTS : KNOWLEDGE_TIMEOUTS) },
+        ...(['legacy', 'beta13', 'beta16'].includes(era) ? LEGACY_KNOWLEDGE_TIMEOUTS : KNOWLEDGE_TIMEOUTS) },
     };
   }
   if (settings.engineering) {
     servers.engineering = {
       type: 'local', protocol: 'legacy', codemode: false,
       command: [node, settings.engineering.entrypoint, '--config', settings.engineering.config],
+      timeout: { startup: 15000, catalog: 15000, execution: 30000 },
+    };
+  }
+  if (!era && settings.projectDocs) {
+    const projectDocsClient = runtime.projectDocsClient ?? fileURLToPath(new URL('./project-docs-mcp.mjs', import.meta.url));
+    servers.project_docs = {
+      type: 'local', protocol: '2026-07-28', codemode: false,
+      command: [node, projectDocsClient, settings.projectDocs.config],
       timeout: { startup: 15000, catalog: 15000, execution: 30000 },
     };
   }
@@ -123,7 +139,8 @@ function createBaseOpenCodeConfig(settings, runtime, era) {
         ],
         system: historicalPrompts
           ? historicalPrompts.profile[2 * Number(scope.knowledge) + Number(scope.engineering)]
-          : analysisSystemPrompt(scope),
+          : era ? previousProjectDocsAnalysisSystemPrompt(scope)
+            : analysisSystemPrompt(scope, { projectDocs: Boolean(settings.projectDocs) }),
       },
     },
     experimental: {
@@ -160,13 +177,20 @@ export function previousBatchOpenCodeConfig(settings, runtime) {
   return createModernProfileConfig(settings, runtime, 'before-batch');
 }
 
+export function previousProjectDocsOpenCodeConfig(settings, runtime) {
+  return createModernProfileConfig(settings, runtime, 'before-project-docs');
+}
+
 function createModernProfileConfig(settings, runtime, era) {
-  const prompt = { activeObjectFocus: era === undefined || era === 'before-batch', stagedChangeSet: era === undefined };
+  const stagedChangeSet = era === undefined || era === 'before-project-docs';
+  const prompt = { activeObjectFocus: stagedChangeSet || era === 'before-batch', stagedChangeSet };
   const editorActions = prompt.stagedChangeSet ? DEVELOPMENT_EDITOR_ACTIONS : BEFORE_BATCH_EDITOR_ACTIONS;
+  const editor = era ? previousProjectDocsEditorSystemPrompt : editorSystemPrompt;
+  const debug = era ? previousProjectDocsDebugSystemPrompt : debugSystemPrompt;
   return createNativeProfileConfig(settings, runtime, [
-    [EDITOR_PROFILE, editorDescription, editorActions, () => editorSystemPrompt(prompt)],
-    [DEBUG_PROFILE, debugDescription, DEBUG_ACTIONS, () => debugSystemPrompt(prompt)],
-  ], [...ANALYSIS_ACTIONS, ...editorActions, ...DEBUG_ACTIONS], era === 'before-batch' ? undefined : era);
+    [EDITOR_PROFILE, editorDescription, editorActions, () => editor(prompt)],
+    [DEBUG_PROFILE, debugDescription, DEBUG_ACTIONS, () => debug(prompt)],
+  ], [...ANALYSIS_ACTIONS, ...editorActions, ...DEBUG_ACTIONS], era);
 }
 
 function createNativeProfileConfig(settings, runtime, nativeAgents, nativeActions, era) {
@@ -236,5 +260,5 @@ export function previousOpenCodeConfigs(settings = {}, runtime = {}) {
   return [c3, beta6, beta9, beta10, beta11, beta12, beta13, ...earlierPrompts.map(system => previousPolicyConfig(settings, runtime, system)),
     ...(scope.knowledge ? [previousBeta16OpenCodeConfig(settings, runtime)] : []),
     previousPolicyConfig(settings, runtime, c2, { typedKnowledge: true }), previousFocusOpenCodeConfig(settings, runtime),
-    previousBatchOpenCodeConfig(settings, runtime)];
+    previousBatchOpenCodeConfig(settings, runtime), previousProjectDocsOpenCodeConfig(settings, runtime)];
 }

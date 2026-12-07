@@ -668,6 +668,11 @@ namespace TwinCatAssistant.Native
                 _snapshotMenuRow = MenuRow(snapshot.icon, snapshot.label, snapshot.detail ?? "", snapshot.enabled, AttachClickAsync, closeOnClick: false);
                 _snapshotMenuIcon = snapshot.icon;
                 _snapshotMenuRow.detail.Visibility = snapshot.detail == null ? Visibility.Collapsed : Visibility.Visible;
+                var docsWorkspace = ActiveProjectDocsWorkspace();
+                MenuRow("book", HostText.Get("ProjectDocsTitle"), ProjectDocsStatus(docsWorkspace),
+                    docsWorkspace != null, ShowProjectDocsAsync);
+                MenuRow("attach", HostText.Get("ProjectDocsAttachTitle"), HostText.Get("ProjectDocsAttachDetail"),
+                    CanAttachProjectFile(), AttachProjectFileAsync);
                 MenuRow("attach", HostText.Get("H105"), HostText.Get("H106"), true, ToggleAutoAttachAsync, MenuSwitch(_chatPreferences.AutoAttach));
                 MenuRow("debug", HostText.Get("AutoDebugLabel"), HostText.Get("AutoDebugDetail"), true, ToggleAutoDebugAsync, MenuSwitch(_chatPreferences.AutoDebug));
                 // Model providers: a single choice among the connected ones.

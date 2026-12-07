@@ -107,6 +107,18 @@ function transaction(db, run, mode = 'IMMEDIATE') {
   }
 }
 
+async function asyncTransaction(db, run, mode) {
+  db.exec('BEGIN ' + mode);
+  try {
+    const result = await run();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    if (db.isTransaction) db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 function initialize(db) {
   const version = () => db.prepare('PRAGMA user_version').get().user_version;
   if (version() === 0) {
@@ -537,7 +549,7 @@ function* matchingLocations(chunk, term, caseSensitive) {
   }
 }
 
-function findMatches(db, roots, options) {
+async function findMatches(db, roots, options) {
   const { query, maxMatches = 30, caseSensitive = false, signal, literalScanByteLimit = candidateBytes } = options;
   const scanByteLimit = Math.min(literalScanByteLimit, candidateBytes);
   const term = caseSensitive ? query : query.toLowerCase();
@@ -611,6 +623,10 @@ function findMatches(db, roots, options) {
         if (scanPartial || truncated) break;
       }
       if (batchSize < scanBatchSize) break;
+      if (!scanPartial && !truncated) {
+        await new Promise(resolve => setImmediate(resolve));
+        signal?.throwIfAborted();
+      }
     }
     partial ||= scanPartial;
     if (tokens && (!rankedMatches || matches.length > rankedMatches)) queryMode = 'fts5+scan';
@@ -633,7 +649,7 @@ export async function searchProjectDocsIndex(store, options) {
     }
     if (roots.size) verifyIndex();
     const result = roots.size
-      ? transaction(db, () => findMatches(db, roots, options), 'DEFERRED')
+      ? await asyncTransaction(db, () => findMatches(db, roots, options), 'DEFERRED')
       : { matches: [], truncated: false, partial: false, queryMode: queryTokens(options.query) ? 'fts5' : 'scan' };
     return {
       configured: store.configured, query: options.query, matches: result.matches, scannedFiles, skippedFiles,

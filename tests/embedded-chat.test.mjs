@@ -5,8 +5,9 @@ import { allowedProviders, createChatAdapter, consentProviders, installEmbeddedC
 test('native MCP status discloses only reviewed server names and connection states', () => {
   assert.deepEqual(mcpStates([{ name:'knowledge', status:{status:'connected'} },
     { name:'engineering', status:{status:'failed',error:'private connection detail'} },
+    { name:'project_docs', status:{status:'connected'} },
     { name:'unreviewed', status:{status:'connected'} }]),
-  [{name:'knowledge',status:'connected'},{name:'engineering',status:'failed'}]);
+  [{name:'knowledge',status:'connected'},{name:'engineering',status:'failed'},{name:'project_docs',status:'connected'}]);
   assert.deepEqual(mcpStates(null),[]);
   assert.deepEqual(mcpStates([{ name: 'knowledge', status: { status: 'new-runtime-state' } }]), [{ name: 'knowledge', status: 'unknown' }]);
 });
