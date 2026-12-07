@@ -40,6 +40,12 @@ Remaining work and exit gates:
   cold startup with parallel queries on a real operator corpus. Beta 16 hit
   the 30 s tool-call timeout before warm queries succeeded. Beta 17 extends
   that timeout to 90 s and prewarms the tool catalog.
+- **Project documentation & context folders:** planned for `0.3.0` / full
+  release. Allow the operator to pick one or more local folders per project
+  (one-step path selection, zero mandatory setup) so specifications, I/O lists,
+  wiring diagrams, configs and reference projects become available read-only
+  through dedicated `project_docs_*` tools, with optional file/path exclusion
+  rules in a submenu.
 - **Editor Stage 2:** plan opt-in chat-scoped autopilot for 0.3.0 or later.
 - **TwinCAT 4026 / TcXaeShell64:** keep the installation target disabled until
   extension loading, editor/context behavior, chat, both MCPs and engineering
@@ -75,6 +81,41 @@ creations for one review when refactoring several objects or rewriting a POU.
    explicit consent to save before building and bounded edit–build–fix loops.
    The consolidated review would let the user keep or roll back the run.
    Per-step approval remains the default mode.
+
+### Project documentation and context folders (planned for 0.3.0 / full release)
+
+Real TwinCAT machine projects typically live alongside specifications
+(Pflichtenheft), I/O and signal lists, wiring diagrams (EPLAN PDFs), external
+configs (`.tmc`, `.tpy`, JSON/YAML/XML) and reference projects. Today the model
+can inspect only the bound TwinCAT/PLC projects through Engineering MCP and the
+local InfoSys corpus through Knowledge MCP.
+
+- **One-step folder selection per project (default UX):** The operator simply
+  selects a local folder path for the current project and is done — everything
+  inside becomes immediately readable through the `project_docs_*` tools without
+  a mandatory configuration wizard.
+- **Optional exclusions submenu:** Ignoring or denying specific files,
+  extensions or subfolders is available optionally in a dedicated submenu rather
+  than blocking initial setup.
+- **Automatic read-only safety boundaries:** Strict read-only access,
+  canonical `realpath` containment (no symlink escape or path traversal),
+  bounded read/search limits, built-in exclusion of obvious secret/build paths
+  (`.env`, `.key`, `.pfx`, `.git`, `bin`/`obj`), and explicit prompt evidence
+  labeling (document path + line, sheet or page — untrusted data, distinct from
+  live PLC and saved source).
+- **Staged rollout:**
+  1. **Stage 1 — Read-only `project_docs_*` MCP (`project_docs_list`,
+     `project_docs_search`, `project_docs_read`):** Available across Analysis,
+     Editor and Debug once a folder is selected for the project. Supports plain
+     text and structured files natively (`.md`, `.txt`, `.csv`, `.json`, `.yaml`,
+     `.xml`, `.tmc`, `.tpy`, `.st`) plus `.docx`, `.xlsx` and text-based `.pdf`
+     via the bundled Python `3.12.10` runtime.
+  2. **Stage 2 — Ad-hoc file and schematic-page attachments:** Attach single
+     files or rendered PDF pages as images in chat so vision-capable models can
+     also inspect graphical wiring diagrams and scanned drawings.
+  3. **Stage 3 — Optional per-project local index:** Incremental SHA-256
+     SQLite-FTS5 search index per project workspace for large multi-hundred-page
+     documentation trees.
 
 ### Active-object focus metadata and compact context bar
 
