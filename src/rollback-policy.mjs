@@ -162,7 +162,6 @@ async function projectPlan(parent, entry, packages) {
  const plcOnly=savedEngineeringConfig({project:receipt.project});
  let downgradeEngineering = false;
  if(!same(engineering,plcOnly)) {
-  if (packages.policy.c0) throw new Error('Project saved-file boundary modified');
   const owning = engineering?.engineering?.projectFiles?.[0]?.path;
   downgradeEngineering = !packages.policy.owningProject;
   const twincatProject = downgradeEngineering

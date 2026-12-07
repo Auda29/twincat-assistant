@@ -388,7 +388,8 @@ async function loadOpenChamberOverlay(t) {
     const file = 'packages/ui/src/' + path;
     const original = execFileSync('git', ['show', lock.openchamber.revision + ':' + file],
       { cwd: fileURLToPath(checkout), encoding: 'utf8', windowsHide: true });
-    return applySourceOverlay(original, edits.find(edit => edit.file === file));
+    const edit = edits.find(edit => edit.file === file);
+    return edit ? applySourceOverlay(original, edit) : original;
   };
 }
 
@@ -398,6 +399,81 @@ function section(source, start, end) {
   assert.ok(from >= 0 && to > from, start);
   return source.slice(from, to);
 }
+
+test('embedded slash commands filter suggestions, composer highlights and local execution', async t => {
+  const load = await loadOpenChamberOverlay(t);
+  if (!load) return;
+  const [autocomplete, input, slashCommands, mergeItems] = await Promise.all([
+    load('components/chat/CommandAutocomplete.tsx'),
+    load('components/chat/ChatInput.tsx'),
+    load('components/chat/composer/submit/slashCommands.ts'),
+    load('components/chat/commandAutocompleteItems.ts'),
+  ]);
+  const { api } = await makeBridge();
+  const { code } = await transform(`
+    ${slashCommands.replace(/^import .*;\r?\n/gm, '')}
+    ${mergeItems.replace(/^import .*;\r?\n/gm, '')}
+    const { isTwinCatEmbedded, isTwinCatAllowedLocalCommand, isTwinCatVisibleOpenCodeCommand, subscribeTwinCatEmbedding } = globalThis.api;
+    const React = {
+      useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
+      useMemo: compute => compute(),
+      useEffect: run => run(),
+    };
+    const isMobile = false, isVSCodeRuntime = () => false;
+    const fuzzyMatch = (value, query) => value.includes(query);
+    const t = key => key;
+    ${section(autocomplete, 'const LOCAL_COMMAND_NAMES =', 'export interface CommandAutocompleteHandle')}
+    export function suggestions(commandsWithMetadata, skills, fallback = false) {
+      let commands;
+      const searchQuery = '', hasSession = true, canStartSessionCommand = true, canUseReviewHandoffFlow = true;
+      const useGuestCommands = () => [];
+      const setLoading = () => {};
+      const setCommands = value => { commands = value; };
+      const mergeCommandAutocompleteItems = fallback ? () => { throw new Error('test fallback'); } : mergeItems;
+      ${section(autocomplete, '  const twinCatEmbedded =', '  React.useEffect(() => {\n    setSelectedIndex(0);')}
+      return [...commands];
+    }
+    const mergeItems = mergeCommandAutocompleteItems;
+    export function highlights(availableCommands, availableSkills) {
+      ${section(input, '    const twinCatEmbedded =', '    // Extension slash commands.')}
+      return [...knownSlashNames];
+    }
+    ${section(input, 'function planComposerSlashCommand(', 'const ToolOutputDialog')}
+    export { planComposerSlashCommand };
+  `, { loader: 'ts', format: 'cjs', target: 'es2022' });
+  const sandbox = { module: { exports: {} }, api };
+  vm.runInNewContext(code, sandbox);
+  const { suggestions, highlights, planComposerSlashCommand: plan } = sandbox.module.exports;
+  const allowed = ['compact', 'redo', 'timeline', 'undo'];
+  const hidden = ['init', 'btw', 'fork', 'summary', 'workspace-review', 'handoff-review', 'plan-feature',
+    'craft-goal', 'schedule-task', 'catch-up', 'debug', 'weigh', 'explore'];
+  const custom = ['explain', 'review', 'variable', 'docs', 'pou-docs'];
+  const commands = [{ name: 'init' }, ...custom.map(name => ({ name, scope: 'project' }))];
+  const skills = [{ name: 'plc-review', scope: 'project' }];
+  const names = items => Array.from(items, item => item.name).sort();
+
+  for (const name of hidden) {
+    assert.ok(names(suggestions(commands, skills)).includes(name), 'standalone suggestion: ' + name);
+    assert.ok(highlights(commands, skills).includes(name), 'standalone highlight: ' + name);
+  }
+  assert.equal(plan('/btw aside', 'normal', false, true)?.kind, 'prompt');
+  assert.equal(plan('/debug fixture', 'normal', false, true)?.kind, 'prompt');
+
+  api.twinCatSource.activate();
+  const embedded = suggestions(commands, skills);
+  const expected = [...allowed, ...custom, 'plc-review'].sort();
+  assert.deepEqual(names(embedded), expected);
+  assert.ok(embedded.every(item => !item.isOpenChamber));
+  assert.equal(embedded.find(item => item.name === 'review').source, 'opencode');
+  assert.deepEqual(names(suggestions(commands, skills, true)), allowed);
+  assert.deepEqual(Array.from(highlights(commands, skills)).sort(), expected);
+  for (const name of allowed) assert.equal(plan('/' + name.toUpperCase(), 'normal', true, true)?.kind, 'action');
+  for (const name of [...hidden, ...custom, 'plc-review']) assert.equal(plan('/' + name + ' fixture', 'normal', false, true), null);
+  assert.equal(plan('/undo', 'shell', false, true), null);
+  assert.equal(plan('/compact', 'normal', false, false), null);
+  assert.match(input, /if \(planComposerSlashCommand\(inputSnapshot.message, inputMode, hasDrafts, true\)/);
+  assert.match(input, /\? planComposerSlashCommand\(inputSnapshot.message, inputMode, hasDrafts, Boolean\(currentSessionId\)\)/);
+});
 
 async function makeModelControls(t) {
   const load = await loadOpenChamberOverlay(t);

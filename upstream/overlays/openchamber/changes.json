@@ -31,11 +31,80 @@
     "originalSha256": "7b3e4cbcfd600e3939bd60108c3db54c10a37a581dc93c852b519cb09b447d51"
   },
   {
+    "file": "packages/ui/src/components/chat/CommandAutocomplete.tsx",
+    "changes": [
+      [
+        "import React from 'react';",
+        "import React from 'react';\nimport { isTwinCatAllowedLocalCommand, isTwinCatEmbedded, isTwinCatVisibleOpenCodeCommand, subscribeTwinCatEmbedding } from '@/lib/twincat/twincat';"
+      ],
+      [
+        "  const reservedCommandNames = React.useMemo(() => {\n    const names = new Set<string>(LOCAL_COMMAND_NAMES);\n    for (const command of commandsWithMetadata) names.add(command.name.toLowerCase());",
+        "  const twinCatEmbedded = React.useSyncExternalStore(subscribeTwinCatEmbedding, isTwinCatEmbedded, () => false);\n  const visibleCommands = React.useMemo(() => twinCatEmbedded\n    ? commandsWithMetadata.filter(isTwinCatVisibleOpenCodeCommand) : commandsWithMetadata, [commandsWithMetadata, twinCatEmbedded]);\n  const reservedCommandNames = React.useMemo(() => {\n    const names = new Set<string>(twinCatEmbedded ? LOCAL_COMMAND_NAMES.filter(isTwinCatAllowedLocalCommand) : LOCAL_COMMAND_NAMES);\n    for (const command of visibleCommands) names.add(command.name.toLowerCase());"
+      ],
+      [
+        "  }, [commandsWithMetadata, skills]);",
+        "  }, [visibleCommands, skills, twinCatEmbedded]);"
+      ],
+      [
+        "const customCommands: CommandInfo[] = commandsWithMetadata.map",
+        "const customCommands: CommandInfo[] = visibleCommands.map"
+      ],
+      [
+        "isBuiltIn: cmd.name === 'init' || cmd.name === 'review',",
+        "isBuiltIn: (!twinCatEmbedded || cmd.scope === undefined) && (cmd.name === 'init' || cmd.name === 'review'),"
+      ],
+      [
+        "        const allCommands = [\n          ...mergeCommandAutocompleteItems(builtInCommands, customCommands, skillCommands),",
+        "        const visibleBuiltIns = twinCatEmbedded ? builtInCommands.filter(cmd => isTwinCatAllowedLocalCommand(cmd.name)) : builtInCommands;\n        const allCommands = [\n          ...mergeCommandAutocompleteItems(visibleBuiltIns, customCommands, skillCommands),"
+      ],
+      [
+        "        const filtered = searchQuery\n          ? builtInCommands.filter(cmd =>",
+        "        const visibleBuiltIns = twinCatEmbedded ? builtInCommands.filter(cmd => isTwinCatAllowedLocalCommand(cmd.name)) : builtInCommands;\n        const filtered = searchQuery\n          ? visibleBuiltIns.filter(cmd =>"
+      ],
+      [
+        "          : builtInCommands;\n\n        setCommands(filtered);",
+        "          : visibleBuiltIns;\n\n        setCommands(filtered);"
+      ],
+      [
+        "  }, [searchQuery, hasSession, canStartSessionCommand, canUseReviewHandoffFlow, commandsWithMetadata, guestCommands, skills, t]);",
+        "  }, [searchQuery, hasSession, canStartSessionCommand, canUseReviewHandoffFlow, visibleCommands, guestCommands, skills, t, twinCatEmbedded]);"
+      ]
+    ]
+  },
+  {
     "file": "packages/ui/src/components/chat/ChatInput.tsx",
     "changes": [
       [
         "import React from 'react';",
-        "import React from 'react';\nimport { useTwinCatComposerReferences, publishTwinCatComposer, recordTwinCatSubmission, twinCatAttachmentMode, keepTwinCatReference, isTwinCatEmbedded, twinCatSelectableAgents, subscribeTwinCatEmbedding, twinCatActiveProfile, twinCatProfilePending, TWINCAT_ANALYSIS_PROFILE } from '@/lib/twincat/twincat';"
+        "import React from 'react';\nimport { useTwinCatComposerReferences, publishTwinCatComposer, recordTwinCatSubmission, twinCatAttachmentMode, keepTwinCatReference, isTwinCatEmbedded, isTwinCatAllowedLocalCommand, isTwinCatVisibleOpenCodeCommand, twinCatSelectableAgents, subscribeTwinCatEmbedding, twinCatActiveProfile, twinCatProfilePending, TWINCAT_ANALYSIS_PROFILE } from '@/lib/twincat/twincat';"
+      ],
+      [
+        "const ToolOutputDialog = lazyWithChunkRecovery(() => import('./message/ToolOutputDialog'));",
+        "function planComposerSlashCommand(...args: Parameters<typeof planLocalSlashCommand>) {\n    const plan = planLocalSlashCommand(...args);\n    return plan && (!isTwinCatEmbedded() || isTwinCatAllowedLocalCommand(plan.command.name)) ? plan : null;\n}\n\nconst ToolOutputDialog = lazyWithChunkRecovery(() => import('./message/ToolOutputDialog'));"
+      ],
+      [
+        "    const knownSlashNames = React.useMemo(() => {\n        const names = new Set<string>([",
+        "    const twinCatEmbedded = React.useSyncExternalStore(subscribeTwinCatEmbedding, isTwinCatEmbedded, () => false);\n    const knownSlashNames = React.useMemo(() => {\n        const localNames = ["
+      ],
+      [
+        "        ]);\n        if (!isMobile && !isVSCodeRuntime()) names.add('handoff-review');\n        for (const command of availableCommands) names.add(command.name.toLowerCase());",
+        "        ];\n        if (!isMobile && !isVSCodeRuntime()) localNames.push('handoff-review');\n        const names = new Set(twinCatEmbedded ? localNames.filter(isTwinCatAllowedLocalCommand) : localNames);\n        for (const command of availableCommands) {\n            if (!twinCatEmbedded || isTwinCatVisibleOpenCodeCommand(command)) names.add(command.name.toLowerCase());\n        }"
+      ],
+      [
+        "    }, [availableCommands, availableSkills, isMobile]);",
+        "    }, [availableCommands, availableSkills, isMobile, twinCatEmbedded]);"
+      ],
+      [
+        "if (planLocalSlashCommand(inputSnapshot.message, inputMode, hasDrafts, true)",
+        "if (planComposerSlashCommand(inputSnapshot.message, inputMode, hasDrafts, true)"
+      ],
+      [
+        "? planLocalSlashCommand(inputSnapshot.message, inputMode, hasDrafts, Boolean(currentSessionId))",
+        "? planComposerSlashCommand(inputSnapshot.message, inputMode, hasDrafts, Boolean(currentSessionId))"
+      ],
+      [
+        "if (command.name === 'btw' && currentSessionId) {",
+        "if (!isTwinCatEmbedded() && command.name === 'btw' && currentSessionId) {"
       ],
       [
         "        if (!isPermissionAutoAcceptInteractive) return false;",

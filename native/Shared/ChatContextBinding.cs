@@ -89,6 +89,7 @@ namespace TwinCatAssistant.Native
         public bool ready;
         public bool presentationReady;
         public bool canExport;
+        public bool canAttachFile;
         public bool canManage;
         public bool authenticated;
         public bool? authenticationKnown;

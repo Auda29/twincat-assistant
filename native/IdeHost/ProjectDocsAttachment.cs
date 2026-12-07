@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -105,6 +106,8 @@ namespace TwinCatAssistant.Native
 
         internal static async Task<string> RenderPdfAsync(string script, byte[] pdf, int page, int dimension)
         {
+            if (string.IsNullOrEmpty(script) || script.Any(character => character == '"' || char.IsControl(character)))
+                throw new ProjectDocsException("ProjectDocsPdfRenderError");
             var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0");
             var executable = Path.Combine(shell, "powershell.exe");
             var arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + script + "\" -Page "
@@ -140,8 +143,9 @@ namespace TwinCatAssistant.Native
                         if (await Task.WhenAny(complete, timeout).ConfigureAwait(false) == timeout)
                             throw new ProjectDocsException("ProjectDocsPdfTimeout");
                         await complete.ConfigureAwait(false);
+                        var png = ParseRenderedPng(response, page, dimension);
                         if (process.ExitCode != 0) throw new ProjectDocsException("ProjectDocsPdfRenderError");
-                        return ParseRenderedPng(response, page, dimension);
+                        return png;
                     }
                     finally
                     {
@@ -159,7 +163,9 @@ namespace TwinCatAssistant.Native
 
         private static async Task WritePdfAsync(Stream input, byte[] bytes)
         {
-            using (input) await input.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
+            try { using (input) await input.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false); }
+            // The renderer may close stdin early and still report a structured error on stdout.
+            catch (IOException) { }
         }
 
         private static async Task<byte[]> ReadResponseAsync(Stream stream)

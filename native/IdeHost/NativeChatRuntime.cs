@@ -23,6 +23,7 @@ namespace TwinCatAssistant.Native
         public string StateRoot { get; set; }
         public string DotNetRoot { get; set; }
         public string McpSettingsPath { get; set; }
+        internal bool IsPackagedInstallation { get; private set; }
         public const string TestConfigurationVariable = "TWINCAT_ASSISTANT_TEST_CONFIG";
         public const string MaintenanceMarkerFileName = "assistant-test-maintenance.json";
         private static string LocalData { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
@@ -173,6 +174,7 @@ namespace TwinCatAssistant.Native
                 CheckPrivateTree(testProfile);
             }
             if (selected != null) {
+                result.IsPackagedInstallation = true;
                 result.RepositoryRoot = selected;
                 result.NodePath = Path.Combine(selected, "runtime", "node", "node.exe");
                 if (string.IsNullOrWhiteSpace(result.DotNetRoot) || !File.Exists(Path.Combine(result.DotNetRoot, "dotnet.exe")))

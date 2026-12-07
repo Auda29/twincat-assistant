@@ -402,8 +402,10 @@ try {
         $taskDocsFixture = Join-Path $taskRoot 'synthetic-documents'
         [IO.Directory]::CreateDirectory($taskDocsFixture) | Out-Null
         $taskDocsStore = $taskAssembly.GetType('TwinCatAssistant.Native.ProjectDocsConfigStore')
+        $taskDocsSnapshot = $taskDocsStore.GetMethod('Read',[Reflection.BindingFlags]'Static,NonPublic').Invoke($null,@($taskDocsWorkspace))
+        $taskDocsRevision = $taskDocsSnapshot.GetType().GetProperty('Revision',[Reflection.BindingFlags]'Instance,NonPublic').GetValue($taskDocsSnapshot,$null)
         $taskDocsStore.GetMethod('Write',[Reflection.BindingFlags]'Static,NonPublic').Invoke($null,
-            [object[]]@($taskDocsWorkspace,[string[]]@($taskDocsFixture),[string[]]@('*.bak')))
+            [object[]]@($taskDocsWorkspace,[string[]]@($taskDocsFixture),[string[]]@('*.bak'),$taskDocsRevision))
         Assert-Integration ($taskDocsStatus.Invoke($taskControl,@($taskDocsWorkspace)) -eq '1 Ordner' -and
             (Get-Content -LiteralPath $taskDocsPath -Raw | ConvertFrom-Json).exclusions[0] -eq '*.bak') 'project document status reads the saved folders and exclusions'
     }
@@ -713,9 +715,11 @@ console.log(JSON.stringify({ backendStarts: status.backendStarts, backendConnect
     }
     Assert-Integration (-not $taskPreferences.AutoAttach -and (Field '_banner').Visibility -eq [Windows.Visibility]::Visible -and
         (Field '_bannerText').Text.Contains('ist aus')) 'turning automatic attachment off shows its visible confirmation'
+    $dismissedNotice = (Field '_bannerText').Text
     (Field '_bannerDismiss').RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
     Pump 100
-    Assert-Integration ((Field '_noticeText') -eq $null -and -not (Field '_bannerDismiss').IsVisible) 'the native dismiss button clears a visible notice'
+    Assert-Integration ((Field '_noticeText') -eq $null -and -not (Field '_bannerDismiss').IsVisible -and
+        (-not (Field '_bannerText').IsVisible -or (Field '_bannerText').Text -ne $dismissedNotice)) 'the native dismiss button clears a visible notice'
     $global:taskIntegrationSnapshot = $null
     $taskControl.GetType().GetMethod('RenderContext',$taskFlags).Invoke($taskControl,[object[]]@($null,'Synthetic unsupported editor'))
     Invoke-Chat 'PollChatSelectionAsync'

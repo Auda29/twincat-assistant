@@ -70,6 +70,18 @@ type Context = z.infer<typeof contextSchema>;
 let active = false;
 const embeddingListeners = new Set<() => void>();
 export const isTwinCatEmbedded = () => active;
+
+const TWINCAT_ALLOWED_BUILTIN_COMMANDS = new Set(['undo', 'redo', 'compact', 'timeline']);
+
+export function isTwinCatAllowedLocalCommand(name: string) {
+  return TWINCAT_ALLOWED_BUILTIN_COMMANDS.has(name);
+}
+
+export function isTwinCatVisibleOpenCodeCommand(command: { name: string; scope?: string }) {
+  // OpenCode also registers /init itself. Keep configured commands with a scope.
+  return command.name !== 'init' || command.scope !== undefined;
+}
+
 // Text and file drafts already use the original per-chat stores. Keep the
 // composer's linked references with that same identity instead of transferring
 // the local React array to whichever conversation mounts next.

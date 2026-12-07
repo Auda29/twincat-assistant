@@ -554,6 +554,7 @@ TwinCAT hat möglicherweise bereits Änderungen übernommen. Prüfen Sie den Pro
   <data name="EngineeringSourceBatchInspected" xml:space="preserve"><value>Ich habe die Änderungen geprüft</value></data>
   <data name="EngineeringSourceBatchAcknowledged" xml:space="preserve"><value>Prüfung für Änderungssatz {0} bestätigt. Weitere Änderungen sind wieder möglich.</value></data>
   <data name="ProjectDocsTitle" xml:space="preserve"><value>Projekt-Dokumente…</value></data>
+  <data name="ProjectDocsDiagnosticsLabel" xml:space="preserve"><value>Projekt-Dokumente</value></data>
   <data name="ProjectDocsDescription" xml:space="preserve"><value>Der Assistent kann Dateien in diesen Ordnern im Projektchat suchen und lesen.</value></data>
   <data name="ProjectDocsOff" xml:space="preserve"><value>Aus</value></data>
   <data name="ProjectDocsOneFolder" xml:space="preserve"><value>1 Ordner</value></data>
@@ -574,6 +575,7 @@ TwinCAT hat möglicherweise bereits Änderungen übernommen. Prüfen Sie den Pro
   <data name="ProjectDocsFolderLimit" xml:space="preserve"><value>Es können höchstens 16 Ordner hinzugefügt werden.</value></data>
   <data name="ProjectDocsExclusionsError" xml:space="preserve"><value>Prüfen Sie die Ausschlüsse. Erlaubt sind bis zu 128 Muster mit jeweils höchstens 256 Zeichen.</value></data>
   <data name="ProjectDocsProjectChanged" xml:space="preserve"><value>Das aktive Projekt hat gewechselt. Öffnen Sie die Projekt-Dokumente erneut.</value></data>
+  <data name="ProjectDocsConflict" xml:space="preserve"><value>Die Einstellungen für Projekt-Dokumente wurden geändert. Öffnen Sie die Projekt-Dokumente erneut, um die aktuellen Einstellungen zu bearbeiten.</value></data>
   <data name="ProjectDocsAttachTitle" xml:space="preserve"><value>Datei / PDF-Seite anhängen…</value></data>
   <data name="ProjectDocsAttachDetail" xml:space="preserve"><value>Bild, Dokument oder gerenderte PDF-Seite an den aktiven Chat anhängen.</value></data>
   <data name="ProjectDocsAttachmentFilter" xml:space="preserve"><value>Unterstützte Dateien</value></data>

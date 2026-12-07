@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.Serialization.Json;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Xml;
 using System.Xml.Linq;
 using Microsoft.Win32.SafeHandles;
@@ -30,6 +33,9 @@ namespace TwinCatAssistant.Native
         private static readonly Regex WindowsAbsolute = new Regex(@"^(?:[a-z]:[\\/]|[\\/]{2}[^?./\\][^/\\]*[\\/][^/\\]+)",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         private const FileAttributes Special = FileAttributes.ReparsePoint | FileAttributes.Device;
+        private const uint GenericRead = 0x80000000, GenericWrite = 0x40000000;
+        private const uint OpenExisting = 3, OpenAlways = 4, OpenReparsePoint = 0x00200000, FileNameNormalized = 0;
+        private const int SharingViolation = 32;
 
         internal static string Absolute(string path)
         {
@@ -68,18 +74,54 @@ namespace TwinCatAssistant.Native
             path = Absolute(path);
             if (!RegularFileExists(path)) throw new FileNotFoundException();
             if (!Windows) return new FileStream(path, FileMode.Open, FileAccess.Read, share);
+            return OpenWindowsFile(path, share, OpenExisting, FileAccess.Read);
+        }
 
-            // Inspect the opened handle too, so a final-component symlink
-            // substituted after the attribute check is never followed.
-            var handle = CreateFile(path, 0x80000000, share, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
+        internal static FileStream OpenWorkspaceLock(string path)
+        {
+            path = Absolute(path);
+            RegularFileExists(path);
+            if (!Windows) return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+
+            for (var attempt = 0; ; attempt++)
+            {
+                try { return OpenWindowsFile(path, FileShare.None, OpenAlways, FileAccess.ReadWrite); }
+                catch (IOException error) when (error.InnerException is Win32Exception native
+                    && native.NativeErrorCode == SharingViolation && attempt < 20)
+                { Thread.Sleep(25); }
+            }
+        }
+
+        private static FileStream OpenWindowsFile(string path, FileShare share, uint creation, FileAccess access)
+        {
+            var rights = access == FileAccess.Read ? GenericRead : GenericRead | GenericWrite;
+            var handle = CreateFile(path, rights, share, IntPtr.Zero, creation, OpenReparsePoint, IntPtr.Zero);
             try
             {
-                if (handle.IsInvalid || GetFileType(handle) != 1 || !GetFileInformationByHandle(handle, out var info)
-                    || (info.Attributes & (Special | FileAttributes.Directory)) != 0)
+                if (handle.IsInvalid)
+                    throw new IOException("Could not open a regular file.", new Win32Exception(Marshal.GetLastWin32Error()));
+                if (GetFileType(handle) != 1 || !GetFileInformationByHandle(handle, out var info)
+                    || (info.Attributes & (Special | FileAttributes.Directory)) != 0 || info.Links != 1
+                    || !string.Equals(FinalPath(handle), path, StringComparison.OrdinalIgnoreCase))
                     throw new IOException("Could not open a regular file.");
-                return new FileStream(handle, FileAccess.Read);
+                return new FileStream(handle, access);
             }
             catch { handle.Dispose(); throw; }
+        }
+
+        private static string FinalPath(SafeFileHandle handle)
+        {
+            var buffer = new StringBuilder(512);
+            var length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, FileNameNormalized);
+            if (length >= buffer.Capacity && length <= 32768)
+            {
+                buffer.Capacity = (int)length;
+                length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, FileNameNormalized);
+            }
+            if (length == 0 || length >= buffer.Capacity) throw new IOException("Could not resolve the opened file path.");
+            var path = buffer.ToString();
+            if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) return @"\\" + path.Substring(8);
+            return path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path.Substring(4) : path;
         }
 
         internal static byte[] ReadBounded(FileStream file, int maximum, string error)
@@ -113,6 +155,8 @@ namespace TwinCatAssistant.Native
         private static extern uint GetFileType(SafeFileHandle file);
         [DllImport("kernel32.dll")]
         private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation information);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint pathLength, uint flags);
     }
 
     internal static class ProjectDocsJson
@@ -139,11 +183,13 @@ namespace TwinCatAssistant.Native
     {
         internal string[] Folders { get; }
         internal string[] Exclusions { get; }
+        internal string Revision { get; }
 
-        internal ProjectDocsConfig(string[] folders, string[] exclusions)
+        internal ProjectDocsConfig(string[] folders, string[] exclusions, string revision)
         {
             Folders = folders;
             Exclusions = exclusions;
+            Revision = revision;
         }
     }
 
@@ -154,16 +200,15 @@ namespace TwinCatAssistant.Native
         internal const int ExclusionLimit = 128;
         internal const int PatternLimit = 256;
         private const string ConfigName = "project-docs.json";
+        private const string LockName = "project-docs.lock";
 
         internal static ProjectDocsConfig Read(string workspace)
         {
             var path = Path.Combine(ProjectDocsPaths.DirectoryPath(workspace), ConfigName);
-            if (!ProjectDocsPaths.RegularFileExists(path)) return new ProjectDocsConfig(Array.Empty<string>(), Array.Empty<string>());
-            byte[] bytes;
-            using (var file = ProjectDocsPaths.OpenRegularFile(path, FileShare.Read | FileShare.Delete))
-                bytes = ProjectDocsPaths.ReadBounded(file, ConfigLimit, "ProjectDocsConfigError");
-            if (string.IsNullOrWhiteSpace(new UTF8Encoding(false, true).GetString(bytes).TrimStart('\ufeff')))
-                return new ProjectDocsConfig(Array.Empty<string>(), Array.Empty<string>());
+            var bytes = ReadBytes(path);
+            var revision = Revision(bytes);
+            if (bytes == null || string.IsNullOrWhiteSpace(new UTF8Encoding(false, true).GetString(bytes).TrimStart('\ufeff')))
+                return new ProjectDocsConfig(Array.Empty<string>(), Array.Empty<string>(), revision);
             var root = ProjectDocsJson.Read(bytes);
             if (root.Elements().Any(item => item.Name != "version" && item.Name != "folders" && item.Name != "exclusions")
                 || ProjectDocsJson.Text(root.Element("version"), "number") != "1")
@@ -173,7 +218,21 @@ namespace TwinCatAssistant.Native
             // Unavailable folders remain visible so the user can remove them.
             var exclusions = root.Element("exclusions") == null ? Array.Empty<string>()
                 : NormalizeExclusions(ReadStrings(root.Element("exclusions"), ExclusionLimit));
-            return new ProjectDocsConfig(folders, exclusions);
+            return new ProjectDocsConfig(folders, exclusions, revision);
+        }
+
+        private static byte[] ReadBytes(string path)
+        {
+            if (!ProjectDocsPaths.RegularFileExists(path)) return null;
+            using (var file = ProjectDocsPaths.OpenRegularFile(path, FileShare.Read | FileShare.Delete))
+                return ProjectDocsPaths.ReadBounded(file, ConfigLimit, "ProjectDocsConfigError");
+        }
+
+        private static string Revision(byte[] bytes)
+        {
+            if (bytes == null) return null;
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
         }
 
         private static string[] ReadStrings(XElement array, int maximum)
@@ -202,11 +261,10 @@ namespace TwinCatAssistant.Native
             return values;
         }
 
-        internal static void Write(string workspace, IEnumerable<string> folders, IEnumerable<string> exclusions)
+        internal static void Write(string workspace, IEnumerable<string> folders, IEnumerable<string> exclusions, string expectedRevision)
         {
             var directory = ProjectDocsPaths.DirectoryPath(workspace);
             var path = Path.Combine(directory, ConfigName);
-            ProjectDocsPaths.RegularFileExists(path);
             var selected = folders.Select(ValidateFolder).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if (selected.Length > FolderLimit) throw new ProjectDocsException("ProjectDocsFolderLimit");
             var patterns = NormalizeExclusions(exclusions);
@@ -216,6 +274,17 @@ namespace TwinCatAssistant.Native
                 ProjectDocsJson.Value("folders", "array", selected.Select(folder => ProjectDocsJson.Value("item", "string", folder))),
                 ProjectDocsJson.Value("exclusions", "array", patterns.Select(pattern => ProjectDocsJson.Value("item", "string", pattern)))
             });
+            // Keep the lock file in place so every writer opens the same file.
+            using (ProjectDocsPaths.OpenWorkspaceLock(Path.Combine(directory, LockName)))
+            {
+                if (!string.Equals(Revision(ReadBytes(path)), expectedRevision, StringComparison.Ordinal))
+                    throw new ProjectDocsException("ProjectDocsConflict");
+                WriteConfig(directory, path, root);
+            }
+        }
+
+        private static void WriteConfig(string directory, string path, XElement root)
+        {
             var temporary = Path.Combine(directory, ".project-docs-" + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {

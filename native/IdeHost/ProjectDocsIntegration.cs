@@ -42,7 +42,7 @@ namespace TwinCatAssistant.Native
                 {
                     if (!SameDirectory(workspace, ActiveProjectDocsWorkspace()) || !project.Equals(ReadProjectIdentity()))
                         throw new ProjectDocsException("ProjectDocsProjectChanged");
-                    ProjectDocsConfigStore.Write(workspace, folders, exclusions);
+                    ProjectDocsConfigStore.Write(workspace, folders, exclusions, config.Revision);
                 });
                 ShowProjectDocsDialog(dialog);
             }
@@ -71,7 +71,7 @@ namespace TwinCatAssistant.Native
         }
 
         private bool CanAttachProjectFile() => !_disposed && _chatAdapterReady && !_chatActionPending && !_projectDocsAttaching
-            && _chatSelection?.IsSelected == true && _chatSelection.presentationReady;
+            && _chatSelection?.IsSelected == true && _chatSelection.presentationReady && _chatSelection.canAttachFile;
 
         private async Task AttachProjectFileAsync()
         {
@@ -116,13 +116,14 @@ namespace TwinCatAssistant.Native
                         dimension = resolution;
                     }))) return;
                     failureKey = "ProjectDocsPdfRenderError";
-                    var root = ConnectedChatConfiguration().RepositoryRoot;
+                    var configuration = ConnectedChatConfiguration();
+                    var root = configuration.RepositoryRoot;
                     var script = Path.Combine(root, ProjectDocsAttachment.PdfScript);
                     base64 = await Task.Run(async () =>
                     {
                         using (ProjectDocsPaths.OpenRegularFile(script, FileShare.Read))
                         {
-                            NativeInstallationSelection.VerifyPackagedEntry(root, ProjectDocsAttachment.PdfScript);
+                            NativeInstallationSelection.VerifyPackagedEntry(root, ProjectDocsAttachment.PdfScript, configuration.IsPackagedInstallation);
                             return await ProjectDocsAttachment.RenderPdfAsync(script, bytes, page, dimension);
                         }
                     });
@@ -151,7 +152,7 @@ namespace TwinCatAssistant.Native
         private async Task VerifyProjectFileSelectionAsync(ChatSelection expected, long generation)
         {
             var current = await ReadChatSelectionAsync();
-            if (_disposed || generation != _chatDocumentGeneration || current?.IsSelected != true || !current.presentationReady
+            if (_disposed || generation != _chatDocumentGeneration || current?.IsSelected != true || !current.presentationReady || !current.canAttachFile
                 || current.sessionId != expected.sessionId || current.documentId != expected.documentId
                 || current.epoch != expected.epoch || !SameDirectory(current.directory, expected.directory))
                 throw new ProjectDocsException("ProjectDocsChatChanged");
@@ -172,7 +173,7 @@ namespace TwinCatAssistant.Native
             {
                 var started = await browser.ExecuteScriptAsync("(()=>{const expected=" + expected
                     + ",state=window.__twinCatChat?.state();if(location.origin!==" + origin
-                    + "||!state?.presentationReady||!Object.keys(expected).every(key=>state[key]===expected[key]))return false;"
+                    + "||!state?.presentationReady||!state.canAttachFile||!Object.keys(expected).every(key=>state[key]===expected[key]))return false;"
                     + "const request={id:" + request + ",result:'pending'};" + slot + "=request;"
                     + "Promise.resolve(window.__twinCatSource?.attachFile(expected.sessionId," + payload
                     + ")).then(ok=>request.result=ok===true?'attached':'rejected',()=>request.result='rejected');return true;})()");

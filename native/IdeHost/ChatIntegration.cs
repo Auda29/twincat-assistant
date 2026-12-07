@@ -516,7 +516,15 @@ namespace TwinCatAssistant.Native
                 var allowed = _chatSelection?.allowedProviders ?? new string[0];
                 var connected = _chatSelection?.providers ?? new ChatProviderChoice[0];
                 var servers = _chatSelection?.mcp ?? new ChatMcpStatus[0];
-                _mcpStatus.Text = (_chatSelection?.mcpObservation?.stale == true ? HostText.Get("H064") : HostText.Get("H065")) + (servers.Length == 0 ? HostText.Get("H066") : string.Join("; ", servers.Select(server => (server.name == "knowledge" ? "Knowledge" : "TwinCAT") + ": " + (server.status == "connected" ? HostText.Get("McpConnected") : server.status == "pending" ? HostText.Get("McpConnecting") : HostText.Get("H069"))))) + (_mcpEnabled ? HostText.Format("H070", new object[] { (_knowledgeCorpus == "not_configured" ? HostText.Get("H071") : HostText.Get("H072")) }) : servers.Length == 0 ? HostText.Get("H073") : HostText.Get("H074"));
+                var serverStatus = servers.Length == 0 ? HostText.Get("H066") : string.Join("; ", servers.Select(server =>
+                {
+                    var name = server.name == "project_docs" ? HostText.Get("ProjectDocsDiagnosticsLabel")
+                        : server.name == "knowledge" ? "Knowledge" : "TwinCAT";
+                    var statusKey = server.status == "connected" ? "McpConnected" : server.status == "pending" ? "McpConnecting" : "H069";
+                    return name + ": " + HostText.Get(statusKey);
+                }));
+                _mcpStatus.Text = (_chatSelection?.mcpObservation?.stale == true ? HostText.Get("H064") : HostText.Get("H065")) + serverStatus
+                    + (_mcpEnabled ? HostText.Format("H070", new object[] { (_knowledgeCorpus == "not_configured" ? HostText.Get("H071") : HostText.Get("H072")) }) : servers.Length == 0 ? HostText.Get("H073") : HostText.Get("H074"));
                 if (!_chatActionPending)
                     _modelStatus.Text = connected.Length == 0 ? HostText.Get("H043") : HostText.Format("H075", new object[] { string.Join(", ", connected.Select(choice => choice.name + (allowed.Contains(choice.id) ? HostText.Get("H076") : ""))), (string.IsNullOrEmpty(_chatSelection?.model) ? HostText.Get("H077") : HostText.Format("H078", new object[] { _chatSelection.model })) });
                 RenderBanner(ready, identity, foreign);

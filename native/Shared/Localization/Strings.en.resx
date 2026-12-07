@@ -554,6 +554,7 @@ TwinCAT may already have applied changes. Inspect the project tree, editor conte
   <data name="EngineeringSourceBatchInspected" xml:space="preserve"><value>I inspected the changes</value></data>
   <data name="EngineeringSourceBatchAcknowledged" xml:space="preserve"><value>Inspection acknowledged for change-set {0}. Source changes are available again.</value></data>
   <data name="ProjectDocsTitle" xml:space="preserve"><value>Project documents…</value></data>
+  <data name="ProjectDocsDiagnosticsLabel" xml:space="preserve"><value>Project documents</value></data>
   <data name="ProjectDocsDescription" xml:space="preserve"><value>The assistant can search and read files in these folders in the project chat.</value></data>
   <data name="ProjectDocsOff" xml:space="preserve"><value>Off</value></data>
   <data name="ProjectDocsOneFolder" xml:space="preserve"><value>1 folder</value></data>
@@ -574,6 +575,7 @@ TwinCAT may already have applied changes. Inspect the project tree, editor conte
   <data name="ProjectDocsFolderLimit" xml:space="preserve"><value>You can add up to 16 folders.</value></data>
   <data name="ProjectDocsExclusionsError" xml:space="preserve"><value>Check the exclusions. Use up to 128 patterns with at most 256 characters each.</value></data>
   <data name="ProjectDocsProjectChanged" xml:space="preserve"><value>The active project changed. Open Project documents again.</value></data>
+  <data name="ProjectDocsConflict" xml:space="preserve"><value>The project document settings changed. Reopen Project documents to edit the current settings.</value></data>
   <data name="ProjectDocsAttachTitle" xml:space="preserve"><value>Attach file or PDF page…</value></data>
   <data name="ProjectDocsAttachDetail" xml:space="preserve"><value>Attach an image, document, or rendered PDF page to the active chat.</value></data>
   <data name="ProjectDocsAttachmentFilter" xml:space="preserve"><value>Supported files</value></data>

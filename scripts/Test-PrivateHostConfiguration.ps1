@@ -4,6 +4,9 @@ Add-Type -AssemblyName System.Web.Extensions,System.Security,System.Net.Http
 $assembly = [Reflection.Assembly]::LoadFrom([IO.Path]::GetFullPath($HostAssembly))
 $type = $assembly.GetType('TwinCatAssistant.Native.NativeChatConfiguration', $true)
 $load = $type.GetMethod('LoadFrom', [Reflection.BindingFlags]'Static,NonPublic')
+$packaged = $type.GetProperty('IsPackagedInstallation', [Reflection.BindingFlags]'Instance,NonPublic')
+$verifyEntry = $assembly.GetType('TwinCatAssistant.Native.NativeInstallationSelection', $true).GetMethod(
+    'VerifyPackagedEntry', [Reflection.BindingFlags]'Static,NonPublic')
 $variable = 'TWINCAT_ASSISTANT_TEST_CONFIG'
 $old = [Environment]::GetEnvironmentVariable($variable, 'Process')
 $local = [Environment]::GetFolderPath('LocalApplicationData')
@@ -110,6 +113,12 @@ try {
     Move-Item -LiteralPath $original -Destination $configPath
     Remove-Item -LiteralPath $configPath
     Reject { $type.GetProperty('ConfigurationPath').GetValue($null, $null) } 'reject missing private config without fallback'
+    $isPackaged = $packaged.GetValue($config, $null)
+    Assert $isPackaged 'loaded configuration retains packaged mode'
+    $verifyArgs = [object[]]@($config.RepositoryRoot,'src/native-chat.mjs',$isPackaged)
+    $verifyEntry.Invoke($null, $verifyArgs)
+    Remove-Item -LiteralPath (Join-Path $package 'application-manifest.json'),(Join-Path $package 'src/package-runtime.json')
+    Reject { $verifyEntry.Invoke($null, $verifyArgs) } 'reject package entry verification after both markers disappear'
     @{checks=@($checks);count=$checks.Count;hostAssembly=[IO.Path]::GetFullPath($HostAssembly);hostSha256=(Get-FileHash -LiteralPath $HostAssembly).Hash;ideStarted=$false;backendStarted=$false;globalConfigWritten=$false} | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $run 'result.json') -Encoding UTF8
     Write-Output "Evidence: $run\result.json"
 } finally { [Environment]::SetEnvironmentVariable($variable,$old,'Process') }

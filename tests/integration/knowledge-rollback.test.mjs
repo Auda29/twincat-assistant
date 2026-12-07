@@ -149,7 +149,10 @@ test('C0, Beta 6–17 and 0.2.0 round-trip through the current policy', {
           const projectDocs = join(before.workspace, 'project-docs.json');
           await json(projectDocs, { version: 1, folders: [installation], exclusions: ['*.bak'] });
           const folderSelection = await readFile(projectDocs);
-          const currentProjectArgs = c0 ? [solution, project] : [solution, project, owningProject];
+          const currentProjectArgs = [solution, project, owningProject];
+          const engineeringPath = join(before.workspace, 'engineering.json');
+          const readEngineering = () => readFile(engineeringPath, 'utf8').then(JSON.parse);
+          const plcOnly = c0 ? await readEngineering() : null;
           const assertProjectDocs = async enabled => {
             const [general, projectPolicy] = await policyTexts();
             assert.equal(general.mcp.servers.project_docs, undefined);
@@ -159,6 +162,10 @@ test('C0, Beta 6–17 and 0.2.0 round-trip through the current policy', {
           };
           await select(candidateVersion, oldVersion);
           assert.equal((await run(current, prepare, ...currentProjectArgs)).workspace, before.workspace);
+          if (c0) assert.deepEqual((await readEngineering()).engineering.projectFiles, [
+            { path: owningProject.toLowerCase(), type: 'sysManager' },
+            ...plcOnly.engineering.projectFiles,
+          ]);
           await assertProjectDocs(true);
           await assertTimeouts(60000, 90000);
           assert.match((await promptTexts())[1]['twincat-readonly'], /Read the source directly before asking for an attachment/);
@@ -182,6 +189,7 @@ test('C0, Beta 6–17 and 0.2.0 round-trip through the current policy', {
           `, old, installation);
 
           await select(oldVersion, candidateVersion);
+          if (c0) assert.deepEqual(await readEngineering(), plcOnly);
           await assertTimeouts(...priorTimeouts);
           await assertProjectDocs(false);
           assert.deepEqual(await promptTexts(), releasedPrompts);

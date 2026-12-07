@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using TwinCatAssistant.Native;
@@ -11,12 +13,14 @@ internal static class ProjectDocsTests
         var workspace = Directory.CreateDirectory(Path.Combine(root, "workspace")).FullName;
         var folder = Directory.CreateDirectory(Path.Combine(root, "Dokumente ä")).FullName;
         var configPath = Path.Combine(workspace, "project-docs.json");
+        var lockPath = Path.Combine(workspace, "project-docs.lock");
         try
         {
-            Check(ProjectDocsConfigStore.Read(workspace).Folders.Length == 0, "missing config is off");
+            var missing = ProjectDocsConfigStore.Read(workspace);
+            Check(missing.Folders.Length == 0 && missing.Revision == null, "missing config is off and has no revision");
             var exclusions = ProjectDocsConfigStore.ParseExclusions(" *.bak \r\n\r\narchive/\n **/drafts/** ");
             Check(exclusions.SequenceEqual(new[] { "*.bak", "archive/", "**/drafts/**" }), "exclusions trim and skip blank lines");
-            ProjectDocsConfigStore.Write(workspace, new[] { folder, folder + Path.DirectorySeparatorChar }, exclusions);
+            ProjectDocsConfigStore.Write(workspace, new[] { folder, folder + Path.DirectorySeparatorChar }, exclusions, missing.Revision);
             using (var json = JsonDocument.Parse(File.ReadAllBytes(configPath)))
             {
                 Check(json.RootElement.GetProperty("version").GetInt32() == 1, "native config uses the MCP schema");
@@ -24,13 +28,18 @@ internal static class ProjectDocsTests
             }
             var saved = ProjectDocsConfigStore.Read(workspace);
             Check(saved.Folders.SequenceEqual(new[] { folder }) && saved.Exclusions.SequenceEqual(exclusions), "config round-trip");
-            Reject("ProjectDocsFolderError", () => ProjectDocsConfigStore.Write(workspace, new[] { Path.Combine(root, "missing") }, exclusions));
+            Check(saved.Revision == Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(configPath))).ToLowerInvariant(), "revision hashes raw config bytes");
+            Reject("ProjectDocsConflict", () => ProjectDocsConfigStore.Write(workspace, missing.Folders, missing.Exclusions, missing.Revision));
+            Reject("ProjectDocsFolderError", () => ProjectDocsConfigStore.Write(workspace, new[] { Path.Combine(root, "missing") }, exclusions, saved.Revision));
             Reject("ProjectDocsFolderError", () => ProjectDocsConfigStore.ValidateFolder("relative"));
             Reject("ProjectDocsExclusionsError", () => ProjectDocsConfigStore.ParseExclusions(new string('a', 257)));
             Reject("ProjectDocsExclusionsError", () => ProjectDocsConfigStore.ParseExclusions(string.Join("\n", Enumerable.Repeat("x", 129))));
             Check(ProjectDocsConfigStore.Read(workspace).Folders.Single() == folder, "invalid write preserves previous state");
-            ProjectDocsConfigStore.Write(workspace, Array.Empty<string>(), exclusions);
-            Check(ProjectDocsConfigStore.Read(workspace).Folders.Length == 0 && Directory.GetFiles(workspace).Length == 1,
+            ProjectDocsConfigStore.Write(workspace, Array.Empty<string>(), new[] { "*.private" }, saved.Revision);
+            Reject("ProjectDocsConflict", () => ProjectDocsConfigStore.Write(workspace, saved.Folders, saved.Exclusions, saved.Revision));
+            var latest = ProjectDocsConfigStore.Read(workspace);
+            Check(latest.Folders.Length == 0 && latest.Exclusions.SequenceEqual(new[] { "*.private" })
+                && Directory.GetFiles(workspace).Length == 2 && File.Exists(lockPath),
                 "atomic replacement persists off state and removes temporary file");
 
             var link = Path.Combine(root, "redirect");
@@ -40,8 +49,13 @@ internal static class ProjectDocsTests
             File.Delete(configPath);
             MakeDirectoryLink(configPath, folder);
             RejectIo(() => ProjectDocsConfigStore.Read(workspace));
-            RejectIo(() => ProjectDocsConfigStore.Write(workspace, Array.Empty<string>(), exclusions));
+            RejectIo(() => ProjectDocsConfigStore.Write(workspace, Array.Empty<string>(), exclusions, latest.Revision));
             Directory.Delete(configPath);
+            File.Delete(lockPath);
+            MakeDirectoryLink(lockPath, folder);
+            RejectIo(() => ProjectDocsConfigStore.Write(workspace, Array.Empty<string>(), exclusions, null));
+            Check(!File.Exists(configPath), "redirected lock prevents writing a missing config");
+            Directory.Delete(lockPath);
             Directory.Delete(link);
             Check(!Directory.EnumerateFileSystemEntries(folder).Any(), "redirect checks never write to the target");
 
@@ -60,6 +74,15 @@ internal static class ProjectDocsTests
             var filePath = Path.Combine(folder, "file.txt");
             File.WriteAllText(filePath, "synthetic");
             Check(Encoding.UTF8.GetString(ProjectDocsAttachment.ReadFile(filePath, false)) == "synthetic", "bounded file read");
+            if (OperatingSystem.IsWindows() && new DriveInfo(Path.GetPathRoot(filePath)!).DriveFormat == "NTFS")
+            {
+                var hardLink = Path.Combine(folder, "hardlink.txt");
+                if (!CreateHardLinkW(hardLink, filePath, IntPtr.Zero))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                RejectIo(() => ProjectDocsAttachment.ReadFile(filePath, false));
+                RejectIo(() => ProjectDocsAttachment.ReadFile(hardLink, false));
+                File.Delete(hardLink);
+            }
             using (var file = File.OpenWrite(filePath)) file.SetLength(4 * 1024 * 1024 + 1);
             Reject("ProjectDocsAttachmentFileLimit", () => ProjectDocsAttachment.ReadFile(filePath, false));
 
@@ -74,11 +97,22 @@ internal static class ProjectDocsTests
             var range = Reject("ProjectDocsPdfRange", () => ProjectDocsAttachment.ParseRenderedPng(
                 Response(new { ok = false, code = "page_out_of_range", pageCount = 2 }), 3, 1536));
             Check(range.PageCount == 2, "out-of-range response retains page count");
+            foreach (var script in new[] { "bad\"path.ps1", "bad\npath.ps1" })
+                Reject("ProjectDocsPdfRenderError", () => ProjectDocsAttachment.RenderPdfAsync(script, Array.Empty<byte>(), 1, 1024).GetAwaiter().GetResult());
+            if (OperatingSystem.IsWindows())
+            {
+                var script = Path.Combine(root, "early-exit.ps1");
+                File.WriteAllText(script, """[Console]::WriteLine('{"ok":false,"code":"pdf_encrypted"}'); exit 1""");
+                Reject("ProjectDocsPdfEncrypted", () => ProjectDocsAttachment.RenderPdfAsync(script, new byte[1024 * 1024], 1, 1024).GetAwaiter().GetResult());
+            }
             Console.WriteLine("PASS project documents config, redirected paths, MIME mapping, file bounds and PDF response");
             return 1;
         }
         finally { Directory.Delete(root, true); }
     }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern bool CreateHardLinkW(string newFileName, string existingFileName, IntPtr securityAttributes);
 
     private static void MakeDirectoryLink(string path, string target)
     {

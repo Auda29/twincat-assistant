@@ -47,10 +47,10 @@ namespace TwinCatAssistant.Native
                 VerifyEntry(root, name, entries);
             return root;
         }
-        internal static void VerifyPackagedEntry(string root, string name)
+        internal static void VerifyPackagedEntry(string root, string name, bool isPackagedInstallation)
         {
             var manifest = Path.Combine(root, "application-manifest.json");
-            if (!File.Exists(manifest) && !File.Exists(Path.Combine(root, "src", "package-runtime.json"))) return;
+            if (!isPackagedInstallation && !File.Exists(manifest) && !File.Exists(Path.Combine(root, "src", "package-runtime.json"))) return;
             var entries = Parse(ReadRegular(manifest, 32 * 1024 * 1024))["files"] as object[];
             if (entries == null) throw new InvalidOperationException("Invalid application manifest.");
             VerifyEntry(root, name, entries);
