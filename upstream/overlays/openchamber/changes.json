@@ -12223,15 +12223,15 @@
       ],
       [
         "    const cmdName = head.slice(1)\n\n    // Commands and skills",
-        "    const cmdName = head.slice(1)\n    const matchesCommand = (command: { name: string; scope?: string }) =>\n      command.name === cmdName && (!embedded || isTwinCatVisibleOpenCodeCommand(command))\n\n    // Commands and skills"
+        "    const cmdName = head.slice(1)\n    const needsCommandScope = embedded && cmdName === \"init\"\n    const matchesCommand = (command: { name: string; scope?: string }) =>\n      command.name === cmdName && (!embedded || isTwinCatVisibleOpenCodeCommand(command))\n\n    // Commands and skills"
       ],
       [
         "    let matchedCommand = selectCommandsForDirectory(useCommandsStore.getState(), requestDirectory)\n      .find((c) => c.name === cmdName)",
         "    let matchedCommand = selectCommandsForDirectory(useCommandsStore.getState(), requestDirectory)\n      .find(matchesCommand)"
       ],
       [
-        "      matchedCommand = liveCommands.find((c) => c.name === cmdName)",
-        "      matchedCommand = liveCommands.find(matchesCommand)"
+        "    if (!matchedCommand && !matchedSkill) {\n      const [liveCommands, skillsLoaded] = await Promise.all([\n        opencodeClient.listCommands(requestDirectory),\n        useSkillsStore.getState().loadSkills(requestDirectory),\n      ])\n      matchedCommand = liveCommands.find((c) => c.name === cmdName)\n      if (!matchedCommand) {",
+        "    if (!matchedCommand && (!matchedSkill || needsCommandScope)) {\n      const loadLiveCommands = async () => {\n        if (!needsCommandScope) return opencodeClient.listCommands(requestDirectory)\n        // OpenCode's catalog omits scope. Resolve it through the command store.\n        if (!(await useCommandsStore.getState().loadCommands(requestDirectory))) {\n          throw new Error(`Could not load commands to resolve /${cmdName}`)\n        }\n        return selectCommandsForDirectory(useCommandsStore.getState(), requestDirectory)\n      }\n      const [liveCommands, skillsLoaded] = await Promise.all([\n        loadLiveCommands(),\n        matchedSkill ? true : useSkillsStore.getState().loadSkills(requestDirectory),\n      ])\n      matchedCommand = liveCommands.find(matchesCommand)\n      if (!matchedCommand && !matchedSkill) {"
       ],
       [
         "    appendSubmissions: params.appendSubmissions,\n    send:",

@@ -618,57 +618,72 @@ test('slash dispatch filters built-in /init only in embedded TwinCAT chat', asyn
   const directory = 'C:/project';
   const params = { sessionId: 'a', directory, content: '/init fixture', providerID: 'provider', modelID: 'model' };
   let listCommandsCalls = 0;
+  let loadCommandsCalls = 0;
   let cachedCommands = [];
-  let liveCommands = [];
+  let cachedSkills = [];
+  let configuredScope;
   const prompts = [];
   const commands = [];
+  const rawCommand = { name: 'init', description: 'Initialize the project' };
+  const opencodeClient = {
+    async listCommands(requestedDirectory) {
+      assert.equal(requestedDirectory, directory);
+      listCommandsCalls++;
+      return [rawCommand];
+    },
+    async sendCommand(command) { commands.push(command); },
+    async sendMessage(prompt) { prompts.push(prompt); },
+  };
+  const commandStore = {
+    async loadCommands(requestedDirectory) {
+      loadCommandsCalls++;
+      const liveCommands = await opencodeClient.listCommands(requestedDirectory);
+      cachedCommands = liveCommands.map(command => configuredScope === undefined
+        ? command : { ...command, scope: configuredScope });
+      return true;
+    },
+  };
   const module = { exports: {} };
   vm.runInNewContext(code, {
     ...api, module, exports: module.exports,
     resolveSendSelection: () => ({}),
-    useCommandsStore: { getState: () => ({}) },
+    useCommandsStore: { getState: () => commandStore },
     selectCommandsForDirectory: (_state, requestedDirectory) => {
       assert.equal(requestedDirectory, directory);
       return cachedCommands;
     },
     useSkillsStore: { getState: () => ({ loadSkills: async () => true }) },
-    selectSkillsForDirectory: () => [],
-    opencodeClient: {
-      async listCommands(requestedDirectory) {
-        assert.equal(requestedDirectory, directory);
-        listCommandsCalls++;
-        return liveCommands;
-      },
-      async sendCommand(command) { commands.push(command); },
-      async sendMessage(prompt) { prompts.push(prompt); },
-    },
+    selectSkillsForDirectory: () => cachedSkills,
+    opencodeClient,
     async optimisticSend(input) {
       input.beforeOptimisticInsert?.();
       await input.send('prompt-id', input.context);
     },
   });
   const { routeMessage } = module.exports;
-  const builtIn = { name: 'init' };
-  for (const [label, embedded, scope] of [
+  for (const [label, embedded, scope, hasCachedSkill] of [
     ['standalone built-in', false, undefined],
     ['embedded built-in', true, undefined],
     ['embedded user command', true, 'user'],
     ['embedded project command', true, 'project'],
+    ['embedded project command with a same-name cached skill', true, 'project', true],
   ]) {
     if (embedded && !api.isTwinCatEmbedded()) {
       api.twinCatSource.activate();
       api.publishTwinCatView('a', directory, true);
     }
-    const command = scope === undefined ? builtIn : { ...builtIn, scope };
+    const command = scope === undefined ? rawCommand : { ...rawCommand, scope };
     const allowed = !embedded || scope !== undefined;
     for (const cached of [true, false]) {
       await t.test(`${label} with ${cached ? 'populated cache' : 'fresh lookup'}`, async () => {
         cachedCommands = cached ? [command] : [];
-        liveCommands = [command];
-        listCommandsCalls = prompts.length = commands.length = 0;
+        cachedSkills = hasCachedSkill ? [{ name: 'init' }] : [];
+        configuredScope = scope;
+        listCommandsCalls = loadCommandsCalls = prompts.length = commands.length = 0;
 
         assert.equal(await routeMessage(params), allowed ? 'command' : 'prompt');
         assert.equal(listCommandsCalls, cached && allowed ? 0 : 1);
+        assert.equal(loadCommandsCalls, embedded && !(cached && allowed) ? 1 : 0);
         assert.deepEqual(commands.map(({ command, arguments: args }) => [command, args]), allowed ? [['init', 'fixture']] : []);
         assert.deepEqual(prompts.map(({ text }) => text), allowed ? [] : ['/init fixture']);
       });
