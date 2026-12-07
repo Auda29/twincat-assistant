@@ -608,6 +608,74 @@ test('opening an Analysis chat preserves its saved model and effort after an Edi
   assert.deepEqual(writes.map(([id]) => id), ['a']);
 });
 
+test('slash dispatch filters built-in /init only in embedded TwinCAT chat', async t => {
+  const load = await loadOpenChamberOverlay(t);
+  if (!load) return;
+  const store = await load('sync/session-ui-store.ts');
+  const { code } = await transform(section(store, 'export async function routeMessage(', 'type CapturedSendTarget'),
+    { loader: 'ts', format: 'cjs', target: 'es2022' });
+  const { api } = await makeBridge();
+  const directory = 'C:/project';
+  const params = { sessionId: 'a', directory, content: '/init fixture', providerID: 'provider', modelID: 'model' };
+  let listCommandsCalls = 0;
+  let cachedCommands = [];
+  let liveCommands = [];
+  const prompts = [];
+  const commands = [];
+  const module = { exports: {} };
+  vm.runInNewContext(code, {
+    ...api, module, exports: module.exports,
+    resolveSendSelection: () => ({}),
+    useCommandsStore: { getState: () => ({}) },
+    selectCommandsForDirectory: (_state, requestedDirectory) => {
+      assert.equal(requestedDirectory, directory);
+      return cachedCommands;
+    },
+    useSkillsStore: { getState: () => ({ loadSkills: async () => true }) },
+    selectSkillsForDirectory: () => [],
+    opencodeClient: {
+      async listCommands(requestedDirectory) {
+        assert.equal(requestedDirectory, directory);
+        listCommandsCalls++;
+        return liveCommands;
+      },
+      async sendCommand(command) { commands.push(command); },
+      async sendMessage(prompt) { prompts.push(prompt); },
+    },
+    async optimisticSend(input) {
+      input.beforeOptimisticInsert?.();
+      await input.send('prompt-id', input.context);
+    },
+  });
+  const { routeMessage } = module.exports;
+  const builtIn = { name: 'init' };
+  for (const [label, embedded, scope] of [
+    ['standalone built-in', false, undefined],
+    ['embedded built-in', true, undefined],
+    ['embedded user command', true, 'user'],
+    ['embedded project command', true, 'project'],
+  ]) {
+    if (embedded && !api.isTwinCatEmbedded()) {
+      api.twinCatSource.activate();
+      api.publishTwinCatView('a', directory, true);
+    }
+    const command = scope === undefined ? builtIn : { ...builtIn, scope };
+    const allowed = !embedded || scope !== undefined;
+    for (const cached of [true, false]) {
+      await t.test(`${label} with ${cached ? 'populated cache' : 'fresh lookup'}`, async () => {
+        cachedCommands = cached ? [command] : [];
+        liveCommands = [command];
+        listCommandsCalls = prompts.length = commands.length = 0;
+
+        assert.equal(await routeMessage(params), allowed ? 'command' : 'prompt');
+        assert.equal(listCommandsCalls, cached && allowed ? 0 : 1);
+        assert.deepEqual(commands.map(({ command, arguments: args }) => [command, args]), allowed ? [['init', 'fixture']] : []);
+        assert.deepEqual(prompts.map(({ text }) => text), allowed ? [] : ['/init fixture']);
+      });
+    }
+  }
+});
+
 test('queued prompts and slash commands enforce profile selection through dispatch', { timeout: 30_000 }, async t => {
   const load = await loadOpenChamberOverlay(t);
   if (!load) return;

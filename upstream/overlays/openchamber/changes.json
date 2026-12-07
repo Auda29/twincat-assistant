@@ -12207,7 +12207,7 @@
     "changes": [
       [
         "import { useConfigStore } from \"@/stores/useConfigStore\"",
-        "import { useConfigStore } from \"@/stores/useConfigStore\"\nimport { checkTwinCatSendTarget, isTwinCatEmbedded, requireTwinCatProfileSettled, twinCatActiveProfile, twinCatSource, TWINCAT_ANALYSIS_PROFILE } from \"@/lib/twincat/twincat\""
+        "import { useConfigStore } from \"@/stores/useConfigStore\"\nimport { checkTwinCatSendTarget, isTwinCatEmbedded, isTwinCatVisibleOpenCodeCommand, requireTwinCatProfileSettled, twinCatActiveProfile, twinCatSource, TWINCAT_ANALYSIS_PROFILE } from \"@/lib/twincat/twincat\""
       ],
       [
         "  const requestDirectory = params.directory ?? undefined\n  // The session",
@@ -12220,6 +12220,18 @@
       [
         "      params.appendSubmissions?.()\n      const commandContext",
         "      refreshTwinCatSelection()\n      params.appendSubmissions?.()\n      const commandContext"
+      ],
+      [
+        "    const cmdName = head.slice(1)\n\n    // Commands and skills",
+        "    const cmdName = head.slice(1)\n    const matchesCommand = (command: { name: string; scope?: string }) =>\n      command.name === cmdName && (!embedded || isTwinCatVisibleOpenCodeCommand(command))\n\n    // Commands and skills"
+      ],
+      [
+        "    let matchedCommand = selectCommandsForDirectory(useCommandsStore.getState(), requestDirectory)\n      .find((c) => c.name === cmdName)",
+        "    let matchedCommand = selectCommandsForDirectory(useCommandsStore.getState(), requestDirectory)\n      .find(matchesCommand)"
+      ],
+      [
+        "      matchedCommand = liveCommands.find((c) => c.name === cmdName)",
+        "      matchedCommand = liveCommands.find(matchesCommand)"
       ],
       [
         "    appendSubmissions: params.appendSubmissions,\n    send:",
