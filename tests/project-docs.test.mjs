@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, readdir, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +7,7 @@ import { deflateRawSync, deflateSync } from 'node:zlib';
 import test from 'node:test';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import { extractProjectDocument } from '../src/project-docs-extract.mjs';
+import { createExtractionBudget, extractProjectDocument, ExtractionBudgetError } from '../src/project-docs-extract.mjs';
 import { openProjectDocsStore, PROJECT_DOCS_ACTIONS, PROJECT_DOCS_TOOL_NAMES, readProjectDocsConfig } from '../src/project-docs-store.mjs';
 
 const serverPath = fileURLToPath(new URL('../src/project-docs-mcp.mjs', import.meta.url));
@@ -168,7 +168,7 @@ function textPdf() {
     pdfStream('BT /F1 12 Tf (Projekt) Tj 0 -12 Td (Erste Seite) Tj ET'),
     pdfStream('BT /F1 12 Tf [(Pr) <03> (fung ) <01020304>] TJ T* <1112> Tj '
       + '(Klammer \\(x\\)) \x27 0 0 (nächste Zeile) " /F2 12 Tf (\\200) Tj ET', 'flate'),
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 8 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /ToUnicode 8 0 R >>',
     pdfStream(cmap, 'flate'),
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
   ]);
@@ -205,6 +205,21 @@ function streamPdf() {
   }
   const xref = pdfStream(predictor, 'flate', '/Type /XRef /Size 7 /Root 1 0 R /W [1 4 2] /DecodeParms << /Columns 7 /Predictor 12 >>');
   return Buffer.concat([...chunks, Buffer.from('6 0 obj\n'), xref, Buffer.from('\nendobj\nstartxref\n' + offset + '\n%%EOF\n')]);
+}
+
+function fontPdf(content, fonts) {
+  const resources = fonts.map((_, index) => '/F' + (index + 1) + ' ' + (index + 5) + ' 0 R').join(' ');
+  return tablePdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
+    '<< /Type /Page /Parent 2 0 R /Resources << /Font << ' + resources + ' >> >> /Contents 4 0 R >>',
+    pdfStream(content, 'flate'),
+    ...fonts,
+  ]);
+}
+
+function assertReadLimit(result) {
+  assert.ok(Buffer.byteLength(JSON.stringify(result), 'utf8') <= 64 * 1024);
 }
 
 test('config validates the schema, rejects linked files and keeps the OpenCode action names single-prefixed', async () => {
@@ -480,4 +495,239 @@ test('Office extraction rejects unsafe entries, ZIP bombs, too many entries and 
   assert.throws(() => extractProjectDocument('docx', zip([
     ['word/document.xml', '<!DOCTYPE w:document [<!ENTITY x SYSTEM "file:///ignored">]><w:document>&x;</w:document>'],
   ])), /XML markup/);
+});
+
+test('configured roots refuse junctions or symlinks in an ancestor and allow Windows path casing', { timeout: 30000 }, async () => {
+  await usingServer(async ({ workspace, root, configure, call }) => {
+    const ancestor = join(workspace, 'redirected');
+    const child = join(root, 'nested', 'leaf');
+    await mkdir(child, { recursive: true });
+    await writeFile(join(child, 'visible.txt'), 'needle');
+    await symlink(root, ancestor, process.platform === 'win32' ? 'junction' : 'dir');
+    await configure([join(ancestor, 'nested', 'leaf'), process.platform === 'win32' ? child.toUpperCase() : child]);
+    const listed = await call('list');
+    assert.deepEqual(listed.folders.map(({ available }) => available), [false, true]);
+    assert.deepEqual(listed.files.map(({ folderIndex, path }) => [folderIndex, path]), [[1, 'visible.txt']]);
+    assert.deepEqual((await call('search', { query: 'needle', folderIndex: 0 })).matches, []);
+    assert.equal((await call('read', { path: 'visible.txt', folderIndex: 0 }, true)).error,
+      'Project documentation folder is unavailable');
+    assert.equal((await call('read', { path: 'visible.txt', folderIndex: 1 })).content, 'needle');
+  });
+});
+
+test('secret components and multiply linked files are excluded from all project document tools', { timeout: 30000 }, async () => {
+  await usingServer(async ({ root, configure, call }) => {
+    await configure();
+    const secretDirs = ['.env.local', 'certs.key', 'id_rsa_backup', '.npmrc', '.netrc', '_netrc', '.git-credentials'];
+    const secretFiles = ['.env', 'secret.p12', 'id_ed25519-backup'];
+    for (const dir of secretDirs) {
+      await mkdir(join(root, dir, 'nested'), { recursive: true });
+      await writeFile(join(root, dir, 'nested', 'secret.txt'), 'needle');
+    }
+    for (const file of secretFiles) await writeFile(join(root, file), 'needle');
+    const linked = [
+      ['alias.txt', 'needle'],
+      ['alias.docx', zip([['word/document.xml', word]])],
+      ['alias.xlsx', workbook()],
+      ['alias.pdf', textPdf()],
+    ];
+    for (const [file, bytes] of linked) {
+      const source = join(root, '.env.local', file);
+      await writeFile(source, bytes);
+      await link(source, join(root, file));
+    }
+    assert.deepEqual((await call('list')).files, []);
+    assert.deepEqual((await call('search', { query: 'needle' })).matches, []);
+    for (const [path] of linked) {
+      const result = await call('read', { path }, true);
+      assert.match(result.error, /Multiply linked/);
+    }
+    for (const path of ['.env.local/nested/secret.txt', 'certs.key/nested/secret.txt']) {
+      assert.match((await call('read', { path }, true)).error, /excluded/);
+    }
+    await call('list', { folderIndex: 0, subpath: '.env.local' }, true);
+    await call('search', { query: 'needle', folderIndex: 0, subpath: 'certs.key/nested' }, true);
+    await configure(secretDirs.map(dir => join(root, dir, 'nested')));
+    assert.equal((await call('list')).unavailableFolders.length, secretDirs.length);
+  });
+});
+
+test('search shares decompressed extraction work across files', { timeout: 30000 }, async () => {
+  await usingServer(async ({ root, configure, call }) => {
+    await configure();
+    const docx = zip([['word/document.xml',
+      '<w:document><!--' + ' '.repeat(14 * MiB) + '--><w:p><w:r><w:t>needle</w:t></w:r></w:p></w:document>']]);
+    assert.ok(docx.length < MiB);
+    for (let i = 0; i < 6; i++) await writeFile(join(root, i + '.docx'), docx);
+    const results = await call('search', { query: 'needle' });
+    assert.deepEqual([results.matches.length, results.scannedFiles, results.skippedFiles, results.truncated], [4, 5, 1, true]);
+    assert.equal((await call('search', { query: 'needle' })).matches.length, 4);
+    assert.equal((await call('read', { path: '5.docx' })).content, 'needle');
+  });
+});
+
+test('the extraction budget charges source and expanded work in every document format', () => {
+  for (const [kind, bytes] of [
+    ['text', Buffer.from('needle')],
+    ['docx', zip([['word/document.xml', word]])],
+    ['xlsx', workbook()],
+    ['pdf', textPdf()],
+  ]) {
+    const budget = createExtractionBudget(bytes.length);
+    assert.throws(() => extractProjectDocument(kind, bytes, budget), ExtractionBudgetError);
+    assert.equal(budget.remaining, 0);
+  }
+});
+
+test('PDF charges whitespace and comments on every scan of a shared decoded stream', () => {
+  for (const padding of [' '.repeat(6 * MiB), '%' + 'x'.repeat(6 * MiB - 2) + '\n']) {
+    const repeatedPdf = count => tablePdf([
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
+      '<< /Type /Page /Parent 2 0 R /Contents [' + '4 0 R '.repeat(count) + '] >>',
+      pdfStream(padding + 'BT (needle) Tj ET', 'flate'),
+    ]);
+    assert.deepEqual(extractProjectDocument('pdf', repeatedPdf(1)).pages[0].lines, ['needle']);
+    assert.throws(() => extractProjectDocument('pdf', repeatedPdf(2), createExtractionBudget(17 * MiB)),
+      ExtractionBudgetError);
+    assert.throws(() => extractProjectDocument('pdf', repeatedPdf(6)), /PDF scanned bytes exceed the extraction limit/);
+  }
+});
+
+test('PDF skips unsupported font runs and reports when reliable text is missing or partial', { timeout: 30000 }, async () => {
+  await usingServer(async ({ root, configure, call }) => {
+    await configure();
+    const fonts = [
+      '<< /Type /Font /Subtype /Type0 /Encoding /Identity-H /DescendantFonts [9 0 R] >>',
+      '<< /Type /Font /Subtype /Type1 /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [65 /UnknownGlyph] >> >>',
+      '<< /Type /Font /Subtype /Type1 /Encoding /MacExpertEncoding >>',
+      '<< /Type /Font /Subtype /Type1 /Encoding /WinAnsiEncoding >>',
+      '<< /Type /Font /Subtype /CIDFontType2 /Encoding /Identity-V >>',
+    ];
+    const unreliable = 'BT /F1 12 Tf (fabricated) Tj /F2 12 Tf (Another) Tj /F3 12 Tf (guess) Tj /F5 12 Tf (CID) Tj ET';
+    await writeFile(join(root, 'unknown-fonts.pdf'), fontPdf(unreliable, fonts));
+    await writeFile(join(root, 'mixed-fonts.pdf'), fontPdf(unreliable + ' BT /F4 12 Tf (Reliable) Tj ET', fonts));
+    const unavailable = await call('read', { path: 'unknown-fonts.pdf' });
+    assert.deepEqual([unavailable.status, unavailable.reason, unavailable.content],
+      ['pdf_text_unavailable', 'unsupported_font_encoding', '']);
+    const mixed = await call('read', { path: 'mixed-fonts.pdf' });
+    assert.deepEqual([mixed.partial, mixed.warning, mixed.content], [true, 'unsupported_font_encoding', 'Page 1\nReliable']);
+    assert.deepEqual((await call('search', { query: 'fabricated' })).matches, []);
+    assert.equal((await call('search', { query: 'Reliable' })).truncated, true);
+    const mapped = fontPdf('BT /F1 12 Tf <0041> Tj ET', [
+      '<< /Type /Font /Subtype /Type0 /Encoding /Identity-H /ToUnicode 6 0 R >>',
+      pdfStream('1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfchar <0041> <0042> endbfchar'),
+    ]);
+    assert.deepEqual(extractProjectDocument('pdf', mapped), { supported: true, pages: [{ lines: ['B'] }], pageCount: 1 });
+  });
+});
+
+test('read caps both successful and unknown worksheet catalogs at 64 KiB', { timeout: 30000 }, async () => {
+  await usingServer(async ({ root, configure, call }) => {
+    await configure();
+    const metadata = Array.from({ length: 512 }, (_, index) =>
+      '<sheet name="' + '測'.repeat(28) + String(index).padStart(3, '0') + '" r:id="rId1"/>').join('');
+    await writeFile(join(root, 'catalog.xlsx'), zip([
+      ['xl/workbook.xml', '<workbook><sheets>' + metadata + '</sheets></workbook>'],
+      ['xl/_rels/workbook.xml.rels', '<Relationships><Relationship Id="rId1" Type="' + relationNamespace
+        + '/worksheet" Target="worksheets/sheet.xml"/></Relationships>'],
+      ['xl/worksheets/sheet.xml', '<worksheet><sheetData><row r="1048576"/></sheetData></worksheet>'],
+    ]));
+    const selected = await call('read', { path: 'catalog.xlsx', startRow: 1048576 });
+    const unknown = await call('read', { path: 'catalog.xlsx', sheet: 513 }, true);
+    for (const result of [selected, unknown]) {
+      assertReadLimit(result);
+      assert.equal(result.sheetsTruncated, true);
+      assert.equal(result.totalSheets, 512);
+      assert.ok(result.sheets.length > 0 && result.sheets.length < 512);
+      assert.equal(result.sheets.at(-1).index, result.sheets.length);
+      assert.equal(result.sheets.at(-1).name.length, 31);
+    }
+    assert.equal(selected.content, '1048576 |  |');
+  });
+});
+
+test('read resumes oversized lines losslessly at UTF-16 boundaries within the serialized cap', { timeout: 30000 }, async () => {
+  await usingServer(async ({ root, configure, call }) => {
+    await configure();
+    const line = '😀"ä\\\t'.repeat(22000);
+    await writeFile(join(root, 'long.txt'), 'Header\n' + line + '\nTail');
+    let result = await call('read', { path: 'long.txt', maxLines: 2 });
+    let reconstructed = result.content.slice('Header\n'.length);
+    assert.ok(result.content.startsWith('Header\n'));
+    for (let page = 0; result.lineTruncated; page++) {
+      assert.ok(page < 10);
+      assertReadLimit(result);
+      assert.equal(result.truncated, true);
+      assert.equal(result.nextStartLine, 2);
+      assert.equal(result.nextCharOffset, reconstructed.length);
+      const extra = String.fromCodePoint(line.codePointAt(result.nextCharOffset));
+      assert.ok(Buffer.byteLength(JSON.stringify({
+        ...result, content: result.content + extra, nextCharOffset: result.nextCharOffset + extra.length,
+      })) > 64 * 1024);
+      result = await call('read', { path: 'long.txt', startLine: result.nextStartLine,
+        startCharOffset: result.nextCharOffset, maxLines: 1 });
+      reconstructed += result.content;
+    }
+    assertReadLimit(result);
+    assert.equal(reconstructed, line);
+    assert.equal(result.endLine, 2);
+    assert.equal((await call('read', { path: 'long.txt', startLine: 3 })).content, 'Tail');
+    await call('read', { path: 'long.txt', startLine: 2, startCharOffset: 1 }, true);
+  });
+});
+
+test('tool errors use stable messages without file system paths or untrusted argument names', { timeout: 30000 }, async () => {
+  await usingServer(async ({ workspace, root, config, configure, call }) => {
+    await configure();
+    const errors = [
+      await call('read', { path: 'missing.txt' }, true),
+      await call('list', { folderIndex: 0, subpath: 'missing/subpath' }, true),
+      await call('search', { query: 'needle', [config]: true }, true),
+      await call('read', { path: join(root, 'outside.txt') }, true),
+    ];
+    assert.equal(errors[0].error, 'Project document or folder was not found');
+    assert.equal(errors[1].error, errors[0].error);
+    assert.equal(errors[2].error, 'Unknown tool argument');
+    for (const result of errors) {
+      for (const hostPath of [workspace, root, config]) assert.ok(!result.error.includes(hostPath));
+      assert.doesNotMatch(result.error, /ENOENT|lstat|\b[A-Z]:[\\/]/i);
+    }
+  });
+});
+
+test('wildcards handle repeated stars, anchored chunks and long near-matches with question marks', { timeout: 30000 }, async () => {
+  await usingServer(async ({ root, configure, call }) => {
+    const chunk = 'a'.repeat(95);
+    const miss = 'a'.repeat(240) + 'c.txt';
+    const match = 'a'.repeat(240) + 'b.txt';
+    const nearMatch = 'head' + 'z'.repeat(30) + 'aXb-tail.txt';
+    await configure([root], ['***' + chunk + '?' + chunk + 'b***.txt', 'folder/**/head**a?b*tail.txt']);
+    await mkdir(join(root, 'folder', 'nested'), { recursive: true });
+    for (const path of [miss, match, 'folder/' + nearMatch, 'folder/nested/' + nearMatch, 'folder/nested/' + miss]) {
+      await writeFile(join(root, ...path.split('/')), 'needle');
+    }
+    assert.deepEqual((await call('list')).files.map(file => file.path).sort(), [miss, 'folder/nested/' + miss]);
+    assert.deepEqual((await call('search', { query: 'needle' })).matches.map(hit => hit.path).sort(),
+      [miss, 'folder/nested/' + miss]);
+  });
+});
+
+test('UTF-16 text accepts both BOM byte orders and rejects decoded NUL characters', { timeout: 30000 }, async () => {
+  await usingServer(async ({ root, configure, call }) => {
+    await configure();
+    for (const order of ['LE', 'BE']) {
+      const encode = text => {
+        const bytes = Buffer.from('\uFEFF' + text, 'utf16le');
+        return order === 'BE' ? bytes.swap16() : bytes;
+      };
+      await writeFile(join(root, order + '.txt'), encode('Größe 😀'));
+      await writeFile(join(root, order + '-binary.txt'), encode('Größe\0 😀'));
+      assert.equal((await call('read', { path: order + '.txt' })).content, 'Größe 😀');
+      assert.match((await call('read', { path: order + '-binary.txt' }, true)).error, /Binary content/);
+    }
+    const results = await call('search', { query: 'Größe' });
+    assert.equal(results.matches.length, 2);
+    assert.equal(results.skippedFiles, 2);
+  });
 });

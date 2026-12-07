@@ -20,11 +20,20 @@ const blockedDirectories = new Set([
 const blockedSuffixes = [
   '.pem', '.key', '.pfx', '.p12', '.jks', '.kdbx', '.cer', '.crt', '.sqlite-wal', '.sqlite-shm',
 ];
+const blockedNames = new Set(['.env', '.npmrc', '.netrc', '_netrc', '.git-credentials']);
+const blockedPrefixes = ['~$', '.env.', 'id_rsa', 'id_ed25519'];
 
-function blockedFile(name) {
-  const value = fold(name);
-  return value.startsWith('~$') || blockedSuffixes.some(suffix => value.endsWith(suffix))
-    || ['.env', 'id_rsa', 'id_ed25519'].some(secret => value === secret || value.startsWith(secret + '.'));
+export class ProjectDocsError extends Error {
+  constructor(clientMessage) {
+    super(clientMessage);
+    this.clientMessage = clientMessage;
+  }
+}
+
+function blockedSecret(name) {
+  const value = name.toLowerCase();
+  return blockedNames.has(value) || blockedPrefixes.some(prefix => value.startsWith(prefix))
+    || blockedSuffixes.some(suffix => value.endsWith(suffix));
 }
 
 function safeSegment(segment) {
@@ -34,12 +43,12 @@ function safeSegment(segment) {
 }
 
 export function projectDocsPath(value, directory = false) {
-  if (typeof value !== 'string' || value.length > 4096) throw new Error('Invalid project document path');
+  if (typeof value !== 'string' || value.length > 4096) throw new ProjectDocsError('Invalid project document path');
   if (directory && (value === '' || value === '.')) return [];
   const segments = value.replace(/\\/g, '/').split('/');
   if (directory && segments.at(-1) === '') segments.pop();
   if (!segments.length || !segments.every(safeSegment) || segments.length > maxDepth + Number(!directory))
-    throw new Error('Use a relative project document path with no traversal or special paths');
+    throw new ProjectDocsError('Use a relative project document path with no traversal or special paths');
   return segments;
 }
 
@@ -47,27 +56,30 @@ function sameFile(a, b) {
   return a.dev === b.dev && a.ino === b.ino;
 }
 
-// Verify the path again after opening and read only through the verified
-// handle. O_NOFOLLOW also protects the final component where supported.
+// Windows path checks assume trusted local directories. Node opens by path
+// and cannot pin the whole ancestor chain while opening the file.
 async function boundedRead(path, limit, verify) {
   const expected = await verify();
-  if (!expected.isFile() || expected.size > limit) throw new Error('Invalid or oversized project document file');
+  if (!expected.isFile() || expected.nlink > 1 || expected.size > limit)
+    throw new ProjectDocsError('Invalid, linked or oversized project document file');
   const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
-    const opened = await handle.stat();
+    const opened = await handle.stat({ bigint: true });
+    if (!opened.isFile() || opened.nlink > 1 || opened.size > limit || !sameFile(expected, opened))
+      throw new ProjectDocsError('Project document file changed while opening');
     const current = await verify();
-    if (!opened.isFile() || opened.size > limit || !sameFile(expected, opened) || !sameFile(current, opened))
-      throw new Error('Project document file changed while opening');
-    const bytes = Buffer.allocUnsafe(opened.size);
+    if (!sameFile(current, opened)) throw new ProjectDocsError('Project document file changed while opening');
+    const bytes = Buffer.allocUnsafe(Number(opened.size));
     let offset = 0;
     while (offset < bytes.length) {
       const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
       if (!bytesRead) break;
       offset += bytesRead;
     }
-    const after = await handle.stat();
-    if (offset !== bytes.length || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs)
-      throw new Error('Project document file changed while reading');
+    const after = await handle.stat({ bigint: true });
+    if (offset !== bytes.length || after.nlink > 1 || after.size !== opened.size
+      || after.mtimeNs !== opened.mtimeNs || after.ctimeNs !== opened.ctimeNs)
+      throw new ProjectDocsError('Project document file changed while reading');
     return { bytes, stat: opened };
   } finally {
     await handle.close();
@@ -81,8 +93,9 @@ function configPathIsAbsolute(path) {
 
 export async function readProjectDocsConfig(configPath) {
   const verify = async () => {
-    const stat = await lstat(configPath);
-    if (stat.isSymbolicLink() || !stat.isFile()) throw new Error('Project documentation configuration must be a regular file');
+    const stat = await lstat(configPath, { bigint: true });
+    if (stat.isSymbolicLink() || !stat.isFile())
+      throw new ProjectDocsError('Project documentation configuration must be a regular file');
     return stat;
   };
   try {
@@ -98,7 +111,7 @@ export async function readProjectDocsConfig(configPath) {
     if (!text.trim()) return { configured: false, folders: [], exclusions: [] };
     config = JSON.parse(text);
   }
-  catch { throw new Error('Project documentation configuration must contain valid UTF-8 JSON'); }
+  catch { throw new ProjectDocsError('Project documentation configuration must contain valid UTF-8 JSON'); }
   if (!config || typeof config !== 'object' || Array.isArray(config)
     || Object.keys(config).some(key => !['version', 'folders', 'exclusions'].includes(key))
     || config.version !== PROJECT_DOCS_CONFIG_VERSION
@@ -106,39 +119,68 @@ export async function readProjectDocsConfig(configPath) {
     || (config.exclusions !== undefined && (!Array.isArray(config.exclusions) || config.exclusions.length > 128
       || !config.exclusions.every(pattern => typeof pattern === 'string'
         && pattern.trim().length > 0 && pattern.length <= 256 && !pattern.includes('\0'))))) {
-    throw new Error('Invalid project documentation configuration');
+    throw new ProjectDocsError('Invalid project documentation configuration');
   }
   return { configured: config.folders.length > 0, folders: config.folders, exclusions: config.exclusions ?? [] };
 }
 
-// Advance one pattern state at a time. A star consumes a character or skips
-// itself, so patterns with repeated stars never cause recursive backtracking.
-function matchSegment(pattern, name) {
-  if (!pattern.includes('*') && !pattern.includes('?')) return pattern === name;
-  if (pattern === '*') return true;
-  const states = new Uint8Array(name.length + 1);
-  states[0] = 1;
-  for (const token of pattern.split('')) {
-    if (token === '*') {
-      for (let i = 1; i < states.length; i++) states[i] ||= states[i - 1];
-    } else {
-      for (let i = name.length; i > 0; i--) {
-        states[i] = states[i - 1] && (token === '?' || token === name[i - 1]);
-      }
-      states[0] = 0;
-    }
+function matchesAt(pattern, name, offset) {
+  if (offset < 0 || offset + pattern.length > name.length) return false;
+  for (let i = 0; i < pattern.length; i++) {
+    if (pattern[i] !== '?' && pattern[i] !== name[offset + i]) return false;
   }
-  return states[name.length] === 1;
+  return true;
+}
+
+function compileChunk(chunk) {
+  const masks = new Map();
+  let any = 0n;
+  for (let i = 0; i < chunk.length; i++) {
+    const bit = 1n << BigInt(i);
+    if (chunk[i] === '?') any |= bit;
+    else masks.set(chunk[i], (masks.get(chunk[i]) ?? 0n) | bit);
+  }
+  const last = 1n << BigInt(chunk.length - 1);
+  return (name, start, end) => {
+    let active = 0n;
+    for (let i = start; i < end; i++) {
+      active = ((active << 1n) | 1n) & ((masks.get(name[i]) ?? 0n) | any);
+      if (active & last) return i + 1;
+    }
+    return -1;
+  };
+}
+
+function compileSegment(pattern) {
+  if (!pattern.includes('*')) {
+    return pattern.includes('?') ? name => name.length === pattern.length && matchesAt(pattern, name, 0)
+      : name => pattern === name;
+  }
+  const chunks = pattern.split('*');
+  const prefix = chunks.shift(), suffix = chunks.pop();
+  const middle = chunks.filter(Boolean).map(compileChunk);
+  return name => {
+    const end = name.length - suffix.length;
+    let start = prefix.length;
+    if (start > end || !matchesAt(prefix, name, 0) || !matchesAt(suffix, name, end)) return false;
+    // Both cursors only advance. Bounded bit masks match '?' within each
+    // chunk without rescanning a long near-match after a star.
+    for (const find of middle) {
+      start = find(name, start, end);
+      if (start < 0) return false;
+    }
+    return true;
+  };
 }
 
 function matchPath(pattern, segments) {
   const states = new Uint8Array(segments.length + 1);
   states[0] = 1;
   for (const token of pattern) {
-    if (token === '**') {
+    if (token === null) {
       for (let i = 1; i < states.length; i++) states[i] ||= states[i - 1];
     } else {
-      for (let i = segments.length; i > 0; i--) states[i] = states[i - 1] && matchSegment(token, segments[i - 1]);
+      for (let i = segments.length; i > 0; i--) states[i] = states[i - 1] && token(segments[i - 1]);
       states[0] = 0;
     }
   }
@@ -148,27 +190,42 @@ function matchPath(pattern, segments) {
 function compileExclusions(exclusions) {
   const patterns = exclusions.map(value => {
     const pattern = fold(value.replace(/\\/g, '/'));
+    const relative = pattern.includes('/');
     const segments = pattern.replace(/\/$/, '').split('/').map(segment =>
-      segment === '**' ? segment : segment.replace(/\*+/g, '*'));
-    return { segments, relative: pattern.includes('/'), directoryOnly: pattern.endsWith('/') };
+      relative && segment === '**' ? null : compileSegment(segment));
+    return { segments, relative, directoryOnly: pattern.endsWith('/') };
   });
   return (segments, directory) => {
     const name = fold(segments.at(-1));
-    if (directory ? blockedDirectories.has(name) : blockedFile(name)) return true;
+    if (segments.some(blockedSecret) || (directory && blockedDirectories.has(name))) return true;
     const path = segments.map(fold);
     return patterns.some(pattern => (!pattern.directoryOnly || directory)
-      && (pattern.relative ? matchPath(pattern.segments, path) : matchSegment(pattern.segments[0], name)));
+      && (pattern.relative ? matchPath(pattern.segments, path) : pattern.segments[0](name)));
   };
 }
 
 function identicalPath(a, b) {
-  return fold(a) === fold(b);
+  return fold(resolve(a)) === fold(resolve(b));
 }
 
 async function verifiedPath(path) {
-  const stat = await lstat(path);
+  const stat = await lstat(path, { bigint: true });
   if (stat.isSymbolicLink() || (!stat.isFile() && !stat.isDirectory()) || !identicalPath(await realpath(path), path))
-    throw new Error('Linked, redirected or special paths are unavailable');
+    throw new ProjectDocsError('Linked, redirected or special paths are unavailable');
+  return stat;
+}
+
+async function verifiedRoot(path) {
+  const ancestors = [path];
+  for (let parent = dirname(path); parent !== ancestors.at(-1); parent = dirname(parent)) ancestors.push(parent);
+  let stat;
+  for (const ancestor of ancestors.reverse()) {
+    stat = await lstat(ancestor, { bigint: true });
+    if (stat.isSymbolicLink() || !stat.isDirectory())
+      throw new ProjectDocsError('Configured folder ancestry must contain only regular directories');
+  }
+  if (!identicalPath(await realpath(path), path))
+    throw new ProjectDocsError('Configured folder resolves to a different path');
   return stat;
 }
 
@@ -178,19 +235,14 @@ export async function openProjectDocsStore(configPath) {
   const roots = await Promise.all(config.folders.map(async (path, index) => {
     const folder = { index, name: basename(path) || path, path, available: false };
     try {
-      const selected = resolve(path);
-      const registered = await lstat(selected);
-      if (registered.isSymbolicLink() || !registered.isDirectory()) throw new Error('Folder must be a regular directory');
-      const canonical = await realpath(selected);
-      const expected = join(await realpath(dirname(selected)), basename(selected));
-      const stat = await verifiedPath(expected);
-      if (!stat.isDirectory() || !sameFile(registered, stat)
-        || !identicalPath(expected, canonical)
-        || [selected, canonical].some(root => root.split(sep).some(part => blockedDirectories.has(fold(part)))))
-        throw new Error('Folder is excluded or changed while resolving');
+      const canonical = resolve(path);
+      const parts = path.split(windows ? /[\\/]/ : '/');
+      if (parts.some(part => blockedSecret(part) || blockedDirectories.has(fold(part))))
+        throw new ProjectDocsError('Configured folder path is excluded');
+      const stat = await verifiedRoot(canonical);
       return { folder: { ...folder, available: true }, canonical, stat };
     } catch (error) {
-      return { folder, reason: error.code ?? error.message };
+      return { folder, reason: error instanceof ProjectDocsError ? error.clientMessage : 'Configured folder is unavailable' };
     }
   }));
   const folders = roots.map(root => root.folder);
@@ -199,23 +251,24 @@ export async function openProjectDocsStore(configPath) {
 
   function selectedRoots(index) {
     if (index === undefined) return roots;
-    if (!roots[index]) throw new Error('Unknown project documentation folder index');
+    if (!roots[index]) throw new ProjectDocsError('Unknown project documentation folder index');
     return [roots[index]];
   }
 
   async function checkRoot(root) {
-    if (!root.canonical) throw new Error('Project documentation folder is unavailable');
-    const stat = await verifiedPath(root.canonical);
-    if (!stat.isDirectory() || !sameFile(stat, root.stat)) throw new Error('Project documentation folder changed');
+    if (!root.canonical) throw new ProjectDocsError('Project documentation folder is unavailable');
+    const stat = await verifiedRoot(root.canonical);
+    if (!sameFile(stat, root.stat)) throw new ProjectDocsError('Project documentation folder changed');
   }
 
   async function inspect(root, segments) {
     const path = join(root.canonical, ...segments);
     const within = relative(root.canonical, path);
     if (!within || within === '..' || within.startsWith('..' + sep) || isAbsolute(within))
-      throw new Error('Project document path is outside the configured folder');
+      throw new ProjectDocsError('Project document path is outside the configured folder');
     const stat = await verifiedPath(path);
-    if (excluded(segments, stat.isDirectory())) throw new Error('Project document path is excluded');
+    if (excluded(segments, stat.isDirectory())) throw new ProjectDocsError('Project document path is excluded');
+    if (stat.isFile() && stat.nlink > 1) throw new ProjectDocsError('Multiply linked project document files are unavailable');
     return { path, stat };
   }
 
@@ -224,13 +277,14 @@ export async function openProjectDocsStore(configPath) {
     const chain = [];
     for (let depth = 1; depth <= segments.length; depth++) {
       const entry = await inspect(root, segments.slice(0, depth));
-      if (depth < segments.length && !entry.stat.isDirectory()) throw new Error('Expected a project documentation directory');
+      if (depth < segments.length && !entry.stat.isDirectory())
+        throw new ProjectDocsError('Expected a project documentation directory');
       chain.push(entry);
     }
     return chain;
   }
 
-  async function read(root, segments, limit) {
+  async function readSafeProjectFile(root, segments, limit) {
     const path = root.canonical && join(root.canonical, ...segments);
     return await boundedRead(path, limit, async () => (await inspectPath(root, segments)).at(-1).stat);
   }
@@ -273,7 +327,7 @@ export async function openProjectDocsStore(configPath) {
       if (!root.canonical) continue;
       try {
         const chain = await inspectPath(root, subpath);
-        if (chain.length && !chain.at(-1).stat.isDirectory()) throw new Error('Subpath must be a directory');
+        if (chain.length && !chain.at(-1).stat.isDirectory()) throw new ProjectDocsError('Subpath must be a directory');
       } catch (error) {
         if (folderIndex !== undefined) throw error;
         if (!['ENOENT', 'ENOTDIR'].includes(error.code)) truncated = true;
@@ -284,5 +338,5 @@ export async function openProjectDocsStore(configPath) {
     return { scannedFiles, skippedFiles, truncated };
   }
 
-  return { configured: config.configured, folders, unavailableFolders, selectedRoots, read, walk };
+  return { configured: config.configured, folders, unavailableFolders, selectedRoots, read: readSafeProjectFile, walk };
 }

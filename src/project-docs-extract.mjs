@@ -1,6 +1,7 @@
 import { posix } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { extractProjectPdf } from './project-docs-pdf.mjs';
+import { ProjectDocsError } from './project-docs-store.mjs';
 
 const MiB = 1024 * 1024;
 const textExtensions = new Set([
@@ -11,6 +12,23 @@ const textExtensions = new Set([
 const textBasenames = new Set(['readme', 'changelog', 'license']);
 const officeExtensions = new Set(['.docx', '.xlsx', '.pdf']);
 const utf8 = new TextDecoder('utf-8', { fatal: true });
+
+export class ExtractionBudgetError extends ProjectDocsError {
+  constructor() { super('Project document extraction work limit exceeded'); }
+}
+
+export function createExtractionBudget(remaining) {
+  return {
+    get remaining() { return remaining; },
+    charge(bytes) {
+      if (bytes > remaining) {
+        remaining = 0;
+        throw new ExtractionBudgetError();
+      }
+      remaining -= bytes;
+    },
+  };
+}
 
 export function projectDocumentFormat(name) {
   const extension = posix.extname(name).toLowerCase();
@@ -23,8 +41,11 @@ export function projectDocumentFormat(name) {
 function decodeText(bytes) {
   const utf16 = bytes[0] === 255 && bytes[1] === 254 ? 'utf-16le'
     : bytes[0] === 254 && bytes[1] === 255 ? 'utf-16be' : null;
-  if (utf16) return new TextDecoder(utf16, { fatal: true }).decode(bytes);
-  if (bytes.includes(0)) throw new Error('Binary content is not a readable text document');
+  if (utf16) {
+    const text = new TextDecoder(utf16, { fatal: true }).decode(bytes);
+    if (!text.includes('\0')) return text;
+  }
+  if (utf16 || bytes.includes(0)) throw new ProjectDocsError('Binary content is not a readable text document');
   if (bytes[0] === 239 && bytes[1] === 187 && bytes[2] === 191) return utf8.decode(bytes);
   try { return utf8.decode(bytes); }
   catch { return new TextDecoder('windows-1252').decode(bytes); }
@@ -34,14 +55,14 @@ function zipError() {
   return new Error('Invalid or unsupported ZIP archive');
 }
 
-function openZip(bytes) {
+function openZip(bytes, work) {
   let end = bytes.length - 22;
   const firstPossibleEnd = Math.max(0, end - 65535);
   while (end >= firstPossibleEnd
     && (bytes.readUInt32LE(end) !== 0x06054b50 || end + 22 + bytes.readUInt16LE(end + 20) !== bytes.length)) end--;
   if (end < firstPossibleEnd) throw zipError();
   const entryCount = bytes.readUInt16LE(end + 10);
-  if (entryCount > 512) throw new Error('ZIP entry count exceeds the extraction limit');
+  if (entryCount > 512) throw new ProjectDocsError('ZIP entry count exceeds the extraction limit');
   let offset = bytes.readUInt32LE(end + 16);
   const centralStart = offset;
   const centralEnd = offset + bytes.readUInt32LE(end + 12);
@@ -74,7 +95,8 @@ function openZip(bytes) {
     xml(name) {
       const { nameBytes, method, flags, compressedSize, size, local } = entries.get(name) ?? {};
       if (local === undefined) throw new Error('Missing Office document part: ' + name);
-      if (size > 20 * MiB || extracted + size > 40 * MiB) throw new Error('ZIP entry exceeds the extraction limit');
+      if (size > 20 * MiB || extracted + size > 40 * MiB)
+        throw new ProjectDocsError('ZIP entry exceeds the extraction limit');
       if ((flags & 1) || (method !== 0 && method !== 8) || local + 30 > centralStart
         || bytes.readUInt32LE(local) !== 0x04034b50 || bytes.readUInt16LE(local + 6) !== flags
         || bytes.readUInt16LE(local + 8) !== method) throw zipError();
@@ -83,6 +105,7 @@ function openZip(bytes) {
       if (data + compressedSize > centralStart || !bytes.subarray(local + 30, local + 30 + localNameLength).equals(nameBytes))
         throw zipError();
       const compressed = bytes.subarray(data, data + compressedSize);
+      work?.charge(size + (method === 8 ? compressedSize : 0));
       const result = method === 0 ? compressed : inflateRawSync(compressed, { maxOutputLength: Math.max(1, size) });
       if (result.length !== size) throw zipError();
       extracted += result.length;
@@ -191,14 +214,17 @@ function extractWordPart(xml) {
   return lines;
 }
 
-function extractWord(bytes) {
-  const zip = openZip(bytes);
+function extractWord(bytes, work) {
+  const zip = openZip(bytes, work);
   const optionalParts = [...zip.entries.keys()].filter(name =>
     /^word\/(?:header|footer)[^/]*\.xml$/.test(name) && zip.entries.get(name).size <= MiB).sort();
   const lines = [];
   for (const name of [...optionalParts.filter(name => name.startsWith('word/header')), 'word/document.xml',
     ...optionalParts.filter(name => name.startsWith('word/footer'))]) {
-    for (const line of extractWordPart(zip.xml(name))) lines.push(line);
+    for (const line of extractWordPart(zip.xml(name))) {
+      work?.charge(Buffer.byteLength(line) + 1);
+      lines.push(line);
+    }
   }
   return { lines };
 }
@@ -255,7 +281,7 @@ function positiveNumber(value, maximum) {
   return number;
 }
 
-function extractWorksheet(xml, shared, budget) {
+function extractWorksheet(xml, shared, budget, work) {
   const rows = [];
   let rowCount = 0, omittedFrom, truncated = false;
   let row, cell, field, inPhonetic = false;
@@ -292,6 +318,7 @@ function extractWorksheet(xml, shared, budget) {
     if (token.end === 'row' && row) {
       if (budget.rows > 0 && budget.text > 0) {
         const formatted = worksheetRow(row.cells, Math.min(maxRowText, budget.text));
+        work?.charge(Buffer.byteLength(formatted.text) + 1);
         rows.push({ number: row.number, text: formatted.text });
         budget.rows--;
         budget.text -= formatted.text.length;
@@ -306,8 +333,8 @@ function extractWorksheet(xml, shared, budget) {
   return { rows, rowCount, omittedFrom, truncated };
 }
 
-function extractWorkbook(bytes) {
-  const zip = openZip(bytes);
+function extractWorkbook(bytes, work) {
+  const zip = openZip(bytes, work);
   const relationships = new Map();
   for (const { start, attributes } of xmlTokens(zip.xml('xl/_rels/workbook.xml.rels'))) {
     if (start !== 'Relationship' || !attributes.Type?.endsWith('/worksheet') || attributes.TargetMode === 'External') continue;
@@ -318,7 +345,11 @@ function extractWorkbook(bytes) {
       throw new Error('Invalid spreadsheet worksheet relationship');
     relationships.set(attributes.Id, path);
   }
-  const shared = zip.entries.has('xl/sharedStrings.xml') ? extractSharedStrings(zip.xml('xl/sharedStrings.xml')).map(cellText) : [];
+  const shared = zip.entries.has('xl/sharedStrings.xml') ? extractSharedStrings(zip.xml('xl/sharedStrings.xml')).map(value => {
+    const text = cellText(value);
+    work?.charge(Buffer.byteLength(text) + 1);
+    return text;
+  }) : [];
   const sheets = [];
   const budget = { rows: 500000, text: 40 * MiB };
   for (const { start, attributes } of xmlTokens(zip.xml('xl/workbook.xml'))) {
@@ -326,18 +357,24 @@ function extractWorkbook(bytes) {
     const path = relationships.get(attributes.id);
     if (!path) continue;
     if (!attributes.name || attributes.name.length > 31 || sheets.length >= 512) throw new Error('Invalid spreadsheet sheet metadata');
-    sheets.push({ name: attributes.name, index: sheets.length + 1, ...extractWorksheet(zip.xml(path), shared, budget) });
+    work?.charge(Buffer.byteLength(attributes.name));
+    sheets.push({ name: attributes.name, index: sheets.length + 1, ...extractWorksheet(zip.xml(path), shared, budget, work) });
   }
   if (!sheets.length) throw new Error('Spreadsheet has no readable worksheets');
   return { sheets };
 }
 
-export function extractProjectDocument(kind, bytes) {
+export function extractProjectDocument(kind, bytes, work) {
+  work?.charge(bytes.length);
   switch (kind) {
-    case 'text': return { lines: bytes.length ? decodeText(bytes).split(lineBreak) : [] };
-    case 'docx': return extractWord(bytes);
-    case 'xlsx': return extractWorkbook(bytes);
-    case 'pdf': return extractProjectPdf(bytes);
+    case 'text': {
+      const text = decodeText(bytes);
+      work?.charge(Buffer.byteLength(text));
+      return { lines: bytes.length ? text.split(lineBreak) : [] };
+    }
+    case 'docx': return extractWord(bytes, work);
+    case 'xlsx': return extractWorkbook(bytes, work);
+    case 'pdf': return extractProjectPdf(bytes, work);
     default: throw new Error('Unsupported project document format');
   }
 }
