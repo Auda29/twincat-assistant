@@ -8,7 +8,7 @@ Explain Structured Text, explore PLC project code and find relevant Beckhoff
 documentation in a docked chat window. TwinCAT Assistant connects the active
 project and POU to a conversation that you can return to later.
 
-**0.2.0 · Analysis, Editor and Debug**
+**0.2.1 · Analysis, Editor and Debug · Installer publication pending**
 
 [Get started](#getting-started) · [Documentation](docs/README.md) · [Releases](https://github.com/Auda29/twincat-assistant/releases)
 
@@ -21,6 +21,9 @@ project and POU to a conversation that you can return to later.
 - Search locally installed Beckhoff InfoSys documentation and open the
   matching articles with sources through the Knowledge MCP. Look up documented
   symbols, libraries and error codes with explicit ambiguity and missing fields.
+- Add [project documentation folders](docs/PROJECT_DOCS.md) to search local
+  specifications and I/O lists, read documents and render PDF schematics.
+  Attach an individual file or PDF page from **More actions**.
 - Review Structured Text edits and rollbacks in a color-highlighted side-by-side
   diff, and approve edits and new PLC objects in **Editor**.
 - Use **Debug** to sample and watch live PLC symbols read-only from an existing
@@ -28,38 +31,28 @@ project and POU to a conversation that you can return to later.
   configured PLC target by default; configure this in the `...` menu.
 - Approve a selective PLC build from Editor or Debug and inspect its diagnostics.
 - Keep conversations associated with their PLC project, switch profiles without
-  losing the selected chat or queued follow-ups, and use a general chat for
-  questions without a project.
+  losing the selected model, reasoning effort or queued follow-ups, and use a
+  general chat for questions without a project.
 
 Host and chat support German and English with a shared, saved language choice.
 
 The chat includes model selection, streamed responses, tool activity, code
 blocks and attachments. Model requests go to the provider you configure.
 
-## TwinCAT Assistant 0.2.0
+## TwinCAT Assistant 0.2.1
 
-The first non-beta release targets TwinCAT 3.1.4024.78 / TcXaeShell 15 x86.
-Operator acceptance on that host was completed with Beta 17.
+The release targets TwinCAT 3.1.4024.78 / TcXaeShell 15 x86. It includes
+Project Documentation & Context Folders Stages 1–3, keeps model and reasoning
+effort across profile switches in the same chat and narrows the embedded
+slash-command list to TwinCAT workflows and supported chat commands.
 
-Editor stages up to 20 related Structured Text edits and object creations for
-one native review. Engineering MCP 0.8.0 supports edits to both sections of
-the same file and member creation under a function block or program staged
-earlier in the change-set.
-
-Bound project chats include the focused object's change status so the assistant
-can read saved source directly. Open **More actions** to attach a snapshot or
-bind the chat to the active project. Click the object pill to preview its source.
-
-Knowledge MCP prewarms and caches its tool catalog per active revision and
-allows more time for first-use calls against a cold InfoSys index.
-
-Verified source and build receipts survive brief document/save events in the
-same project chat. Automatic Debug activation records the target in Diagnostics.
-
-[GitHub Release `native-v0.2.0`](https://github.com/Auda29/twincat-assistant/releases/tag/native-v0.2.0) ·
-[0.2.0 release notes and verification](docs/releases/native-v0.2.0.md) ·
-[Checksums](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/SHA256.txt) ·
-[Build provenance](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/BUILD_PROVENANCE.json)
+The 0.2.1 installers, checksums and build provenance are pending the
+`Build-Release.ps1` build and publication. Live acceptance on the supported
+host was completed in the 0.2.0 release line with Beta 17. Acceptance for
+0.2.1 follows the release build and installation.
+TwinCAT 4026 / TcXaeShell64 remains disabled and is the first priority for
+the next release. [0.2.1 release notes](docs/releases/native-v0.2.1.md) ·
+[Roadmap](docs/ROADMAP.md)
 
 ## New in Beta 14
 
@@ -104,16 +97,15 @@ workflow acceptance remains open.
 
 ## Getting started
 
-Download the [0.2.0 Windows MSI](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/TwinCAT-Assistant-0.2.0-x64.msi)
-or the companion [Setup EXE](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/TwinCAT-Assistant-0.2.0-x64-setup.exe)
-for TwinCAT 3.1.4024.78 / TcXaeShell 15 x86 on Windows x64. You also need
-.NET 8 runtime, WebView2 and access to a supported model provider. Documentation
-search uses the Knowledge MCP with a prepared corpus from locally installed
-Beckhoff InfoSys help.
+Install on Windows x64 with TwinCAT 3.1.4024.78 / TcXaeShell 15 x86, the
+.NET 8 runtime, WebView2 and access to a supported model provider. For the
+previous release's installers, see [0.2.0](docs/releases/native-v0.2.0.md).
+Check the [0.2.1 release notes](docs/releases/native-v0.2.1.md) for publication
+status.
 
 1. Close TcXaeShell, verify the installer checksum and run the MSI or Setup EXE.
    For an EXE installation, confirm UAC with your normal Windows account.
-   See the [0.2.0 installation instructions](docs/releases/native-v0.2.0.md#installation-and-pinned-inputs)
+   See the [installation instructions](docs/INSTALLATION.md)
    and the [migration notes for old unpackaged prototypes](docs/PROTOTYPE_PROFILE_MIGRATION_20261109.md).
 2. Open the TwinCAT Assistant tool window from **TwinCAT → TwinCAT Assistant** or
    **View → Other Windows → TwinCAT Assistant**, connect your model provider and select a model.
@@ -181,6 +173,7 @@ indexes and user project files are not bundled with the application.
 
 ## Documentation
 
+- [0.2.1 — Project documentation, model selection and embedded slash commands](docs/releases/native-v0.2.1.md)
 - [0.2.0 — Release notes and verification](docs/releases/native-v0.2.0.md)
 - [0.2.0 Beta 17 — Staged Editor change-sets, active-object focus and Knowledge startup](docs/releases/native-v0.2.0-beta.17.md)
 - [0.2.0 Beta 16 — Windows MSI, TwinCAT menu and Knowledge migration](docs/releases/native-v0.2.0-beta.16.md)

@@ -1,22 +1,31 @@
 # Native project chat integration
 
-TwinCAT Assistant 0.2.0 offers Analysis, Editor and Debug in the project chat composer.
+TwinCAT Assistant 0.2.1 offers Analysis, Editor and Debug in the project chat composer.
 Analysis remains read-only. Editor supports native-approved ST edits, rollback,
 object creation, staged change-sets and selective builds. Debug reads and watches
 live scalar symbols, waits for conditions and supports separately approved builds.
 See [profiles and approvals](EDITOR_PROFILE.md) and
-[0.2.0 release scope](releases/native-v0.2.0.md).
+[0.2.1 release scope](releases/native-v0.2.1.md).
 
 Bound project chats include metadata for the active object and its reported
 change status. Click the object pill to preview the source. Use **More actions**
 to attach a snapshot or bind the chat to the active project. The snapshot action
 refreshes while the menu is open.
 
-Switching profiles preserves the selected chat and queued follow-ups. The host
+Switching profiles within a chat preserves the selected model, reasoning effort
+and queued follow-ups. The host
 revokes the previous profile and removes its temporary MCP server before
 registering the next one. Pinned history survives transient project-context
 invalidation, with actions paused until the binding is confirmed again.
 Host and chat share a saved German/English language choice.
+
+Use **More actions → Project documents…** to give the matching project chat
+read-only document access. **Attach file or PDF page…** stages a supported file
+or a rendered page in the active composer. [Project documentation guide](PROJECT_DOCS.md)
+
+The embedded composer offers TwinCAT commands, configured commands and the
+local `/undo`, `/redo`, `/compact` and `/timeline` commands. It hides upstream
+OpenChamber workflows and filters OpenCode's built-in `/init` before dispatch.
 
 ## Historical chat integration evidence
 

@@ -9,14 +9,15 @@ then [Roadmap](ROADMAP.md) for remaining work and exit gates. [MVP](MVP.md)
 defines the full product requirements. Dated prototype and planning documents
 retain their historical scope; they do not override the current profile guide.
 
-## 0.2.0
+## 0.2.1
 
-[0.2.0](releases/native-v0.2.0.md) is the first non-beta release for TwinCAT
-3.1.4024.78 / TcXaeShell 15 x86. Operator live acceptance was completed with
-Beta 17. Download the [Windows MSI](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/TwinCAT-Assistant-0.2.0-x64.msi),
-[Setup EXE](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/TwinCAT-Assistant-0.2.0-x64-setup.exe),
-[checksums](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/SHA256.txt)
-and [build provenance](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/BUILD_PROVENANCE.json).
+[0.2.1](releases/native-v0.2.1.md) adds
+[project documentation and context folders](PROJECT_DOCS.md), preserves the
+selected model and reasoning effort across profiles in one chat, and filters
+the embedded slash-command list. It targets TwinCAT 3.1.4024.78 / TcXaeShell
+15 x86. Installer assets are pending the `Build-Release.ps1` build and
+publication. The previous [0.2.0 release](releases/native-v0.2.0.md) records
+live operator acceptance completed with Beta 17.
 
 ## Beta 17
 
@@ -62,7 +63,9 @@ acceptance and real-corpus quality/performance checks remain open.
 
 ## Start here
 
-- [Install 0.2.0 and review verification](releases/native-v0.2.0.md)
+- [Installation and development setup](INSTALLATION.md)
+- [0.2.1 release notes and verification](releases/native-v0.2.1.md)
+- [Project documentation and context folders](PROJECT_DOCS.md)
 - [Profiles and native approvals](EDITOR_PROFILE.md)
 - [Project chats and attachments](CHAT_INTEGRATION.md)
 - [Set up Beckhoff documentation search](KNOWLEDGE_SETUP.md)
@@ -70,7 +73,7 @@ acceptance and real-corpus quality/performance checks remain open.
 - [Windows release code signing](CODE_SIGNING.md)
 - [Current status](STATUS.md) and [remaining work](ROADMAP.md)
 
-The 0.2.0 MCP inputs are Engineering 0.8.0 and Knowledge 0.1.3. The
+The 0.2.1 MCP inputs are Engineering 0.8.0 and Knowledge 0.1.3. The
 [MCP-first integration record](MCP_P1_INTEGRATION_20261112.md) retains earlier
 private-development evidence.
 

@@ -1,11 +1,17 @@
 # Native MCP integration
 
-TwinCAT Assistant 0.2.0 uses published Knowledge 0.1.3 and Engineering 0.8.0, pinned in [knowledge-lock.json](../upstream/knowledge-lock.json) and [engineering-lock.json](../upstream/engineering-lock.json). Analysis reads documentation and saved project files. For a selected project chat it registers the read-only `engineering_analysis` server when the IDE session is available. The temporary `engineering_editor` server adds native source operations. The temporary `engineering_debug` server adds configurable read-only ADS sampling, condition waits and watches for the connected PLC target. Both profiles require separate native approval for each build. See the [0.2.0 release notes](releases/native-v0.2.0.md) and [Profiles and native engineering](EDITOR_PROFILE.md).
+TwinCAT Assistant 0.2.1 uses published Knowledge 0.1.3 and Engineering 0.8.0, pinned in [knowledge-lock.json](../upstream/knowledge-lock.json) and [engineering-lock.json](../upstream/engineering-lock.json). Analysis reads documentation and saved project files. For a selected project chat it registers the read-only `engineering_analysis` server when the IDE session is available. The temporary `engineering_editor` server adds native source operations. The temporary `engineering_debug` server adds configurable read-only ADS sampling, condition waits and watches for the connected PLC target. Both profiles require separate native approval for each build. See the [0.2.1 release notes](releases/native-v0.2.1.md) and [Profiles and native engineering](EDITOR_PROFILE.md).
 
 Editor exposes `plc_source_apply_batch` for staged change-sets through the
 native `source.applyBatch` operation. The Knowledge broker prewarms its tool
 catalog, caches it per active revision and allows 60 s for `tools/list` and
 90 s for `tools/call`.
+
+The local `project_docs` server exposes `project_docs_list`,
+`project_docs_search`, `project_docs_read` and `project_docs_render_page` across
+Analysis, Editor and Debug in project chats only. It reads the project's
+`project-docs.json` and returns bounded evidence identified by relative path
+and location in the document. [Project documentation guide](PROJECT_DOCS.md)
 
 Native 0.1.9 adds [automatic documentation setup](KNOWLEDGE_SETUP.md). Users can
 prepare installed Beckhoff help from **Wissenssuche einrichten**; a manual TOML

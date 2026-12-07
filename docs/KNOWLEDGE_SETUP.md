@@ -7,7 +7,7 @@ files are bundled with the Assistant.
 
 ## Knowledge software version
 
-TwinCAT Assistant 0.2.0 pins Knowledge MCP **0.1.3** separately in
+TwinCAT Assistant 0.2.1 pins Knowledge MCP **0.1.3** separately in
 [knowledge-lock.json](../upstream/knowledge-lock.json). On Windows,
 [Install-Knowledge.ps1](../scripts/Install-Knowledge.ps1) installs the verified
 release wheel and hashed dependencies in a versioned environment. Native setup
@@ -16,15 +16,19 @@ package remain in place. See [native MCP configuration](NATIVE_MCP.md).
 
 The release retains the existing corpus packages and adds five typed symbol, library and error lookup tools to the four topic/status tools. The typed index is built lazily from the existing packages. Results carry documented metadata and sources, report ambiguity and missing fields, and do not establish installed library versions. Restart the Assistant runtime after switching its MCP executable so the shared broker starts the selected installation.
 
-Managed 0.2.0 installations launch Knowledge through the bundled Python 3.12.10.
+Managed 0.2.1 installations launch Knowledge through the bundled Python 3.12.10.
 On upgrades from Beta 6–14, profile and workspace migration also supports a
 legacy launcher missing from the retained version, for example after antivirus
-quarantine. Rollback requires the complete retained payload. Managed Beta 6–17
-installations support in-place migration to 0.2.0 and rollback under that validation.
+quarantine. Rollback requires the complete retained payload. The upgrade and
+rollback tests cover C0, Beta 6–17 and 0.2.0.
+[0.2.1 release notes](releases/native-v0.2.1.md)
 
 The Knowledge broker prewarms and caches the tool catalog for the active
 revision. The `tools/list` timeout is 60 s and the `tools/call` timeout is 90 s
 to allow for cold InfoSys SQLite startup.
+
+To make specifications, I/O lists and schematics available in a project chat,
+use [project documentation and context folders](PROJECT_DOCS.md).
 
 ## Normal use
 

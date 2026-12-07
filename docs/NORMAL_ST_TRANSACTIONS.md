@@ -1,6 +1,6 @@
 # Structured Text transaction paths
 
-TwinCAT Assistant 0.2.0 uses Engineering MCP 0.8.0 to discover, read, preview, edit and roll
+TwinCAT Assistant 0.2.1 uses Engineering MCP 0.8.0 to discover, read, preview, edit and roll
 back supported ST sections through the TwinCAT Automation Interface. It can
 also create supported ST objects after native approval. Editor can group up to
 20 edits and creations for one ordered native review. See
@@ -57,7 +57,9 @@ not a supported public API contract.
 
 A writable attached ST buffer would require an exact-slot transaction and a
 synchronization contract that can preserve the reviewed baseline through
-submission and rollback. The 0.2.0 release uses Automation Interface object
+submission and rollback. The 0.2.1 release uses Automation Interface object
 operations with project and object identity, dirty-state and post-image checks.
-Operator live acceptance on TwinCAT 3.1.4024.78 / TcXaeShell 15 x86 was completed
-with Beta 17. See the [0.2.0 release notes](releases/native-v0.2.0.md).
+Operator live acceptance on TwinCAT 3.1.4024.78 / TcXaeShell 15 x86 was
+completed for the 0.2.0 release line with Beta 17. Acceptance for 0.2.1
+follows the release build and installation.
+[0.2.1 release notes](releases/native-v0.2.1.md)

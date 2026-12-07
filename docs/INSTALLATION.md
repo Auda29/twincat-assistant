@@ -1,23 +1,30 @@
 # Local development and operator setup
 
-For packaged installation, download the [0.2.0 Windows MSI](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/TwinCAT-Assistant-0.2.0-x64.msi)
-or the companion [Setup EXE](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/TwinCAT-Assistant-0.2.0-x64-setup.exe).
-The release also provides [SHA-256 checksums](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/SHA256.txt)
-and [build provenance](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/BUILD_PROVENANCE.json).
-See the [0.2.0 release instructions](releases/native-v0.2.0.md#installation-and-pinned-inputs).
+The 0.2.1 MSI, Setup EXE, SHA-256 checksums and build provenance are pending
+the `Build-Release.ps1` build and publication. See the
+[0.2.1 release instructions](releases/native-v0.2.1.md#installation-and-pinned-inputs)
+for asset names and the [0.2.0 release notes](releases/native-v0.2.0.md) for the
+previous release's installers.
 The development commands below apply to source checkouts.
 
 Run the development commands at the repository root. Windows operator commands
 require the built native helper for safe JSON reads and Job Object ownership.
 Build it before running `init`, `doctor`, tests or `start` on Windows.
-The 0.2.0 packaged installation target is TcXaeShell 15 x86 / TwinCAT
-3.1.4024.78 on Windows x64. Operator live acceptance on that host was
-completed with Beta 17. The separate amd64 build is development groundwork.
-TwinCAT 4026 / TcXaeShell64 and Visual Studio 2022 remain disabled.
+The 0.2.1 packaged installation target is TcXaeShell 15 x86 / TwinCAT
+3.1.4024.78 on Windows x64. Live operator acceptance for the 0.2.0 release
+line was completed with Beta 17. Acceptance for 0.2.1 follows installation.
+TwinCAT 4026 / TcXaeShell64 and Visual Studio 2022 remain disabled. Shell64
+support is the first priority for the next release.
 
-Both 0.2.0 installers are unsigned pending Authenticode signing provider onboarding.
+Both 0.2.1 installer formats are planned to ship unsigned pending Authenticode
+signing provider onboarding.
 After installation, open the tool window from **TwinCAT → TwinCAT Assistant** or
 **View → Other Windows → TwinCAT Assistant**.
+
+Local Windows fixtures cover managed upgrades and rollbacks from C0, Beta
+6–17 and 0.2.0. Rollback requires a complete verified retained payload and
+preserves each project's `project-docs.json` selection.
+[Project documentation guide](PROJECT_DOCS.md)
 
 Close TcXaeShell before using **Deinstallieren** (**Uninstall**) in the setup wizard or running
 `& $setup -Action Uninstall -InstallRoot '<managed installation directory>'`.

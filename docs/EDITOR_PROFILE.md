@@ -1,7 +1,7 @@
 # Profiles and native engineering
 
 Choose the profile in the chat composer. Analysis is the default.
-These profiles apply to TwinCAT Assistant 0.2.0 with Engineering MCP 0.8.0.
+These profiles apply to TwinCAT Assistant 0.2.1 with Engineering MCP 0.8.0.
 Open the tool window from **TwinCAT → TwinCAT Assistant** or **View → Other Windows → TwinCAT Assistant**.
 To use Editor or Debug, open a chat for the active PLC project in this
 Assistant window. With the PLC project selected in TwinCAT, click **+**
@@ -14,7 +14,8 @@ and frame events, including online-mode updates, preserve the selected profile.
 Approvals and live-buffer callbacks remain suspended during revalidation and
 until the WebView acknowledges the profile permissions. Analysis binds its
 read-only broker automatically when the IDE session is available. Switching
-profiles preserves the selected chat and queued follow-ups.
+profiles within the same chat preserves the selected model, reasoning effort and
+queued follow-ups. [0.2.1 release notes](releases/native-v0.2.1.md)
 
 | Profile | Access |
 | --- | --- |
@@ -27,6 +28,8 @@ Use the live source tools with their returned provenance and dirty evidence. IDE
 All three profiles can follow semantic references and one-hop caller or callee
 edges through the saved-project server. Results report binding confidence and
 coverage, including skipped graphical bodies. See [Native MCP integration](NATIVE_MCP.md#saved-project-references).
+The profiles also share read-only access to the configured
+[project documentation folders](PROJECT_DOCS.md) in the matching project chat.
 
 ## Editor
 

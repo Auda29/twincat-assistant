@@ -199,10 +199,11 @@ trusted under `SYSTEM`.
 
 ### Signing status and team roles
 
-- **Current status:** 0.2.0 installers remain unsigned pending Authenticode
-  signing provider onboarding. SignPath Foundation prequalification is in
-  progress. Signed releases require end-to-end verification with the approved
-  provider.
+- **Current status.** The 0.2.1 MSI and Setup EXE are pending the release
+  build and publication. Both are planned to ship unsigned. SignPath
+  Foundation prequalification remains open. Signed releases require
+  end-to-end verification with the approved provider.
+  [0.2.1 release notes](releases/native-v0.2.1.md)
 - **Maintainer and signing roles:** Niklas Wecker (`@Auda29`) is the project
   maintainer, copyright holder, author, reviewer and release approver (with
   multi-factor authentication enabled on GitHub). External pull requests are

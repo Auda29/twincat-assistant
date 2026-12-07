@@ -1,5 +1,20 @@
 # Implementation status
 
+## 0.2.1
+
+Application `0.2.1` / native `0.2.1.0` targets TwinCAT 3.1.4024.78 /
+TcXaeShell 15 x86. [Project documentation and context folders](PROJECT_DOCS.md)
+Stages 1–3 are included. Switching profiles within the same chat preserves
+the selected model and reasoning effort. Embedded chat hides OpenCode's
+built-in `/init` and filters it before command dispatch.
+
+The MSI, Setup EXE, build provenance and checksums are pending the
+`Build-Release.ps1` build and publication. Live operator acceptance for 0.2.1
+follows installation. SignPath Foundation prequalification remains open.
+TwinCAT 4026 / TcXaeShell64 is disabled and is the first priority for the next
+release. [0.2.1 release notes](releases/native-v0.2.1.md) ·
+[Roadmap](ROADMAP.md)
+
 ## 0.2.0
 
 Application `0.2.0` / native `0.2.0.24` is the first non-beta release for
