@@ -13,6 +13,7 @@ const chunkOverlap = 256;
 const ftsCandidateLimit = 4000;
 const candidateLimit = 100000;
 const candidateBytes = 64 * MiB;
+const scanBatchSize = 256;
 const indexedFileLimit = 10000;
 const indexedContentLimit = 128 * MiB;
 const schemaVersion = 3;
@@ -537,7 +538,8 @@ function* matchingLocations(chunk, term, caseSensitive) {
 }
 
 function findMatches(db, roots, options) {
-  const { query, maxMatches = 30, caseSensitive = false, signal } = options;
+  const { query, maxMatches = 30, caseSensitive = false, signal, literalScanByteLimit = candidateBytes } = options;
+  const scanByteLimit = Math.min(literalScanByteLimit, candidateBytes);
   const term = caseSensitive ? query : query.toLowerCase();
   const tokens = queryTokens(query);
   const extensions = normalizedExtensions(options.extensions);
@@ -552,7 +554,19 @@ function findMatches(db, roots, options) {
   let truncated = false, partial = false;
   let queryMode = tokens ? 'fts5' : 'scan';
 
-  function collect(rows) {
+  function collectChunk(chunk) {
+    for (const location of matchingLocations(chunk, term, caseSensitive)) {
+      const key = chunk.file_id + ':' + JSON.stringify(location.location);
+      if (reported.has(key)) continue;
+      reported.add(key);
+      for (const folderIndex of roots.get(chunk.folder_root)) {
+        if (matches.length === maxMatches) { truncated = true; return; }
+        matches.push({ folderIndex, path: chunk.rel_path, kind: chunk.kind, ...location });
+      }
+    }
+  }
+
+  function collectRanked(rows) {
     let bytes = 0, scanned = 0;
     for (const { id } of rows) {
       signal?.throwIfAborted();
@@ -562,15 +576,8 @@ function findMatches(db, roots, options) {
       bytes += Buffer.byteLength(chunk.content);
       if (bytes > candidateBytes) { partial = true; break; }
       checked.add(id);
-      for (const location of matchingLocations(chunk, term, caseSensitive)) {
-        const key = chunk.file_id + ':' + JSON.stringify(location.location);
-        if (reported.has(key)) continue;
-        reported.add(key);
-        for (const folderIndex of roots.get(chunk.folder_root)) {
-          if (matches.length === maxMatches) { truncated = true; return; }
-          matches.push({ folderIndex, path: chunk.rel_path, kind: chunk.kind, ...location });
-        }
-      }
+      collectChunk(chunk);
+      if (truncated) break;
     }
     return scanned;
   }
@@ -580,24 +587,32 @@ function findMatches(db, roots, options) {
       SELECT c.id, bm25(chunks_fts) AS rank FROM chunks_fts JOIN indexed_chunks c ON c.id = chunks_fts.rowid
       ${scope} WHERE chunks_fts MATCH ?${filter} LIMIT ${ftsCandidateLimit}
     ) SELECT id FROM candidates ORDER BY rank, id`);
-    if (collect(ranked.iterate(tokens, ...(extensions ?? []))) === ftsCandidateLimit) {
+    if (collectRanked(ranked.iterate(tokens, ...(extensions ?? []))) === ftsCandidateLimit) {
       if (matches.length < maxMatches) partial = true;
       else truncated = true;
     }
   }
   if (!truncated) {
     const rankedMatches = matches.length;
-    let literalFilter = '';
-    if (caseSensitive) literalFilter = ' AND instr(c.content, ?) > 0';
-    else if (/^[\x00-\x7f]*$/.test(query)) {
-      // SQLite lower() is ASCII-only. These Unicode characters can fold to ASCII in JS.
-      const kelvin = term.includes('k') ? " OR instr(c.content, 'K') > 0" : '';
-      const dottedI = term.endsWith('i') ? " OR instr(c.content, 'İ') > 0" : '';
-      literalFilter = ` AND (instr(lower(c.content), ?) > 0${kelvin}${dottedI})`;
+    const scan = db.prepare(`SELECT c.id, octet_length(c.content) AS size FROM indexed_chunks c ${scope}
+      WHERE c.id > ?${filter} ORDER BY c.id LIMIT ${scanBatchSize}`);
+    let lastId = 0, bytes = 0, scanned = 0, scanPartial = false;
+    while (!scanPartial && !truncated) {
+      signal?.throwIfAborted();
+      let batchSize = 0;
+      for (const { id, size } of scan.iterate(lastId, ...(extensions ?? []))) {
+        lastId = id;
+        batchSize++;
+        // Charge every candidate before loading content, including FTS hits already checked.
+        bytes += size;
+        if (bytes > scanByteLimit) { scanPartial = true; break; }
+        scanPartial = ++scanned >= candidateLimit || bytes >= scanByteLimit;
+        if (!checked.has(id)) collectChunk(chunkById.get(id));
+        if (scanPartial || truncated) break;
+      }
+      if (batchSize < scanBatchSize) break;
     }
-    const scan = db.prepare(`SELECT c.id FROM indexed_chunks c ${scope}
-      WHERE 1${filter}${literalFilter} ORDER BY c.id LIMIT ${candidateLimit + checked.size + 1}`);
-    collect(scan.iterate(...(extensions ?? []), ...(literalFilter ? [term] : [])));
+    partial ||= scanPartial;
     if (tokens && (!rankedMatches || matches.length > rankedMatches)) queryMode = 'fts5+scan';
   }
   return { matches, truncated, partial, queryMode };

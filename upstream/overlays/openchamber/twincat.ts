@@ -10,7 +10,7 @@ import { buildExportFilename, formatSessionAsMarkdown, type SessionMessageRecord
 import React from 'react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Icon } from '@/components/icon/Icon';
-import { getChatDraftIdentityKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
+import { createChatDraftIdentity, getChatDraftIdentityKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { useGlobalSessionsStore, resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { archiveSession, unarchiveSession, updateSessionTitle } from '@/sync/session-actions';
 import { registerSessionDirectory } from '@/sync/sync-refs';
@@ -44,12 +44,26 @@ const contextSchema = z.object({
   objectKind: contextField, owner: contextField, member: contextField, reference: z.string().max(128).nullish(),
   changes: z.enum(['saved', 'unsaved', 'unknown']).optional(),
 }).strict();
+const attachmentExtensions = {
+  'image/png': ['.png'],
+  'image/jpeg': ['.jpg', '.jpeg'],
+  'image/webp': ['.webp'],
+  'image/gif': ['.gif'],
+  'application/pdf': ['.pdf'],
+  'text/plain': ['.txt', '.st', '.log', '.ini', '.cfg', '.conf', '.tcpou', '.tcdut', '.tcgvl', '.tcio',
+    '.tctto', '.plcproj', '.tsproj', '.xti'],
+  'text/markdown': ['.md'],
+  'text/csv': ['.csv', '.tsv'],
+  'application/json': ['.json'],
+  'application/xml': ['.xml', '.tmc', '.tpy'],
+};
+const maxAttachmentBase64Length = 6 * 1024 * 1024;
+const maxBridgeDraftAttachments = 20;
 const attachmentRequest = z.object({
   filename: z.string().min(1).max(255)
     .refine(name => name.trim().length > 0 && name !== '.' && name !== '..' && !/[<>:"/\\|?*\p{Cc}]/u.test(name)),
-  mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf', 'text/plain',
-    'text/markdown', 'text/csv', 'application/json', 'application/xml']),
-  base64: z.string().min(4).max(6 * 1024 * 1024)
+  mimeType: z.enum(Object.keys(attachmentExtensions) as (keyof typeof attachmentExtensions)[]),
+  base64: z.string().min(4).max(maxAttachmentBase64Length)
     .refine(value => value.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(value)),
 }).strict();
 type Context = z.infer<typeof contextSchema>;
@@ -382,15 +396,28 @@ export const twinCatSource = {
   },
   clearFollowing(sessionId: string) { if (composer?.sessionId === sessionId) composer.clearFollowing(); },
   async attachFile(sessionId: string, request: { filename: string; mimeType: string; base64: string }): Promise<boolean> {
-    if (!active || !isSelectedTwinCatChat(sessionId)) return false;
+    if (!active || view?.ready !== true || view.sessionId !== sessionId || !view.directory
+      || !isSelectedTwinCatChat(sessionId, view.directory)) return false;
+    const target = createChatDraftIdentity(getRuntimeKey(), view.directory, sessionId);
+    if (!target) return false;
+    const { attachmentDraftKey, attachedFiles, setAttachedFiles } = useInputStore.getState();
+    if (attachmentDraftKey !== getChatDraftIdentityKey(target) || attachedFiles.length >= maxBridgeDraftAttachments) return false;
     const parsed = attachmentRequest.safeParse(request);
     if (!parsed.success) return false;
     const { filename, mimeType, base64 } = parsed.data;
+    const extension = filename.match(/\.[^.]+$/u)?.[0].toLowerCase();
+    if (!extension || !attachmentExtensions[mimeType].includes(extension)) return false;
     try {
       const decoded = atob(base64);
       if (btoa(decoded) !== base64) return false;
       const bytes = Uint8Array.from(decoded, character => character.charCodeAt(0));
-      return await useInputStore.getState().addAttachedFile(new File([bytes], filename, { type: mimeType }));
+      setAttachedFiles([...attachedFiles, {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        file: new File([bytes], filename, { type: mimeType }),
+        dataUrl: `data:${mimeType};base64,${base64}`,
+        mimeType, filename, size: bytes.byteLength, source: 'local',
+      }], target);
+      return true;
     } catch { return false; }
   },
   async exportThread(sessionId: string, directory: string) {

@@ -243,6 +243,46 @@ test('FTS materializes bounded candidates before ranking and signals incomplete 
   assert.match(plan[scan + 1], /USE TEMP B-TREE FOR ORDER BY/);
 });
 
+test('literal fallback charges nonmatching chunk bytes and checks cancellation between batches', async t => {
+  const { root, configure, indexPath, search } = await workspace(t);
+  await configure();
+  await writeFile(join(root, 'many.st'), ('é'.repeat(31) + '\n').repeat(32 * 300));
+  await search('missing');
+  const { bytes, count } = inspect(indexPath, db => db.prepare(`SELECT sum(octet_length(content)) AS bytes, count(*) AS count
+    FROM (SELECT content FROM indexed_chunks ORDER BY id LIMIT 260)`).get());
+  assert.equal(count, 260);
+
+  const prepare = DatabaseSync.prototype.prepare;
+  const batchStarts = [];
+  const controller = new AbortController();
+  let cancelAfterBatch = false, examined = 0;
+  t.mock.method(DatabaseSync.prototype, 'prepare', function (sql) {
+    const statement = prepare.call(this, sql);
+    if (!sql.includes('octet_length(c.content)')) return statement;
+    assert.match(sql, /WHERE c\.id > \?.* ORDER BY c\.id LIMIT 256/);
+    return { *iterate(...args) {
+      batchStarts.push(args[0]);
+      for (const row of statement.iterate(...args)) {
+        examined++;
+        yield row;
+      }
+      if (cancelAfterBatch) controller.abort();
+    } };
+  });
+
+  const result = await search('missing', { literalScanByteLimit: bytes });
+  assert.deepEqual([result.matches.length, result.partial, result.truncated], [0, true, true]);
+  assert.deepEqual(batchStarts, [0, 256]);
+  assert.equal(examined, 260);
+
+  batchStarts.length = 0;
+  examined = 0;
+  cancelAfterBatch = true;
+  await assert.rejects(search('missing', { signal: controller.signal }), { name: 'AbortError' });
+  assert.deepEqual(batchStarts, [0]);
+  assert.equal(examined, 256);
+});
+
 test('indexed chunks preserve exact ST and DOCX lines, sparse worksheet rows and PDF pages', async t => {
   const { root, indexPath, configure, search } = await workspace(t);
   await configure();

@@ -31,10 +31,11 @@ async function makeBridge() {
     const useI18nStore = Object.assign(select => select(locale), { getState: () => locale });
     const opencodeClient = stub, buildExportFilename = stub, formatSessionAsMarkdown = stub;
     const setTwinCatSendPolicy = policy => { globalThis.__sendPolicy = policy; };
-    const getChatDraftIdentityKey = stub, useGlobalSessionsStore = stub, resolveGlobalSessionDirectory = stub;
+    const { createChatDraftIdentity, getChatDraftIdentityKey } = globalThis.__draftIdentity;
+    const useGlobalSessionsStore = stub, resolveGlobalSessionDirectory = stub;
     const archiveSession = stub, unarchiveSession = stub, updateSessionTitle = stub, registerSessionDirectory = stub;
     const collectSessionTitleTurns = stub, generateSessionTitle = stub, generateAndSaveSessionTitle = stub;
-    const runSessionTitleGeneration = stub, getRuntimeKey = stub, normalizePath = value => value;
+    const runSessionTitleGeneration = stub, getRuntimeKey = () => 'runtime', normalizePath = value => value;
   `;
   const compiled = await transform(prelude + stripped, { loader: 'ts', format: 'cjs', target: 'es2022' });
   let state = { currentSessionId: 'a', currentSessionDirectory: 'C:/project' };
@@ -42,46 +43,107 @@ async function makeBridge() {
   const store = { getState: () => state, subscribe: fn => { subscribers.add(fn); return () => subscribers.delete(fn); } };
   const timers = new Map();
   let timerId = 0;
-  const attachments = [];
-  let acceptAttachments = true;
-  const __inputStore = { getState: () => ({ async addAttachedFile(file) {
-    if (!acceptAttachments) return false;
-    attachments.push(file);
-    return true;
-  } }) };
-  const sandbox = { module: { exports: {} }, exports: {}, __sessionStore: store, __inputStore, __z: z, File, atob, btoa,
+  const __draftIdentity = {
+    createChatDraftIdentity: (runtimeKey, directory, sessionId) => ({ runtimeKey, directory, sessionId }),
+    getChatDraftIdentityKey: ({ runtimeKey, directory, sessionId }) => JSON.stringify([runtimeKey, directory, sessionId]),
+  };
+  const draftKey = (sessionId, directory = 'C:/project', runtimeKey = 'runtime') =>
+    __draftIdentity.getChatDraftIdentityKey(__draftIdentity.createChatDraftIdentity(runtimeKey, directory, sessionId));
+  const drafts = new Map();
+  let attachmentDraftKey = draftKey('a');
+  const __inputStore = { getState: () => ({
+    attachmentDraftKey,
+    attachedFiles: drafts.get(attachmentDraftKey) ?? [],
+    setAttachedFiles(files, target) { drafts.set(__draftIdentity.getChatDraftIdentityKey(target), files); },
+  }) };
+  const sandbox = { module: { exports: {} }, exports: {}, __sessionStore: store, __inputStore, __draftIdentity, __z: z, File, atob, btoa,
     setTimeout(callback, delay) { timers.set(++timerId, { callback, delay }); return timerId; },
     clearTimeout(id) { timers.delete(id); } };
   sandbox.exports = sandbox.module.exports;
   vm.runInNewContext(compiled.code, sandbox);
   return { api: sandbox.module.exports, sendPolicy: () => sandbox.__sendPolicy,
-    attachments, refuseAttachments() { acceptAttachments = false; },
+    attachments: (...identity) => drafts.get(draftKey(...identity)) ?? [],
+    claimDraft(...identity) { attachmentDraftKey = draftKey(...identity); },
     select(next) { state = next; for (const fn of subscribers) fn(state); },
     expire() { for (const { callback, delay } of [...timers.values()]) { assert.equal(delay, 120_000); callback(); } } };
 }
 
 test('the file attachment bridge validates requests and uses the selected chat composer', async () => {
-  const { api, select, attachments, refuseAttachments } = await makeBridge();
+  const { api, select, attachments } = await makeBridge();
   const { twinCatSource } = api;
   const request = { filename: 'plan.png', mimeType: 'image/png', base64: 'iVBORw0KGgo=' };
   assert.equal(await twinCatSource.attachFile('a', request), false);
   twinCatSource.activate();
+  assert.equal(await twinCatSource.attachFile('a', request), false);
+  api.publishTwinCatView('a', 'C:/project', false);
+  assert.equal(await twinCatSource.attachFile('a', request), false);
+  api.publishTwinCatView('a', null, true);
+  assert.equal(await twinCatSource.attachFile('a', request), false);
+  api.publishTwinCatView('a', 'C:/elsewhere', true);
+  assert.equal(await twinCatSource.attachFile('a', request), false);
+  api.publishTwinCatView('a', 'C:/project', true);
   assert.equal(await twinCatSource.attachFile('b', request), false);
   for (const invalid of [
     { filename: '../plan.png' }, { filename: 'other\\plan.png' }, { filename: 'plan.png\n' },
     { filename: 'a'.repeat(256) }, { mimeType: 'image/svg+xml' }, { base64: 'Zg!!' }, { base64: 'Zh==' },
     { base64: 'A'.repeat(6 * 1024 * 1024 + 4) }, { extra: 'unexpected' },
   ]) assert.equal(await twinCatSource.attachFile('a', { ...request, ...invalid }), false);
-  assert.equal(attachments.length, 0);
+  assert.equal(attachments('a').length, 0);
   assert.equal(await twinCatSource.attachFile('a', request), true);
-  const [file] = attachments;
+  const [{ file, dataUrl, mimeType, filename, size, source }] = attachments('a');
   assert.deepEqual([file.name, file.type, Buffer.from(await file.arrayBuffer()).toString('base64')],
     [request.filename, request.mimeType, request.base64]);
-  refuseAttachments();
-  assert.equal(await twinCatSource.attachFile('a', request), false);
+  assert.deepEqual([dataUrl, mimeType, filename, size, source],
+    ['data:image/png;base64,iVBORw0KGgo=', request.mimeType, request.filename, 8, 'local']);
   select({ currentSessionId: 'b', currentSessionDirectory: 'C:/project' });
   assert.equal(await twinCatSource.attachFile('a', request), false);
-  assert.equal(attachments.length, 1);
+  assert.equal(attachments('a').length, 1);
+});
+
+test('the file attachment bridge rejects a selected chat when another draft owns the attachment slot', async () => {
+  const { api, select, claimDraft, attachments } = await makeBridge();
+  const { twinCatSource } = api;
+  const request = { filename: 'details.txt', mimeType: 'text/plain', base64: 'Zg==' };
+  twinCatSource.activate();
+  select({ currentSessionId: 'b', currentSessionDirectory: 'C:/project' });
+  api.publishTwinCatView('b', 'C:/project', true);
+  claimDraft('b');
+  assert.equal(await twinCatSource.attachFile('b', request), true);
+  const [original] = attachments('b');
+
+  select({ currentSessionId: 'a', currentSessionDirectory: 'C:/project' });
+  api.publishTwinCatView('a', 'C:/project', true);
+  assert.equal(await twinCatSource.attachFile('a', request), false);
+  assert.equal(attachments('b').length, 1);
+  assert.equal(attachments('b')[0], original);
+  assert.equal(attachments('a').length, 0);
+
+  claimDraft('a', 'C:/project', 'other-runtime');
+  assert.equal(await twinCatSource.attachFile('a', request), false);
+  claimDraft('a');
+  assert.equal(await twinCatSource.attachFile('a', request), true);
+  assert.equal(attachments('a').length, 1);
+});
+
+test('the file attachment bridge enforces extension and MIME pairs and caps draft attachments', async () => {
+  const { api, attachments } = await makeBridge();
+  const { twinCatSource } = api;
+  twinCatSource.activate();
+  api.publishTwinCatView('a', 'C:/project', true);
+  for (const [filename, mimeType] of [
+    ['sheet.xlsx', 'text/plain'], ['sheet.xlsx', 'image/png'], ['photo.heic', 'image/png'], ['photo.heif', 'text/plain'],
+    ['document.docx', 'application/pdf'], ['slides.pptx', 'text/plain'], ['plan.jpg', 'image/png'], ['points.csv', 'text/plain'],
+  ]) {
+    assert.equal(await twinCatSource.attachFile('a', { filename, mimeType, base64: 'Zg==' }), false);
+  }
+  assert.equal(attachments('a').length, 0);
+  for (let i = 0; i < 20; i++) {
+    assert.equal(await twinCatSource.attachFile('a', {
+      filename: `program-${i}.TcPOU`, mimeType: 'text/plain', base64: 'Zg==',
+    }), true);
+  }
+  assert.equal(await twinCatSource.attachFile('a', { filename: 'extra.txt', mimeType: 'text/plain', base64: 'Zg==' }), false);
+  assert.equal(attachments('a').length, 20);
 });
 
 const agents = [{ name: 'twincat-readonly' }, { name: 'twincat-editor' }, { name: 'other' }];
@@ -337,20 +399,22 @@ function section(source, start, end) {
   return source.slice(from, to);
 }
 
-test('embedded profile switches keep the live model and effort over saved per-profile choices', async t => {
+async function makeModelControls(t) {
   const load = await loadOpenChamberOverlay(t);
   if (!load) return;
   const controls = await load('components/chat/ModelControls.tsx');
   const { code } = await transform(`
     export function render(React, {
-      twinCatProfile, currentAgentName, currentSessionId, currentProviderId, currentModelId, currentVariant,
-      currentVariantSelection, hasVariants, sessionSavedAgentName, agents,
-      setAgent, saveAgentModelForSession, saveAgentModelVariantForSession, getAgentModelForSession,
-      tryApplyModelSelection,
+      twinCatProfile, currentAgentName, currentSessionId, currentProviderId, currentModelId, currentVariantSelection,
+      contextHydrated, sessionSavedAgentName, agents, providers, useSelectionStore, setAgent, saveSessionAgentSelection,
+      saveAgentModelForSession, saveAgentModelVariantForSession, getAgentModelForSession, tryApplyModelSelection,
     }) {
-      const twinCatEmbedded = true, selection = undefined, contextHydrated = true;
-      ${section(controls, '    const prevAgentNameRef = React.useRef', '    const latestLoadedUserChoiceRestoreRef')}
-      ${section(controls, '    React.useEffect(() => {\n        if (twinCatEmbedded) {\n            prevAgentNameRef',
+      const twinCatEmbedded = true, selection = undefined, primaryAgents = agents;
+      const hasRenderableCurrentSessionSnapshot = true, latestLoadedUserChoice = undefined;
+      const stickySessionAgentRef = { current: null }, sync = {};
+      const getSessionModelSelection = () => null, isStaleAutoSelection = () => false;
+      ${section(controls, '    const prevAgentNameRef = React.useRef', '    const currentSessionDirectory')}
+      ${section(controls, '    React.useEffect(() => {\n        if (!currentSessionId) {\n            latestLoadedUserChoiceRestoreRef.current = null;\n            restoredSessionSelectionRef.current = null;',
         '    React.useEffect(() => {\n        if (selection) return;\n        // Missing discovery')}
     }
   `, { loader: 'ts', format: 'cjs', target: 'es2022' });
@@ -358,40 +422,114 @@ test('embedded profile switches keep the live model and effort over saved per-pr
   let scheduled = 0;
   vm.runInNewContext(code, { module, exports: module.exports, AbortController, setTimeout() { scheduled++; } });
   const { render } = module.exports;
-  const profiles = ['twincat-readonly', 'twincat-editor', 'twincat-debug'];
-  const models = new Map(profiles.map(profile => [profile, ['old-provider', 'old-model']]));
-  const variants = new Map(profiles.map(profile => [profile, 'low']));
-  const ref = { current: profiles[0] };
-  const effects = [];
-  const React = { useRef: () => ref, useEffect: effect => { effects.push(effect); } };
-  const state = {
-    currentAgentName: profiles[0], currentSessionId: 'a', currentProviderId: 'provider', currentModelId: 'model',
-    currentVariant: 'high', currentVariantSelection: { override: 'high' }, hasVariants: true,
-    agents: profiles.map(name => ({ name })),
-    saveAgentModelForSession(_id, profile, provider, model) { models.set(profile, [provider, model]); },
-    saveAgentModelVariantForSession(_id, profile, _provider, _model, variant) { variants.set(profile, variant); },
-    setAgent(profile, options) {
-      assert.equal(ref.current, profile);
-      assert.equal(options.keepModel, true);
-      assert.deepEqual(models.get(profile), ['provider', 'model']);
-      assert.equal(variants.get(profile), state.currentVariant ?? null);
-      state.currentAgentName = profile;
+  const [analysis, editor, debug] = ['twincat-readonly', 'twincat-editor', 'twincat-debug'];
+  const models = new Map([
+    [`a/${analysis}`, { providerId: 'provider', modelId: 'model-x' }],
+    [`a/${editor}`, { providerId: 'older-provider', modelId: 'older-model' }],
+    [`a/${debug}`, { providerId: 'older-provider', modelId: 'older-model' }],
+    [`b/${analysis}`, { providerId: 'provider', modelId: 'model-y' }],
+  ]);
+  const variants = new Map([
+    [`a/${analysis}/provider/model-x`, 'high'], [`a/${editor}/provider/model-x`, 'low'],
+    [`a/${debug}/provider/model-x`, 'low'], [`b/${analysis}/provider/model-y`, 'medium'],
+  ]);
+  const sessionAgents = new Map([['a', analysis], ['b', analysis]]);
+  const writes = [];
+  const effects = [], refs = [];
+  let hook = 0;
+  const React = {
+    useRef(initial) {
+      const index = hook++;
+      return refs[index] ??= { current: initial };
     },
-    getAgentModelForSession() { assert.fail('Embedded profile consulted remembered models'); },
-    tryApplyModelSelection() { assert.fail('Embedded profile reapplied a remembered model'); },
+    useEffect(effect) { effects.push(effect); },
   };
-  for (const [twinCatProfile, currentVariant] of [[profiles[1], 'high'], [profiles[2], 'high'], [profiles[0], 'high'], [profiles[1], undefined]]) {
-    state.currentVariant = currentVariant;
-    state.currentVariantSelection = { override: currentVariant ?? null };
+  const state = {
+    currentAgentName: analysis, currentSessionId: 'a', currentProviderId: 'provider', currentModelId: 'model-x',
+    currentVariantSelection: { override: 'high' }, contextHydrated: true, providers: [{ id: 'provider' }],
+    agents: [analysis, editor, debug].map(name => ({ name })),
+    useSelectionStore: { getState: () => ({ getSessionAgentSelection: id => sessionAgents.get(id) }) },
+    saveSessionAgentSelection(id, profile) { sessionAgents.set(id, profile); },
+    getAgentModelForSession(id, profile) { return models.get(`${id}/${profile}`); },
+    saveAgentModelForSession(id, profile, providerId, modelId) {
+      writes.push([id, profile, providerId, modelId]);
+      models.set(`${id}/${profile}`, { providerId, modelId });
+    },
+    saveAgentModelVariantForSession(id, profile, providerId, modelId, variant) {
+      const key = `${id}/${profile}/${providerId}/${modelId}`;
+      if (variant === undefined) variants.delete(key);
+      else variants.set(key, variant);
+    },
+    setAgent(profile, options) {
+      state.currentAgentName = profile;
+      sessionAgents.set(state.currentSessionId, profile);
+      if (options?.keepModel) return;
+      const saved = state.getAgentModelForSession(state.currentSessionId, profile);
+      if (saved) state.tryApplyModelSelection(saved.providerId, saved.modelId, profile);
+    },
+    tryApplyModelSelection(providerId, modelId, profile) {
+      state.currentProviderId = providerId;
+      state.currentModelId = modelId;
+      state.currentVariantSelection = { override: variants.get(`${state.currentSessionId}/${profile}/${providerId}/${modelId}`) };
+      return 'applied';
+    },
+  };
+  function show(twinCatProfile) {
     for (let pass = 0; pass < 2; pass++) {
-      render(React, { ...state, twinCatProfile, sessionSavedAgentName: state.currentAgentName });
+      hook = 0;
+      render(React, { ...state, twinCatProfile, sessionSavedAgentName: sessionAgents.get(state.currentSessionId) });
       for (const effect of effects.splice(0)) effect();
     }
-    assert.equal(state.currentAgentName, twinCatProfile);
-    assert.equal(ref.current, twinCatProfile);
-    assert.equal(variants.get(twinCatProfile), currentVariant ?? null);
+    assert.equal(scheduled, 0);
   }
-  assert.equal(scheduled, 0);
+  return { analysis, editor, debug, state, show, models, variants, writes };
+}
+
+test('switching profiles within a hydrated chat keeps its live model and effort', async t => {
+  const fixture = await makeModelControls(t);
+  if (!fixture) return;
+  const { analysis, editor, debug, state, show, models, variants, writes } = fixture;
+  show(analysis);
+  assert.deepEqual(writes, []);
+  for (const profile of [editor, debug, analysis]) {
+    show(profile);
+    assert.equal(state.currentAgentName, profile);
+    assert.equal(state.currentModelId, 'model-x');
+    assert.equal(state.currentVariantSelection.override, 'high');
+    assert.deepEqual(models.get(`a/${profile}`), { providerId: 'provider', modelId: 'model-x' });
+    assert.equal(variants.get(`a/${profile}/provider/model-x`), 'high');
+  }
+  assert.deepEqual(writes.map(([, profile]) => profile), [editor, debug, analysis]);
+
+  state.currentVariantSelection = { override: null };
+  show(editor);
+  assert.equal(variants.get(`a/${editor}/provider/model-x`), null);
+  state.currentVariantSelection = { override: undefined, inherited: 'medium' };
+  show(debug);
+  assert.equal(variants.has(`a/${debug}/provider/model-x`), false);
+});
+
+test('opening an Analysis chat preserves its saved model and effort after an Editor chat', async t => {
+  const fixture = await makeModelControls(t);
+  if (!fixture) return;
+  const { analysis, editor, state, show, models, variants, writes } = fixture;
+  show(analysis);
+  show(editor);
+  assert.equal(state.currentModelId, 'model-x');
+
+  const providers = state.providers;
+  state.currentSessionId = 'b';
+  state.providers = [];
+  show(analysis);
+  assert.equal(state.currentModelId, 'model-x');
+  state.providers = providers;
+  show(analysis);
+  assert.equal(state.currentAgentName, analysis);
+  assert.equal(state.currentModelId, 'model-y');
+  assert.equal(state.currentVariantSelection.override, 'medium');
+  assert.deepEqual(models.get(`b/${analysis}`), { providerId: 'provider', modelId: 'model-y' });
+  assert.equal(variants.get(`b/${analysis}/provider/model-y`), 'medium');
+  assert.deepEqual(writes.map(([id]) => id), ['a']);
 });
 
 test('queued prompts and slash commands enforce profile selection through dispatch', { timeout: 30_000 }, async t => {
