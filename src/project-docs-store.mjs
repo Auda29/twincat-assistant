@@ -60,15 +60,16 @@ function sameFile(a, b) {
 // and cannot pin the whole ancestor chain while opening the file.
 async function boundedRead(path, limit, verify) {
   const expected = await verify();
-  if (!expected.isFile() || expected.nlink > 1 || expected.size > limit)
+  if (!expected.isFile() || expected.nlink !== 1n || expected.size > limit)
     throw new ProjectDocsError('Invalid, linked or oversized project document file');
   const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const opened = await handle.stat({ bigint: true });
-    if (!opened.isFile() || opened.nlink > 1 || opened.size > limit || !sameFile(expected, opened))
+    if (!opened.isFile() || opened.nlink !== 1n || opened.size > limit || !sameFile(expected, opened))
       throw new ProjectDocsError('Project document file changed while opening');
     const current = await verify();
-    if (!sameFile(current, opened)) throw new ProjectDocsError('Project document file changed while opening');
+    if (current.nlink !== 1n || !sameFile(current, opened))
+      throw new ProjectDocsError('Project document file changed while opening');
     const bytes = Buffer.allocUnsafe(Number(opened.size));
     let offset = 0;
     while (offset < bytes.length) {
@@ -77,7 +78,7 @@ async function boundedRead(path, limit, verify) {
       offset += bytesRead;
     }
     const after = await handle.stat({ bigint: true });
-    if (offset !== bytes.length || after.nlink > 1 || after.size !== opened.size
+    if (offset !== bytes.length || after.nlink !== 1n || after.size !== opened.size
       || after.mtimeNs !== opened.mtimeNs || after.ctimeNs !== opened.ctimeNs)
       throw new ProjectDocsError('Project document file changed while reading');
     return { bytes, stat: opened };
@@ -268,7 +269,8 @@ export async function openProjectDocsStore(configPath) {
       throw new ProjectDocsError('Project document path is outside the configured folder');
     const stat = await verifiedPath(path);
     if (excluded(segments, stat.isDirectory())) throw new ProjectDocsError('Project document path is excluded');
-    if (stat.isFile() && stat.nlink > 1) throw new ProjectDocsError('Multiply linked project document files are unavailable');
+    if (stat.isFile() && stat.nlink !== 1n) throw new ProjectDocsError(stat.nlink === 0n
+      ? 'Project document file changed while inspecting' : 'Multiply linked project document files are unavailable');
     return { path, stat };
   }
 

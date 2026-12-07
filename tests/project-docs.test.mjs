@@ -158,6 +158,7 @@ const cmap = '/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/C
   + '2 beginbfchar\n<01> <00e4>\n<02> <00f6>\nendbfchar\n'
   + '2 beginbfrange\n<03> <04> [<00fc> <00df>]\n<11> <12> <00ff>\nendbfrange\n'
   + 'endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend';
+const romanFont = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
 
 function textPdf() {
   return tablePdf([
@@ -178,7 +179,7 @@ function streamPdf() {
   const pageObjects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> /Contents 5 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 6 0 R >> >> /Contents 5 0 R >>',
   ];
   let header = '', position = 0;
   for (const [index, value] of pageObjects.entries()) {
@@ -189,9 +190,11 @@ function streamPdf() {
   const { chunks, offsets, offset } = addPdfObjects([
     'null', 'null', 'null',
     pdfStream(header + pageObjects.join(' '), 'flate', '/Type /ObjStm /N 3 /First ' + header.length),
-    pdfStream('BT (Objektstrom) Tj ET', 'flate'),
+    pdfStream('BT /F1 12 Tf (Objektstrom) Tj ET', 'flate'),
+    romanFont,
   ]);
-  const rows = [[0, 0, 65535], [2, 4, 0], [2, 4, 1], [2, 4, 2], [1, offsets[4], 0], [1, offsets[5], 0], [1, offset, 0]];
+  const rows = [[0, 0, 65535], [2, 4, 0], [2, 4, 1], [2, 4, 2], [1, offsets[4], 0], [1, offsets[5], 0],
+    [1, offsets[6], 0], [1, offset, 0]];
   const predictor = Buffer.alloc(rows.length * 8);
   let previous = Buffer.alloc(7);
   for (const [index, [type, address, generation]] of rows.entries()) {
@@ -203,8 +206,8 @@ function streamPdf() {
     for (let j = 0; j < row.length; j++) predictor[index * 8 + j + 1] = row[j] - previous[j];
     previous = row;
   }
-  const xref = pdfStream(predictor, 'flate', '/Type /XRef /Size 7 /Root 1 0 R /W [1 4 2] /DecodeParms << /Columns 7 /Predictor 12 >>');
-  return Buffer.concat([...chunks, Buffer.from('6 0 obj\n'), xref, Buffer.from('\nendobj\nstartxref\n' + offset + '\n%%EOF\n')]);
+  const xref = pdfStream(predictor, 'flate', '/Type /XRef /Size 8 /Root 1 0 R /W [1 4 2] /DecodeParms << /Columns 7 /Predictor 12 >>');
+  return Buffer.concat([...chunks, Buffer.from('7 0 obj\n'), xref, Buffer.from('\nendobj\nstartxref\n' + offset + '\n%%EOF\n')]);
 }
 
 function fontPdf(content, fonts) {
@@ -583,15 +586,83 @@ test('PDF charges whitespace and comments on every scan of a shared decoded stre
   for (const padding of [' '.repeat(6 * MiB), '%' + 'x'.repeat(6 * MiB - 2) + '\n']) {
     const repeatedPdf = count => tablePdf([
       '<< /Type /Catalog /Pages 2 0 R >>',
-      '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
+      '<< /Type /Pages /Count 1 /Kids [3 0 R] /Resources << /Font << /F1 5 0 R >> >> >>',
       '<< /Type /Page /Parent 2 0 R /Contents [' + '4 0 R '.repeat(count) + '] >>',
-      pdfStream(padding + 'BT (needle) Tj ET', 'flate'),
+      pdfStream(padding + 'BT /F1 12 Tf (needle) Tj ET', 'flate'),
+      romanFont,
     ]);
     assert.deepEqual(extractProjectDocument('pdf', repeatedPdf(1)).pages[0].lines, ['needle']);
     assert.throws(() => extractProjectDocument('pdf', repeatedPdf(2), createExtractionBudget(17 * MiB)),
       ExtractionBudgetError);
     assert.throws(() => extractProjectDocument('pdf', repeatedPdf(6)), /PDF scanned bytes exceed the extraction limit/);
   }
+});
+
+test('PDF charges each Contents entry before resolving later streams', () => {
+  const contents = 'null 5 0 R '.repeat(20000);
+  const document = (last, ...extraStreams) => tablePdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Count 1 /Kids [3 0 R] /Resources << /Font << /F1 7 0 R >> >> >>',
+    '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>',
+    '[' + contents + last + ']',
+    pdfStream(''),
+    pdfStream('BT /F1 12 Tf (Reached) Tj ET'),
+    romanFont,
+    ...extraStreams,
+  ]);
+  const valid = document('6 0 R');
+  assert.deepEqual(extractProjectDocument('pdf', valid).pages[0].lines, ['Reached']);
+  const budget = createExtractionBudget(2 * valid.length + 1024);
+  assert.throws(() => extractProjectDocument('pdf', document('6 1 R'), budget), ExtractionBudgetError);
+  assert.equal(budget.remaining, 0);
+
+  // Four padding scans leave room for the array syntax, but exceed the scan limit once its entries are charged.
+  const padding = ' '.repeat(8 * MiB - Math.ceil(contents.length / 4) - 2 * 1024);
+  const padded = document('8 0 R '.repeat(4) + '6 0 R', pdfStream(padding, 'flate'));
+  assert.throws(() => extractProjectDocument('pdf', padded), /PDF scanned bytes exceed the extraction limit/);
+});
+
+test('PDF charges PNG predictor row bytes to the document inflation limit', () => {
+  const predictorStream = pdfStream(Buffer.alloc(8 * MiB), 'flate', '/DecodeParms << /Columns 1 /Predictor 15 >>');
+  const document = count => {
+    const predictors = Array.from({ length: count }, (_, index) => (index + 6) + ' 0 R');
+    return tablePdf([
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Count 1 /Kids [3 0 R] /Resources << /Font << /F1 5 0 R >> >> >>',
+      '<< /Type /Page /Parent 2 0 R /Contents [' + predictors.join(' ') + ' 4 0 R] >>',
+      pdfStream('BT /F1 12 Tf (Reached) Tj ET', 'flate'),
+      romanFont,
+      ...predictors.map(() => predictorStream),
+    ]);
+  };
+  assert.deepEqual(extractProjectDocument('pdf', document(2)).pages[0].lines, ['Reached']);
+  assert.throws(() => extractProjectDocument('pdf', document(3)), /PDF stream exceeds the decompression limit/);
+});
+
+test('PDF selects ExtGState fonts and restores them across streams and forms', () => {
+  const pdf = tablePdf([
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
+    '<< /Type /Page /Parent 2 0 R /Contents [4 0 R 5 0 R] /Resources << /Font << /F1 6 0 R >> '
+      + '/ExtGState << /Alternate 7 0 R /Missing 12 0 R /Opacity << /ca 0.5 >> >> /XObject << /Fm 11 0 R >> >> >>',
+    pdfStream('BT (Unselected) Tj /F1 12 Tf (Before) Tj ET q /Alternate gs'),
+    pdfStream('BT <01> Tj ET /Fm Do Q /Opacity gs BT (After) Tj ET /Missing gs BT (Unresolved) Tj ET'),
+    romanFont,
+    '<< /Type /ExtGState /Font [8 0 R 12] >>',
+    '<< /Type /Font /Subtype /Type1 /ToUnicode 9 0 R >>',
+    pdfStream(cmap),
+    '<< /Type /Font /Subtype /Type1 /Encoding /MacExpertEncoding >>',
+    pdfStream('BT <02> Tj ET q /Alternate gs BT (Unsupported) Tj ET Q BT <03> Tj ET', '',
+      '/Subtype /Form /Resources << /ExtGState << /Alternate << /Font [10 0 R 12] >> >> >>'),
+    '<< /Type /ExtGState /Font [6 1 R 12] >>',
+  ]);
+  assert.deepEqual(extractProjectDocument('pdf', pdf), {
+    supported: true, pages: [{ lines: ['Before', 'ä', 'ö', 'ü', 'After'] }], pageCount: 1,
+    partial: true, warning: 'unsupported_font_encoding',
+  });
+  const unselected = extractProjectDocument('pdf', fontPdf('BT (Unselected) Tj ET', []));
+  assert.deepEqual([unselected.supported, unselected.status, unselected.reason],
+    [false, 'pdf_text_unavailable', 'unsupported_font_encoding']);
 });
 
 test('PDF skips unsupported font runs and reports when reliable text is missing or partial', { timeout: 30000 }, async () => {
