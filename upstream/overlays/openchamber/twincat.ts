@@ -22,7 +22,7 @@ import { normalizePath } from '@/lib/pathNormalization';
 function titleFailure(code: string) { return Object.assign(new Error('Chat title operation failed'), { code }); }
 export function validateTwinCatGeneratedTitle(value: string): string {
   const title = value.normalize('NFC').trim();
-  if (!title || /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\ufffd]|\p{Surrogate}/u.test(title)) throw titleFailure('invalid_title');
+  if (!title || /[\p{Cc}\p{Surrogate}\u202a-\u202e\u2066-\u2069\ufffd]/u.test(title)) throw titleFailure('invalid_title');
   // Preserve valid Unicode, including CJK titles. Reject malformed paired
   // punctuation observed in model output, rather than guessing missing text.
   const pairs = new Map([['【', '】'], ['「', '」'], ['『', '』'], ['（', '）'], ['［', '］'], ['｛', '｝']]);
@@ -43,6 +43,14 @@ const contextSchema = z.object({
   project: z.string().max(200), object: contextField, treePath: contextField, sourceKind: contextField,
   objectKind: contextField, owner: contextField, member: contextField, reference: z.string().max(128).nullish(),
   changes: z.enum(['saved', 'unsaved', 'unknown']).optional(),
+}).strict();
+const attachmentRequest = z.object({
+  filename: z.string().min(1).max(255)
+    .refine(name => name.trim().length > 0 && name !== '.' && name !== '..' && !/[<>:"/\\|?*\p{Cc}]/u.test(name)),
+  mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf', 'text/plain',
+    'text/markdown', 'text/csv', 'application/json', 'application/xml']),
+  base64: z.string().min(4).max(6 * 1024 * 1024)
+    .refine(value => value.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(value)),
 }).strict();
 type Context = z.infer<typeof contextSchema>;
 let active = false;
@@ -373,6 +381,18 @@ export const twinCatSource = {
     if (!value?.reference && composer?.sessionId === sessionId) composer.clearFollowing();
   },
   clearFollowing(sessionId: string) { if (composer?.sessionId === sessionId) composer.clearFollowing(); },
+  async attachFile(sessionId: string, request: { filename: string; mimeType: string; base64: string }): Promise<boolean> {
+    if (!active || !isSelectedTwinCatChat(sessionId)) return false;
+    const parsed = attachmentRequest.safeParse(request);
+    if (!parsed.success) return false;
+    const { filename, mimeType, base64 } = parsed.data;
+    try {
+      const decoded = atob(base64);
+      if (btoa(decoded) !== base64) return false;
+      const bytes = Uint8Array.from(decoded, character => character.charCodeAt(0));
+      return await useInputStore.getState().addAttachedFile(new File([bytes], filename, { type: mimeType }));
+    } catch { return false; }
+  },
   async exportThread(sessionId: string, directory: string) {
     const exporter = threadExport;
     if (!active || !exporter || exporter.sessionId !== sessionId) throw new Error('Thread export is not ready');

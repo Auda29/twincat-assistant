@@ -14,7 +14,8 @@ const ftsCandidateLimit = 4000;
 const candidateLimit = 100000;
 const candidateBytes = 64 * MiB;
 const indexedFileLimit = 10000;
-const schemaVersion = 2;
+const indexedContentLimit = 128 * MiB;
+const schemaVersion = 3;
 const applicationId = 0x54434449;
 const sidecars = ['', '-wal', '-shm', '-journal'];
 const foldPath = value => process.platform === 'win32' ? value.toLowerCase() : value;
@@ -34,6 +35,7 @@ const schema = {
     sha256 TEXT,
     status TEXT NOT NULL,
     warning TEXT,
+    content_bytes INTEGER NOT NULL DEFAULT 0,
     revision INTEGER NOT NULL DEFAULT 0,
     updated_utc TEXT NOT NULL,
     UNIQUE (folder_root, rel_path)
@@ -327,6 +329,7 @@ async function synchronize(db, indexPath, verifyIndex, store, options) {
     dev = ?, ino = ?, revision = revision + 1, updated_utc = ? WHERE id = ?`);
   const deleteChunks = db.prepare('DELETE FROM indexed_chunks WHERE file_id = ?');
   const insertChunk = db.prepare('INSERT INTO indexed_chunks(file_id, chunk_index, location_json, content) VALUES (?, ?, ?, ?)');
+  const saveContentBytes = db.prepare('UPDATE indexed_files SET content_bytes = ? WHERE id = ?');
   const saveFile = db.prepare(`
     INSERT INTO indexed_files(folder_root, rel_path, extension, kind, size_bytes, mtime_ns, ctime_ns, dev, ino,
       sha256, status, warning, updated_utc)
@@ -334,21 +337,33 @@ async function synchronize(db, indexPath, verifyIndex, store, options) {
     ON CONFLICT(folder_root, rel_path) DO UPDATE SET size_bytes = excluded.size_bytes,
       mtime_ns = excluded.mtime_ns, ctime_ns = excluded.ctime_ns, dev = excluded.dev, ino = excluded.ino,
       sha256 = excluded.sha256, status = excluded.status,
-      warning = excluded.warning, revision = revision + 1, updated_utc = excluded.updated_utc
+      warning = excluded.warning,
+      revision = revision + 1, updated_utc = excluded.updated_utc
     RETURNING id`);
-  const fileCount = db.prepare('SELECT count(*) AS count FROM indexed_files');
-  const evictInactive = db.prepare(`DELETE FROM indexed_files WHERE id IN (
-    SELECT f.id FROM indexed_files f WHERE NOT EXISTS (
+  const cacheSize = db.prepare('SELECT count(*) AS count, coalesce(sum(content_bytes), 0) AS bytes FROM indexed_files');
+  const inactiveEvictions = db.prepare(`SELECT f.id, f.content_bytes FROM indexed_files f WHERE NOT EXISTS (
       SELECT 1 FROM seen_files s WHERE s.folder_root = f.folder_root AND s.rel_path = f.rel_path
-    ) ORDER BY f.updated_utc, f.id LIMIT ?)`);
-  const evictOldest = db.prepare(`DELETE FROM indexed_files WHERE id IN (
-    SELECT id FROM indexed_files ORDER BY updated_utc, id LIMIT ?)`);
-  const enforceFileLimit = (reserve = 0) => {
-    let excess = fileCount.get().count + reserve - indexedFileLimit;
-    if (excess <= 0) return;
-    const inactive = Number(evictInactive.run(excess).changes);
-    excess -= inactive;
-    stats.prunedFiles += inactive + (excess ? Number(evictOldest.run(excess).changes) : 0);
+    ) ORDER BY f.updated_utc, f.id LIMIT 64`);
+  const oldestEvictions = db.prepare('SELECT id, content_bytes FROM indexed_files ORDER BY updated_utc, id LIMIT 64');
+  const deleteFile = db.prepare('DELETE FROM indexed_files WHERE id = ?');
+  const enforceCacheLimits = () => {
+    let { count, bytes } = cacheSize.get();
+    let candidates = inactiveEvictions;
+    while (count > indexedFileLimit || bytes > indexedContentLimit) {
+      const files = candidates.all();
+      if (!files.length) {
+        candidates = oldestEvictions;
+        continue;
+      }
+      for (const file of files) {
+        deleteFile.run(file.id);
+        stats.prunedFiles++;
+        if (candidates === oldestEvictions) stats.partial = true;
+        count--;
+        bytes -= file.content_bytes;
+        if (count <= indexedFileLimit && bytes <= indexedContentLimit) return;
+      }
+    }
   };
   const refreshAccess = db.prepare(`UPDATE indexed_files AS f SET updated_utc = max(f.updated_utc, ?)
     WHERE f.id IN (SELECT file_id FROM seen_files WHERE file_id IS NOT NULL)`);
@@ -425,17 +440,20 @@ async function synchronize(db, indexPath, verifyIndex, store, options) {
     verifyIndex();
     const id = transaction(db, () => {
       if (!sameRevision(previous, findFile.get(rootKey, path))) return undefined;
-      if (!previous) enforceFileLimit(1);
       const { id } = saveFile.get(rootKey, path, extension, kind, ...fileMetadata(stat), sha256,
         status, warning, new Date().toISOString());
       deleteChunks.run(id);
+      let index = 0, contentBytes = 0;
       if (status !== 'skipped') {
-        let index = 0;
         for (const chunk of documentChunks(kind, document)) {
           signal?.throwIfAborted();
           insertChunk.run(id, index++, JSON.stringify(chunk.location), chunk.content);
+          contentBytes += Buffer.byteLength(chunk.content);
         }
       }
+      saveContentBytes.run(contentBytes, id);
+      mark(status, sha256, id);
+      enforceCacheLimits();
       return id;
     });
     if (id === undefined) {
@@ -443,7 +461,7 @@ async function synchronize(db, indexPath, verifyIndex, store, options) {
       return mark('skipped');
     }
     stats.updatedFiles++;
-    return mark(status, sha256, id);
+    return true;
   });
 
   signal?.throwIfAborted();
@@ -464,7 +482,7 @@ async function synchronize(db, indexPath, verifyIndex, store, options) {
       )`).run().changes);
     }
     refreshAccess.run(new Date().toISOString());
-    enforceFileLimit();
+    enforceCacheLimits();
   });
   stats.indexedFiles = countIndexedFiles(db);
   stats.scannedFiles = walk.scannedFiles - cacheFiles;
@@ -538,8 +556,8 @@ function findMatches(db, roots, options) {
     let bytes = 0, scanned = 0;
     for (const { id } of rows) {
       signal?.throwIfAborted();
-      if (++scanned > candidateLimit) { partial = true; break; }
       if (checked.has(id)) continue;
+      if (++scanned > candidateLimit) { partial = true; break; }
       const chunk = chunkById.get(id);
       bytes += Buffer.byteLength(chunk.content);
       if (bytes > candidateBytes) { partial = true; break; }
@@ -567,11 +585,20 @@ function findMatches(db, roots, options) {
       else truncated = true;
     }
   }
-  if (!tokens || matches.length === 0) {
-    if (tokens) queryMode = 'fts5+scan';
+  if (!truncated) {
+    const rankedMatches = matches.length;
+    let literalFilter = '';
+    if (caseSensitive) literalFilter = ' AND instr(c.content, ?) > 0';
+    else if (/^[\x00-\x7f]*$/.test(query)) {
+      // SQLite lower() is ASCII-only. These Unicode characters can fold to ASCII in JS.
+      const kelvin = term.includes('k') ? " OR instr(c.content, 'K') > 0" : '';
+      const dottedI = term.endsWith('i') ? " OR instr(c.content, 'İ') > 0" : '';
+      literalFilter = ` AND (instr(lower(c.content), ?) > 0${kelvin}${dottedI})`;
+    }
     const scan = db.prepare(`SELECT c.id FROM indexed_chunks c ${scope}
-      WHERE 1${filter} ORDER BY c.id LIMIT ${candidateLimit + 1}`);
-    collect(scan.iterate(...(extensions ?? [])));
+      WHERE 1${filter}${literalFilter} ORDER BY c.id LIMIT ${candidateLimit + checked.size + 1}`);
+    collect(scan.iterate(...(extensions ?? []), ...(literalFilter ? [term] : [])));
+    if (tokens && (!rankedMatches || matches.length > rankedMatches)) queryMode = 'fts5+scan';
   }
   return { matches, truncated, partial, queryMode };
 }

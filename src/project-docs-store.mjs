@@ -3,7 +3,7 @@ import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export const PROJECT_DOCS_CONFIG_VERSION = 1;
-const toolNames = Object.freeze(['list', 'search', 'read']);
+const toolNames = Object.freeze(['list', 'search', 'read', 'render_page']);
 export const PROJECT_DOCS_TOOL_NAMES = Object.freeze(toolNames.map(name => 'project_docs_' + name));
 export const PROJECT_DOCS_ACTIONS = PROJECT_DOCS_TOOL_NAMES;
 export const PROJECT_DOCS_MCP_TOOL_NAMES = toolNames;

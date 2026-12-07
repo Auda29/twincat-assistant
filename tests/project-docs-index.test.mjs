@@ -44,7 +44,7 @@ test('search creates a versioned per-project FTS5 index, ranks by BM25 and relea
   });
   assert.equal((await readFile(indexPath)).subarray(0, 16).toString(), 'SQLite format 3\0');
   inspect(indexPath, db => {
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
     assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode, 'delete');
     assert.equal(db.prepare("SELECT count(*) AS count FROM chunks_fts WHERE chunks_fts MATCH 'interlock'").get().count, 2);
   });
@@ -200,6 +200,23 @@ test('substring and punctuation searches treat FTS syntax as literal text and de
   const substring = await search('Sta', { extensions: ['st'] });
   assert.equal(substring.index.queryMode, 'fts5+scan');
   assert.deepEqual(substring.matches.map(hit => hit.location.line), [1]);
+});
+
+test('literal search keeps mid-word matches after ranked whole-token matches', async t => {
+  const { root, configure, search } = await workspace(t);
+  await configure();
+  await writeFile(join(root, 'b.st'), 'bStart uplinK redAlİ bKÜ');
+  await writeFile(join(root, 'a.st'), 'start link ali kü');
+  for (const query of ['start', 'link', 'ali', 'kü']) {
+    const result = await search(query);
+    assert.deepEqual(result.matches.map(hit => hit.path), ['a.st', 'b.st']);
+    assert.equal(result.index.queryMode, 'fts5+scan');
+    assert.equal(result.truncated, false);
+  }
+  assert.deepEqual(paths(await search('start', { caseSensitive: true })), ['a.st']);
+  const bounded = await search('start', { maxMatches: 1 });
+  assert.deepEqual(paths(bounded), ['a.st']);
+  assert.equal(bounded.truncated, true);
 });
 
 test('FTS materializes bounded candidates before ranking and signals incomplete literal results', async t => {
@@ -408,13 +425,57 @@ test('the file cap evicts the least recently used inactive file and removes its 
   });
 });
 
+test('the byte cap evicts inactive files first, then the oldest seen file, with FTS cleanup', async t => {
+  const { root, indexPath, configure, search } = await workspace(t);
+  await configure();
+  await writeFile(join(root, 'a-active.st'), 'ä');
+  await search('ä');
+  const limit = 128 * 1024 * 1024;
+  inspect(indexPath, db => {
+    assert.equal(db.prepare('SELECT content_bytes FROM indexed_files').get().content_bytes, 2);
+    db.exec(`
+      UPDATE indexed_files SET updated_utc = '2000-01-01T00:00:00.000Z';
+      INSERT INTO indexed_files (folder_root, rel_path, extension, kind, size_bytes, mtime_ns, ctime_ns, dev, ino,
+        sha256, status, updated_utc, content_bytes)
+      SELECT folder_root, fixture.path, '.txt', kind, size_bytes, mtime_ns, ctime_ns, dev, ino, sha256, status,
+        '9998-01-01T00:00:00.000Z', fixture.bytes
+      FROM indexed_files CROSS JOIN (
+        SELECT 'first.txt' AS path, 5 AS bytes UNION ALL SELECT 'second.txt', 5 UNION ALL SELECT 'third.txt', ${limit - 10}
+      ) AS fixture WHERE rel_path = 'a-active.st';
+      INSERT INTO indexed_chunks(file_id, chunk_index, location_json, content)
+      SELECT id, 0, '{"startLine":1,"endLine":1}', 'evicted' FROM indexed_files WHERE rel_path IN ('first.txt', 'second.txt');
+    `);
+  }, false);
+  await writeFile(join(root, 'z-new.st'), 'ä ready');
+  const result = await search('ä', { extensions: ['st'] });
+  assert.deepEqual(paths(result), ['a-active.st', 'z-new.st']);
+  assert.equal(result.index.prunedFiles, 2);
+  assert.equal(result.partial, false);
+  inspect(indexPath, db => {
+    assert.equal(db.prepare('SELECT sum(content_bytes) AS bytes FROM indexed_files').get().bytes, limit);
+    assert.equal(db.prepare("SELECT count(*) AS count FROM chunks_fts WHERE chunks_fts MATCH 'evicted'").get().count, 0);
+    db.exec(`
+      UPDATE indexed_files SET content_bytes = ${limit} WHERE rel_path = 'a-active.st';
+      UPDATE indexed_files SET updated_utc = '9998-01-01T00:00:00.000Z';
+    `);
+  }, false);
+  const reduced = await search('ä', { extensions: ['st'] });
+  assert.deepEqual(paths(reduced), ['z-new.st']);
+  assert.equal(reduced.index.prunedFiles, 2);
+  assert.equal(reduced.partial, true);
+  inspect(indexPath, db => {
+    assert.equal(db.prepare('SELECT sum(content_bytes) AS bytes FROM indexed_files').get().bytes, 8);
+    assert.equal(db.prepare("SELECT count(*) AS count FROM chunks_fts WHERE chunks_fts MATCH 'ä'").get().count, 1);
+  });
+});
+
 test('a corrupt or incompatible cache is rebuilt automatically', async t => {
   const { root, indexPath, configure, search } = await workspace(t);
   await configure();
   await writeFile(join(root, 'notes.txt'), 'ready');
   await writeFile(indexPath, 'broken database');
   assert.deepEqual(paths(await search('ready')), ['notes.txt']);
-  inspect(indexPath, db => db.exec('PRAGMA user_version = 99'), false);
+  inspect(indexPath, db => db.exec('PRAGMA user_version = 2'), false);
   assert.equal((await search('ready')).index.updatedFiles, 1);
   inspect(indexPath, db => db.exec('DROP TRIGGER chunks_insert'), false);
   assert.equal((await search('ready')).index.updatedFiles, 1);

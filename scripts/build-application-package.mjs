@@ -102,8 +102,11 @@ export async function buildApplicationPackage(output, inputs) {
   if (await lstat(output).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e; })) throw new Error('OutputDirectory must not already exist');
   const runtime = await runtimePaths('source'); // checks the pinned source receipt and its inputs
   const ownSources = git(root, 'ls-files', '--', 'src').split(/\r?\n/).filter(Boolean);
+  const pdfRenderer = 'src/project-docs-render-pdf.ps1';
   if (!ownSources.includes('src/native-chat.mjs') || !ownSources.includes('src/package-integrity.mjs')
-      || ownSources.some(file => !/^src\/[a-z0-9-]+\.mjs$/.test(file))) throw new Error('Unexpected Core source inventory');
+      || ownSources.includes('src/project-docs-render.mjs') !== ownSources.includes(pdfRenderer)
+      || ownSources.some(file => file !== pdfRenderer && !/^src\/[a-z0-9-]+\.mjs$/.test(file)))
+    throw new Error('Unexpected Core source inventory');
   const receipt = JSON.parse(await readFile(join(root, 'artifacts/source-runtime/runtime.json'), 'utf8'));
   const lock = JSON.parse(await readFile(join(root, 'upstream/source-lock.json'), 'utf8'));
   const knowledgeLock = JSON.parse(await readFile(join(root, 'upstream/knowledge-lock.json'), 'utf8'));

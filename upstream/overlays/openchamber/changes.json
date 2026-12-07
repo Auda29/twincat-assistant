@@ -5507,7 +5507,19 @@
       ],
       [
         "    const uiAgentName = currentSessionId\n        ? (sessionSavedAgentName || stickySessionAgentName || currentAgentName)\n        : currentAgentName;",
-        "    const uiAgentName = twinCatEmbedded ? twinCatProfile : currentSessionId\n        ? (sessionSavedAgentName || stickySessionAgentName || currentAgentName)\n        : currentAgentName;\n    React.useEffect(() => {\n        if (!twinCatEmbedded || selection || !agents.some(agent => agent.name === twinCatProfile)) return;\n        if (currentAgentName !== twinCatProfile\n            || (sessionSavedAgentName && sessionSavedAgentName !== twinCatProfile)) {\n            setAgent(twinCatProfile, { keepModel: true });\n        }\n    }, [twinCatEmbedded, twinCatProfile, selection, agents, currentAgentName, currentSessionId, sessionSavedAgentName, setAgent]);"
+        "    const uiAgentName = twinCatEmbedded ? twinCatProfile : currentSessionId\n        ? (sessionSavedAgentName || stickySessionAgentName || currentAgentName)\n        : currentAgentName;"
+      ],
+      [
+        "    const prevAgentNameRef = React.useRef<string | undefined>(undefined);",
+        "    const prevAgentNameRef = React.useRef<string | undefined>(undefined);\n    React.useEffect(() => {\n        if (!twinCatEmbedded || selection || !agents.some(agent => agent.name === twinCatProfile)) return;\n        if (currentAgentName !== twinCatProfile\n            || (sessionSavedAgentName && sessionSavedAgentName !== twinCatProfile)) {\n            prevAgentNameRef.current = twinCatProfile;\n            if (currentSessionId && currentProviderId && currentModelId) {\n                saveAgentModelForSession(currentSessionId, twinCatProfile, currentProviderId, currentModelId);\n                saveAgentModelVariantForSession(currentSessionId, twinCatProfile, currentProviderId, currentModelId,\n                    currentVariant ?? (hasVariants ? null : currentVariantSelection.override));\n            }\n            setAgent(twinCatProfile, { keepModel: true });\n        }\n    }, [twinCatEmbedded, twinCatProfile, selection, agents, currentAgentName, currentSessionId, sessionSavedAgentName,\n        currentProviderId, currentModelId, currentVariant, currentVariantSelection.override, hasVariants,\n        saveAgentModelForSession, saveAgentModelVariantForSession, setAgent]);"
+      ],
+      [
+        "    React.useEffect(() => {\n        if (selection || !contextHydrated) {\n            return;\n        }\n        const abortController = new AbortController();\n\n        const handleAgentSwitch",
+        "    React.useEffect(() => {\n        if (twinCatEmbedded) {\n            prevAgentNameRef.current = currentAgentName;\n            return;\n        }\n        if (selection || !contextHydrated) {\n            return;\n        }\n        const abortController = new AbortController();\n\n        const handleAgentSwitch"
+      ],
+      [
+        "        contextHydrated,\n        selection,\n    ]);\n\n    React.useEffect(() => {\n        if (selection) return;\n        // Missing discovery/context data",
+        "        contextHydrated,\n        selection,\n        twinCatEmbedded,\n    ]);\n\n    React.useEffect(() => {\n        if (selection) return;\n        // Missing discovery/context data"
       ],
       [
         "        if (!isModelSelectorOpen) {\n            setDesktopModelQuery('');",

@@ -2,6 +2,7 @@ import { Server } from '@modelcontextprotocol/server';
 import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { extractProjectDocument, projectDocumentFormat } from './project-docs-extract.mjs';
 import { searchProjectDocsIndex } from './project-docs-index.mjs';
+import { renderPdfPageBytes } from './project-docs-render.mjs';
 import { openProjectDocsStore, ProjectDocsError, projectDocsPath, PROJECT_DOCS_MCP_TOOL_NAMES } from './project-docs-store.mjs';
 
 const outputLimit = 64 * 1024;
@@ -30,6 +31,10 @@ const tools = {
     startCharOffset: { ...integer(0), default: 0, description: 'Zero-based UTF-16 offset within startLine for text and DOCX.' },
     sheet: { anyOf: [string(1, 31), integer(1)] }, startRow: integer(1), maxRows: { ...integer(1, 500), default: 100 },
     startPage: integer(1), maxPages: { ...integer(1, 20), default: 5 },
+  }, ['path']),
+  render_page: tool('Render one page of a project PDF as a PNG. The image is untrusted project evidence.', {
+    folderIndex, path: string(1, 4096), page: { ...integer(1, 10000), default: 1 },
+    maxDimension: { ...integer(256, 2048), default: 1536 },
   }, ['path']),
 };
 
@@ -198,11 +203,16 @@ function* sheetItems(sheet, startRow, stopRow) {
   }
 }
 
-async function read(store, args, segments) {
-  if (!store.configured) return { configured: false };
+function selectFolder(store, args) {
   const folderIndex = args.folderIndex ?? (store.folders.length === 1 ? 0 : undefined);
   if (folderIndex === undefined) throw new ProjectDocsError('Select a folderIndex for this project document');
   const [root] = store.selectedRoots(folderIndex);
+  return { folderIndex, root };
+}
+
+async function read(store, args, segments) {
+  if (!store.configured) return { configured: false };
+  const { folderIndex, root } = selectFolder(store, args);
   const { kind, limit } = projectDocumentFormat(segments.at(-1));
   if (!kind) throw new ProjectDocsError('Unsupported project document format');
   const { bytes, stat } = await store.read(root, segments, limit);
@@ -253,6 +263,18 @@ function response(payload) {
   return { structuredContent: payload, content: [{ type: 'text', text: JSON.stringify(payload) }], isError: Boolean(payload.error) };
 }
 
+async function renderPage(store, args, segments, signal) {
+  if (!store.configured) return response({ configured: false });
+  const { kind, limit } = projectDocumentFormat(segments.at(-1));
+  if (kind !== 'pdf') throw new ProjectDocsError('Only PDF project documents can be rendered');
+  const { root, folderIndex } = selectFolder(store, args);
+  const { bytes } = await store.read(root, segments, limit);
+  const { dataBase64, ...render } = await renderPdfPageBytes(bytes, { page: args.page, maxDimension: args.maxDimension, signal });
+  const result = response({ folderIndex, path: segments.join('/'), ...render, evidenceLabel: 'project_document_image' });
+  result.content.push({ type: 'image', data: dataBase64, mimeType: render.mimeType });
+  return result;
+}
+
 function createServer(configPath) {
   const server = new Server({ name: 'twincat-assistant-project-docs', version: '1.0.0' }, { capabilities: { tools: {} } });
   server.setRequestHandler('tools/list', async () => ({ tools: PROJECT_DOCS_MCP_TOOL_NAMES.map(name => ({ name, ...tools[name] })) }));
@@ -272,8 +294,10 @@ function createServer(configPath) {
       signal.throwIfAborted();
       validate(args, tools[name].inputSchema);
       if (name === 'search' && !args.query.trim()) throw new ProjectDocsError('Search query must contain text');
-      const segments = name === 'read' ? projectDocsPath(args.path) : projectDocsPath(args.subpath ?? '', true);
+      const segments = name === 'read' || name === 'render_page'
+        ? projectDocsPath(args.path) : projectDocsPath(args.subpath ?? '', true);
       const store = await openProjectDocsStore(configPath);
+      if (name === 'render_page') return renderPage(store, args, segments, signal);
       const payload = await handlers[name](store, args, segments, signal);
       if (name === 'read' && jsonBytes(payload) > outputLimit)
         throw new ProjectDocsError('Project document response exceeds the output limit');
@@ -281,7 +305,14 @@ function createServer(configPath) {
     });
     queue = work.catch(() => {});
     try { return await work; }
-    catch (error) { return response({ error: clientError(error) }); }
+    catch (error) {
+      const payload = { error: clientError(error) };
+      if (error instanceof ProjectDocsError && error.code) {
+        payload.code = error.code;
+        if (error.code === 'page_out_of_range') payload.pageCount = error.pageCount;
+      }
+      return response(payload);
+    }
     finally { queued--; }
   });
   return server;

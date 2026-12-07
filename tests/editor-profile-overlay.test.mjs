@@ -21,7 +21,7 @@ async function makeBridge() {
     const DropdownMenu = 'menu', DropdownMenuContent = 'popup', DropdownMenuLabel = 'label',
       DropdownMenuRadioGroup = 'radio-group', DropdownMenuRadioItem = 'radio-item', DropdownMenuTrigger = 'trigger', Icon = 'icon';
     const useSessionUIStore = globalThis.__sessionStore;
-    const useUIStore = stub, useConfigStore = stub, useInputStore = stub;
+    const useUIStore = stub, useConfigStore = stub, useInputStore = globalThis.__inputStore;
     const locale = { dictionary: {
       'chat.twincat.profile.label': 'Profil',
       'chat.twincat.profile.analysis': 'Analyse',
@@ -42,15 +42,47 @@ async function makeBridge() {
   const store = { getState: () => state, subscribe: fn => { subscribers.add(fn); return () => subscribers.delete(fn); } };
   const timers = new Map();
   let timerId = 0;
-  const sandbox = { module: { exports: {} }, exports: {}, __sessionStore: store, __z: z,
+  const attachments = [];
+  let acceptAttachments = true;
+  const __inputStore = { getState: () => ({ async addAttachedFile(file) {
+    if (!acceptAttachments) return false;
+    attachments.push(file);
+    return true;
+  } }) };
+  const sandbox = { module: { exports: {} }, exports: {}, __sessionStore: store, __inputStore, __z: z, File, atob, btoa,
     setTimeout(callback, delay) { timers.set(++timerId, { callback, delay }); return timerId; },
     clearTimeout(id) { timers.delete(id); } };
   sandbox.exports = sandbox.module.exports;
   vm.runInNewContext(compiled.code, sandbox);
   return { api: sandbox.module.exports, sendPolicy: () => sandbox.__sendPolicy,
+    attachments, refuseAttachments() { acceptAttachments = false; },
     select(next) { state = next; for (const fn of subscribers) fn(state); },
     expire() { for (const { callback, delay } of [...timers.values()]) { assert.equal(delay, 120_000); callback(); } } };
 }
+
+test('the file attachment bridge validates requests and uses the selected chat composer', async () => {
+  const { api, select, attachments, refuseAttachments } = await makeBridge();
+  const { twinCatSource } = api;
+  const request = { filename: 'plan.png', mimeType: 'image/png', base64: 'iVBORw0KGgo=' };
+  assert.equal(await twinCatSource.attachFile('a', request), false);
+  twinCatSource.activate();
+  assert.equal(await twinCatSource.attachFile('b', request), false);
+  for (const invalid of [
+    { filename: '../plan.png' }, { filename: 'other\\plan.png' }, { filename: 'plan.png\n' },
+    { filename: 'a'.repeat(256) }, { mimeType: 'image/svg+xml' }, { base64: 'Zg!!' }, { base64: 'Zh==' },
+    { base64: 'A'.repeat(6 * 1024 * 1024 + 4) }, { extra: 'unexpected' },
+  ]) assert.equal(await twinCatSource.attachFile('a', { ...request, ...invalid }), false);
+  assert.equal(attachments.length, 0);
+  assert.equal(await twinCatSource.attachFile('a', request), true);
+  const [file] = attachments;
+  assert.deepEqual([file.name, file.type, Buffer.from(await file.arrayBuffer()).toString('base64')],
+    [request.filename, request.mimeType, request.base64]);
+  refuseAttachments();
+  assert.equal(await twinCatSource.attachFile('a', request), false);
+  select({ currentSessionId: 'b', currentSessionDirectory: 'C:/project' });
+  assert.equal(await twinCatSource.attachFile('a', request), false);
+  assert.equal(attachments.length, 1);
+});
 
 const agents = [{ name: 'twincat-readonly' }, { name: 'twincat-editor' }, { name: 'other' }];
 const names = values => Array.from(values, x => x.name);
@@ -280,7 +312,7 @@ test('overlay routes composer, controls, live submission and mobile display thro
   assert.match(client, /validate\(\)\n +await call\("session.command"/);
 });
 
-test('queued prompts and slash commands enforce profile selection through dispatch', { timeout: 30_000 }, async t => {
+async function loadOpenChamberOverlay(t) {
   const checkout = new URL('../local-data/upstream/openchamber/', import.meta.url);
   try {
     await readFile(new URL('.git/HEAD', checkout));
@@ -290,21 +322,84 @@ test('queued prompts and slash commands enforce profile selection through dispat
   }
   const lock = JSON.parse(await readFile(new URL('../upstream/source-lock.json', import.meta.url), 'utf8'));
   const edits = JSON.parse(await readFile(new URL('../upstream/overlays/openchamber/changes.json', import.meta.url), 'utf8'));
-  const load = async path => {
+  return async path => {
     const file = 'packages/ui/src/' + path;
     const original = execFileSync('git', ['show', lock.openchamber.revision + ':' + file],
       { cwd: fileURLToPath(checkout), encoding: 'utf8', windowsHide: true });
     return applySourceOverlay(original, edits.find(edit => edit.file === file));
   };
+}
+
+function section(source, start, end) {
+  const from = source.indexOf(start);
+  const to = source.indexOf(end, from + start.length);
+  assert.ok(from >= 0 && to > from, start);
+  return source.slice(from, to);
+}
+
+test('embedded profile switches keep the live model and effort over saved per-profile choices', async t => {
+  const load = await loadOpenChamberOverlay(t);
+  if (!load) return;
+  const controls = await load('components/chat/ModelControls.tsx');
+  const { code } = await transform(`
+    export function render(React, {
+      twinCatProfile, currentAgentName, currentSessionId, currentProviderId, currentModelId, currentVariant,
+      currentVariantSelection, hasVariants, sessionSavedAgentName, agents,
+      setAgent, saveAgentModelForSession, saveAgentModelVariantForSession, getAgentModelForSession,
+      tryApplyModelSelection,
+    }) {
+      const twinCatEmbedded = true, selection = undefined, contextHydrated = true;
+      ${section(controls, '    const prevAgentNameRef = React.useRef', '    const latestLoadedUserChoiceRestoreRef')}
+      ${section(controls, '    React.useEffect(() => {\n        if (twinCatEmbedded) {\n            prevAgentNameRef',
+        '    React.useEffect(() => {\n        if (selection) return;\n        // Missing discovery')}
+    }
+  `, { loader: 'ts', format: 'cjs', target: 'es2022' });
+  const module = { exports: {} };
+  let scheduled = 0;
+  vm.runInNewContext(code, { module, exports: module.exports, AbortController, setTimeout() { scheduled++; } });
+  const { render } = module.exports;
+  const profiles = ['twincat-readonly', 'twincat-editor', 'twincat-debug'];
+  const models = new Map(profiles.map(profile => [profile, ['old-provider', 'old-model']]));
+  const variants = new Map(profiles.map(profile => [profile, 'low']));
+  const ref = { current: profiles[0] };
+  const effects = [];
+  const React = { useRef: () => ref, useEffect: effect => { effects.push(effect); } };
+  const state = {
+    currentAgentName: profiles[0], currentSessionId: 'a', currentProviderId: 'provider', currentModelId: 'model',
+    currentVariant: 'high', currentVariantSelection: { override: 'high' }, hasVariants: true,
+    agents: profiles.map(name => ({ name })),
+    saveAgentModelForSession(_id, profile, provider, model) { models.set(profile, [provider, model]); },
+    saveAgentModelVariantForSession(_id, profile, _provider, _model, variant) { variants.set(profile, variant); },
+    setAgent(profile, options) {
+      assert.equal(ref.current, profile);
+      assert.equal(options.keepModel, true);
+      assert.deepEqual(models.get(profile), ['provider', 'model']);
+      assert.equal(variants.get(profile), state.currentVariant ?? null);
+      state.currentAgentName = profile;
+    },
+    getAgentModelForSession() { assert.fail('Embedded profile consulted remembered models'); },
+    tryApplyModelSelection() { assert.fail('Embedded profile reapplied a remembered model'); },
+  };
+  for (const [twinCatProfile, currentVariant] of [[profiles[1], 'high'], [profiles[2], 'high'], [profiles[0], 'high'], [profiles[1], undefined]]) {
+    state.currentVariant = currentVariant;
+    state.currentVariantSelection = { override: currentVariant ?? null };
+    for (let pass = 0; pass < 2; pass++) {
+      render(React, { ...state, twinCatProfile, sessionSavedAgentName: state.currentAgentName });
+      for (const effect of effects.splice(0)) effect();
+    }
+    assert.equal(state.currentAgentName, twinCatProfile);
+    assert.equal(ref.current, twinCatProfile);
+    assert.equal(variants.get(twinCatProfile), currentVariant ?? null);
+  }
+  assert.equal(scheduled, 0);
+});
+
+test('queued prompts and slash commands enforce profile selection through dispatch', { timeout: 30_000 }, async t => {
+  const load = await loadOpenChamberOverlay(t);
+  if (!load) return;
   const [store, queue, client] = await Promise.all([
     load('sync/session-ui-store.ts'), load('hooks/useQueuedMessageAutoSend.ts'), load('lib/opencode/client.ts'),
   ]);
-  const section = (source, start, end) => {
-    const from = source.indexOf(start);
-    const to = source.indexOf(end, from + start.length);
-    assert.ok(from >= 0 && to > from, start);
-    return source.slice(from, to);
-  };
   // Execute the overlay-applied hook, store action, router and client with
   // synchronous React scheduling and a fake transport at the SDK boundary.
   const { code } = await transform([

@@ -99,7 +99,7 @@ test('config validates the schema, rejects linked files and keeps the OpenCode a
   const root = await temp();
   try {
     const path = join(root, 'project-docs.json');
-    assert.deepEqual(PROJECT_DOCS_TOOL_NAMES, ['project_docs_list', 'project_docs_search', 'project_docs_read']);
+    assert.deepEqual(PROJECT_DOCS_TOOL_NAMES, ['project_docs_list', 'project_docs_search', 'project_docs_read', 'project_docs_render_page']);
     assert.deepEqual(PROJECT_DOCS_ACTIONS, PROJECT_DOCS_TOOL_NAMES);
     assert.ok(Object.isFrozen(PROJECT_DOCS_ACTIONS));
     assert.deepEqual(await readProjectDocsConfig(path), { configured: false, folders: [], exclusions: [] });
@@ -133,7 +133,7 @@ test('config validates the schema, rejects linked files and keeps the OpenCode a
 test('stdio catalog, empty config and folder/exclusion reload work on a single connection', { timeout: 30000 }, async () => {
   await usingServer(async ({ root, configure, call, client, workspace }) => {
     const { tools } = await client.listTools();
-    assert.deepEqual(tools.map(tool => tool.name), ['list', 'search', 'read']);
+    assert.deepEqual(tools.map(tool => tool.name), ['list', 'search', 'read', 'render_page']);
     for (const tool of tools) {
       assert.deepEqual(tool.annotations, { readOnlyHint: true, destructiveHint: false, openWorldHint: false });
       assert.equal(tool.inputSchema.additionalProperties, false);
