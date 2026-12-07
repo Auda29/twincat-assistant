@@ -455,8 +455,24 @@ console.log(JSON.stringify({ backendStarts: status.backendStarts, backendConnect
     }
     $taskThemeBackground = (JS 'window.__twinCatChat.state().theme?.background') | ConvertFrom-Json
     Assert-Integration ((Field '_strip').Background.ToString() -eq ('#FF'+$taskThemeBackground.Substring(1).ToUpperInvariant())) 'the native bar follows the TwinCAT chat theme'
-    $taskAgentColors = (JS '(()=>{const probe=document.createElement("span");probe.style.color="var(--primary)";document.body.append(probe);const p=getComputedStyle(probe).color;probe.remove();const a=[...document.querySelectorAll(".model-controls__agent-label")].map(e=>getComputedStyle(e).color);return JSON.stringify({p,a})})()') | ConvertFrom-Json | ConvertFrom-Json
-    Assert-Integration (@($taskAgentColors.a).Count -gt 0 -and (@($taskAgentColors.a) | Where-Object { $_ -ne $taskAgentColors.p }).Count -eq 0) 'the read-only agent is shown in the TwinCAT accent color'
+    $taskAnalysisProfileIndicator = @'
+(() => {
+    const labels = [...document.querySelectorAll('button[aria-label="Profil"] > [role="status"]')]
+        .filter(label => label.checkVisibility({ visibilityProperty: true }) &&
+            label.parentElement.getBoundingClientRect().width > 0 &&
+            label.parentElement.getBoundingClientRect().height > 0);
+    if (labels.length === 0) return false;
+    return labels.every(label => {
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--foreground)';
+        label.parentElement.append(probe);
+        const foreground = getComputedStyle(probe).color;
+        probe.remove();
+        return label.textContent.trim() === 'Analyse' && getComputedStyle(label).color === foreground;
+    });
+})()
+'@
+    Assert-Integration ((JS $taskAnalysisProfileIndicator) -eq 'true') 'the composer profile picker shows Analyse in the TwinCAT foreground color'
     Invoke-SnapshotMenu; Pump 800
     Assert-Integration ((JS 'document.body.innerText.includes("FB_Motor / PLC_A")') -eq 'true') 'explicit native attach produces a real upstream composer chip'
     Invoke-Chat 'PollChatSelectionAsync'
@@ -719,7 +735,7 @@ console.log(JSON.stringify({ backendStarts: status.backendStarts, backendConnect
             JS 'document.querySelector("[data-slot=dialog-close]")?.click()' | Out-Null
             Pump 300
             Wait-JS '!document.querySelector("[data-slot=dialog-content]")'
-            Assert-Integration ((JS '(()=>{const probe=document.createElement("span");probe.style.color="var(--primary)";document.body.append(probe);const color=getComputedStyle(probe).color;probe.remove();const labels=[...document.querySelectorAll(".model-controls__agent-label")];return labels.length>0 && labels.every(e=>getComputedStyle(e).color===color)})()') -eq 'true') ($taskVariant+' agent accent at '+$taskWidth+'px')
+            Assert-Integration ((JS $taskAnalysisProfileIndicator) -eq 'true') ($taskVariant+' Analysis profile foreground at '+$taskWidth+'px')
             $taskScreenshotPath = Join-Path $taskEvidence ('chat-'+$taskVariant+'-'+$taskWidth+'.png')
             $taskScreenshot = [IO.File]::Create($taskScreenshotPath)
             try { Await-Task ($taskBrowser.CoreWebView2.CapturePreviewAsync([Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat]::Png,$taskScreenshot)) | Out-Null }
