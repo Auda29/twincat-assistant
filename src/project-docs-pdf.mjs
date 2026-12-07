@@ -670,8 +670,8 @@ function extractPages(pdf) {
           }
           if (token === 'BT') { newline(); inText = true; lastY = undefined; }
           if (token === 'ET') { newline(); inText = false; }
+          if (token === 'Tf') decoder = fontDecoder(resource(resources, 'Font', operands.at(-2)?.name));
           if (inText) {
-            if (token === 'Tf') decoder = fontDecoder(resource(resources, 'Font', operands.at(-2)?.name));
             if ((token === 'Td' || token === 'TD') && operands.at(-1) !== 0 || token === 'T*') newline();
             if (token === 'Tm') {
               if (lastY !== undefined && lastY !== operands.at(-1)) newline();

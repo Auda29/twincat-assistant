@@ -1,11 +1,11 @@
 import { Server } from '@modelcontextprotocol/server';
 import { serveStdio, StdioServerTransport } from '@modelcontextprotocol/server/stdio';
-import { createExtractionBudget, extractProjectDocument, ExtractionBudgetError, projectDocumentFormat } from './project-docs-extract.mjs';
+import { extractProjectDocument, projectDocumentFormat } from './project-docs-extract.mjs';
+import { searchProjectDocsIndex } from './project-docs-index.mjs';
 import { openProjectDocsStore, ProjectDocsError, projectDocsPath, PROJECT_DOCS_MCP_TOOL_NAMES } from './project-docs-store.mjs';
 
 const outputLimit = 64 * 1024;
 const paginationReserve = 20;
-const searchWorkLimit = 64 * 1024 * 1024;
 const integer = (minimum, maximum = Number.MAX_SAFE_INTEGER) => ({ type: 'integer', minimum, maximum });
 const string = (minLength, maxLength) => ({ type: 'string', minLength, maxLength });
 const extension = { ...string(1, 64), pattern: '^\\.?[\\w+-]+$' };
@@ -73,60 +73,6 @@ async function list(store, args, subpath, signal) {
   }) : { truncated: false };
   return { configured: store.configured, folders: store.folders, unavailableFolders: store.unavailableFolders,
     files, totalListed: files.length, truncated: walk.truncated };
-}
-
-function* locations(kind, document) {
-  if (kind === 'xlsx') {
-    for (const sheet of document.sheets)
-      for (const row of sheet.rows) yield { location: { sheet: sheet.name, row: row.number }, text: row.text };
-  } else if (kind === 'pdf') {
-    for (const [page, value] of document.pages.entries())
-      for (const [line, text] of value.lines.entries()) yield { location: { page: page + 1, line: line + 1 }, text };
-  } else {
-    for (const [line, text] of document.lines.entries()) yield { location: { line: line + 1 }, text };
-  }
-}
-
-function snippet(text, index, length) {
-  const start = Math.max(0, index - 80);
-  const end = Math.min(text.length, Math.max(start + 300, index + length + 40));
-  return (start ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : '');
-}
-
-async function search(store, args, subpath, signal) {
-  const { query, folderIndex, extensions, maxMatches = 30, caseSensitive = false } = args;
-  const term = caseSensitive ? query : query.toLowerCase();
-  const filter = extensions && new Set(extensions.map(normalizeExtension));
-  const work = createExtractionBudget(searchWorkLimit);
-  let skipped = 0, partial = false;
-  const matches = [];
-  const walk = store.configured ? await store.walk({ folderIndex, subpath, signal }, async (root, segments, stat) => {
-    const { kind, limit, extension } = projectDocumentFormat(segments.at(-1));
-    if (filter?.size && !filter.has(extension)) return true;
-    if (!kind || stat.size > limit) { skipped++; return true; }
-    if (stat.size > work.remaining) { skipped++; return false; }
-    let document;
-    try {
-      const { bytes } = await store.read(root, segments, Math.min(limit, work.remaining));
-      document = extractProjectDocument(kind, bytes, work);
-    } catch (error) {
-      skipped++;
-      return !(error instanceof ExtractionBudgetError) && work.remaining > 0;
-    }
-    if (document.supported === false) { skipped++; return work.remaining > 0; }
-    if (document.partial || document.truncated || document.sheets?.some(sheet => sheet.truncated)) partial = true;
-    for (const { location, text } of locations(kind, document)) {
-      signal?.throwIfAborted();
-      const index = (caseSensitive ? text : text.toLowerCase()).indexOf(term);
-      if (index < 0) continue;
-      if (matches.length >= maxMatches) return false;
-      matches.push({ folderIndex: root.folder.index, path: segments.join('/'), kind, location,
-        snippet: snippet(text, index, query.length) });
-    }
-    return work.remaining > 0;
-  }) : { scannedFiles: 0, skippedFiles: 0, truncated: false };
-  return { configured: store.configured, query, matches, scannedFiles: walk.scannedFiles,
-    skippedFiles: skipped + walk.skippedFiles, truncated: partial || walk.truncated };
 }
 
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
@@ -311,7 +257,11 @@ function createServer(configPath) {
   const server = new Server({ name: 'twincat-assistant-project-docs', version: '1.0.0' }, { capabilities: { tools: {} } });
   server.setRequestHandler('tools/list', async () => ({ tools: PROJECT_DOCS_MCP_TOOL_NAMES.map(name => ({ name, ...tools[name] })) }));
   let queue = Promise.resolve(), queued = 0;
-  const handlers = { list, search, read };
+  const handlers = {
+    list,
+    search: (store, args, subpath, signal) => searchProjectDocsIndex(store, { ...args, configPath, subpath, signal }),
+    read,
+  };
   server.setRequestHandler('tools/call', async (request, ctx) => {
     const { name, arguments: args = {} } = request.params;
     if (queued >= 16) return response({ error: 'Project documentation server is busy' });
