@@ -294,50 +294,58 @@ export async function openProjectDocsStore(configPath) {
   async function walk({ folderIndex, subpath = [], signal }, visit) {
     let scannedFiles = 0;
     let skippedFiles = 0;
-    let truncated = false;
     let entries = 0;
+    const truncatedPrefixes = [];
+    const completedPrefixes = [];
+    const truncate = (root, segments) => {
+      truncatedPrefixes.push({ root: root.canonical, segments });
+      return false;
+    };
     async function descend(root, segments) {
       let directory;
       try { directory = await opendir(join(root.canonical, ...segments)); }
       catch (error) {
         if (!['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR'].includes(error.code)) throw error;
-        truncated = true;
+        truncate(root, segments);
         return true;
       }
       for await (const entry of directory) {
         signal?.throwIfAborted();
-        if (++entries > maxWalkEntries) { truncated = true; return false; }
+        if (++entries > maxWalkEntries) return truncate(root, segments);
         const next = [...segments, entry.name];
         if (!safeSegment(entry.name) || excluded(next, entry.isDirectory())) continue;
-        if (entry.isFile() && scannedFiles >= maxFiles) { truncated = true; return false; }
+        if (entry.isFile() && scannedFiles >= maxFiles) return truncate(root, segments);
         let candidate;
         try { candidate = await inspect(root, next); }
         catch { skippedFiles++; continue; }
         if (candidate.stat.isDirectory()) {
-          if (next.length > maxDepth) { truncated = true; continue; }
-          if (!await descend(root, next)) return false;
+          if (next.length > maxDepth) { truncate(root, next); continue; }
+          if (!await descend(root, next)) return truncate(root, segments);
         } else {
-          if (scannedFiles >= maxFiles) { truncated = true; return false; }
+          if (scannedFiles >= maxFiles) return truncate(root, segments);
           scannedFiles++;
-          if (!await visit(root, next, candidate.stat)) { truncated = true; return false; }
+          if (!await visit(root, next, candidate.stat)) return truncate(root, segments);
         }
       }
+      completedPrefixes.push({ root: root.canonical, segments });
       return true;
     }
+    let stopped = false;
     for (const root of selectedRoots(folderIndex)) {
       signal?.throwIfAborted();
       if (!root.canonical) continue;
+      if (stopped) { truncate(root, subpath); continue; }
       try {
         const chain = await inspectPath(root, subpath);
         if (chain.length && !chain.at(-1).stat.isDirectory()) throw new ProjectDocsError('Subpath must be a directory');
       } catch (error) {
         if (folderIndex !== undefined) throw error;
-        if (!['ENOENT', 'ENOTDIR'].includes(error.code)) truncated = true;
+        if (!['ENOENT', 'ENOTDIR'].includes(error.code)) truncate(root, subpath);
         continue;
       }
-      if (!await descend(root, subpath)) break;
+      stopped = !await descend(root, subpath);
     }
-    return { scannedFiles, skippedFiles, truncated };
+    return { scannedFiles, skippedFiles, truncated: truncatedPrefixes.length > 0, truncatedPrefixes, completedPrefixes };
   }
 
   return { configured: config.configured, folders, unavailableFolders, selectedRoots, read: readSafeProjectFile, walk };

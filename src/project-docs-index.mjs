@@ -9,9 +9,12 @@ const MiB = 1024 * 1024;
 const workLimit = 64 * MiB;
 const chunkLines = 32;
 const chunkBytes = 32 * 1024;
+const chunkOverlap = 256;
+const ftsCandidateLimit = 4000;
 const candidateLimit = 100000;
 const candidateBytes = 64 * MiB;
-const schemaVersion = 1;
+const indexedFileLimit = 10000;
+const schemaVersion = 2;
 const applicationId = 0x54434449;
 const sidecars = ['', '-wal', '-shm', '-journal'];
 const foldPath = value => process.platform === 'win32' ? value.toLowerCase() : value;
@@ -25,12 +28,17 @@ const schema = {
     kind TEXT NOT NULL,
     size_bytes INTEGER NOT NULL,
     mtime_ns TEXT NOT NULL,
+    ctime_ns TEXT NOT NULL,
+    dev TEXT NOT NULL,
+    ino TEXT NOT NULL,
     sha256 TEXT,
     status TEXT NOT NULL,
     warning TEXT,
+    revision INTEGER NOT NULL DEFAULT 0,
     updated_utc TEXT NOT NULL,
     UNIQUE (folder_root, rel_path)
   )`,
+  indexed_files_lru: 'CREATE INDEX indexed_files_lru ON indexed_files(updated_utc, id)',
   indexed_chunks: `CREATE TABLE indexed_chunks (
     id INTEGER PRIMARY KEY,
     file_id INTEGER NOT NULL REFERENCES indexed_files(id) ON DELETE CASCADE,
@@ -60,6 +68,7 @@ function statIfPresent(path) {
   }
 }
 
+// On Windows, SQLite opens by path. These checks assume TwinCAT Assistant's private per-workspace directory is trusted.
 function inspectIndex(indexPath) {
   const parent = dirname(indexPath);
   const directory = statIfPresent(parent);
@@ -77,6 +86,10 @@ function inspectIndex(indexPath) {
     files.push({ path, stat });
   }
   return { directory, files, database: files[0]?.path === indexPath ? files[0].stat : undefined };
+}
+
+function sameIdentity(before, after) {
+  return before && after && before.dev === after.dev && before.ino === after.ino;
 }
 
 function transaction(db, run, mode = 'IMMEDIATE') {
@@ -112,8 +125,8 @@ function initialize(db) {
 function recoverable(error) {
   if (error instanceof IndexSchemaError) return true;
   if (error.code !== 'ERR_SQLITE_ERROR') return false;
-  // READONLY, IOERR, CORRUPT, CANTOPEN, NOTADB, including extended result codes.
-  return [8, 10, 11, 14, 26].includes(error.errcode & 255);
+  // CORRUPT and NOTADB, including extended result codes.
+  return [11, 26].includes(error.errcode & 255);
 }
 
 async function withIndex(store, { configPath, indexPath = join(dirname(configPath), 'project-docs-index.sqlite'), signal }, run) {
@@ -127,27 +140,53 @@ async function withIndex(store, { configPath, indexPath = join(dirname(configPat
       try {
         const db = new DatabaseSync(indexPath);
         try {
+          const opened = inspectIndex(indexPath);
+          const verifyIndex = () => {
+            const current = inspectIndex(indexPath);
+            if (!sameIdentity(directory, current.directory) || !sameIdentity(opened.database, current.database))
+              throw new ProjectDocsError('Project documentation index location changed');
+          };
+          if (!sameIdentity(directory, opened.directory) || !opened.database
+            || (database && !sameIdentity(database, opened.database)))
+            throw new ProjectDocsError('Project documentation index location changed');
           db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;'
             + ' PRAGMA temp_store = MEMORY; PRAGMA trusted_schema = OFF');
           if (db.prepare('PRAGMA journal_mode = DELETE').get().journal_mode !== 'delete')
             throw new ProjectDocsError('Project documentation index journal mode is unavailable');
           initialize(db);
-          return await run(db, indexPath);
+          return await run(db, indexPath, verifyIndex);
         } finally {
           db.close();
         }
       } catch (error) {
         if (attempt || !database || !recoverable(error) || signal?.aborted) throw error;
         const current = inspectIndex(indexPath);
-        if (current.directory?.dev === directory.dev && current.directory.ino === directory.ino
-          && current.database?.dev === database.dev && current.database.ino === database.ino) {
-          for (const { path } of current.files.toReversed()) unlinkSync(path);
-        }
+        if (!sameIdentity(directory, current.directory) || !sameIdentity(database, current.database))
+          throw new ProjectDocsError('Project documentation index location changed');
+        for (const { path } of current.files.toReversed()) unlinkSync(path);
       }
     }
   } catch (error) {
     if (error instanceof ProjectDocsError || signal?.aborted) throw error;
     throw new ProjectDocsError('Project documentation index is unavailable');
+  }
+}
+
+function* splitLongLine(text, location) {
+  let start = 0;
+  while (start < text.length) {
+    let low = start, high = Math.min(start + chunkBytes, text.length);
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      const end = characterBoundary(text, middle);
+      if (Buffer.byteLength(text.slice(start, end)) <= chunkBytes) low = middle;
+      else high = middle - 1;
+    }
+    const end = characterBoundary(text, low);
+    yield { location: { ...location, startCharOffset: start }, content: text.slice(start, end) };
+    if (end === text.length) break;
+    start = end;
+    for (let count = 0; count < chunkOverlap; count++) start = characterBoundary(text, start - 1);
   }
 }
 
@@ -159,22 +198,24 @@ function* lineGroups(lines, positionKey, location = {}) {
   });
   for (const { position, text } of lines) {
     if (!text.length) continue;
-    const length = Buffer.byteLength(text) + 1;
-    // Keep embedded newlines inside their original PDF line, and keep row gaps outside chunks.
-    const single = text.includes('\n');
-    if (parts.length && (parts.length >= chunkLines || bytes + length > chunkBytes || position !== last + 1 || single)) {
+    const length = Buffer.byteLength(text);
+    // Keep embedded newlines inside their original citation, and keep row gaps outside chunks.
+    const single = length > chunkBytes || text.includes('\n');
+    if (parts.length && (parts.length >= chunkLines || bytes + 1 + length > chunkBytes || position !== last + 1 || single)) {
       yield chunk();
       parts = [];
       bytes = 0;
     }
     if (single) {
-      yield { location: { ...location, ['start' + positionKey]: position, ['end' + positionKey]: position }, content: text };
+      const citation = { ...location, ['start' + positionKey]: position, ['end' + positionKey]: position };
+      if (length > chunkBytes) yield* splitLongLine(text, citation);
+      else yield { location: citation, content: text };
       continue;
     }
     if (!parts.length) first = position;
     last = position;
+    bytes += length + Number(parts.length > 0);
     parts.push(text);
-    bytes += length;
   }
   if (parts.length) yield chunk();
 }
@@ -204,57 +245,113 @@ const emptyStats = () => ({
   indexedFiles: 0, unchangedFiles: 0, updatedFiles: 0, prunedFiles: 0,
   scannedFiles: 0, skippedFiles: 0, partial: false,
 });
-const normalizedExtensions = extensions => new Set(extensions?.map(value => '.' + value.replace(/^\./, '').toLowerCase()));
+const normalizedExtensions = extensions => extensions && [...new Set(extensions.map(value => '.' + value.replace(/^\./, '').toLowerCase()))];
+const extensionCondition = extensions => extensions.length ? `extension IN (${parameters(extensions)})` : '0';
 const availableRoots = roots => [...new Set(roots.flatMap(root => root.canonical ? [foldPath(root.canonical)] : []))];
 const countIndexedFiles = db => db.prepare("SELECT count(*) AS count FROM indexed_files WHERE status <> 'skipped'").get().count;
 
-function sameRevision(previous, current) {
-  if (!previous || !current) return previous === current;
-  return previous.id === current.id && previous.updated_utc === current.updated_utc
-    && previous.mtime_ns === current.mtime_ns && previous.sha256 === current.sha256;
+function fileMetadata(stat) {
+  return [Number(stat.size), String(stat.mtimeNs), String(stat.ctimeNs), String(stat.dev), String(stat.ino)];
 }
 
-async function synchronize(db, indexPath, store, options) {
+function sameMetadata(file, [size, mtime, ctime, dev, ino]) {
+  return file && file.size_bytes === size && file.mtime_ns === mtime && file.ctime_ns === ctime
+    && file.dev === dev && file.ino === ino;
+}
+
+function sameRevision(previous, current) {
+  if (!previous || !current) return previous === current;
+  return previous.id === current.id && previous.revision === current.revision;
+}
+
+function pruningCoverage(walk) {
+  const roots = new Map();
+  // The closest prefix decides coverage. A completed directory remains covered even if
+  // its parent stopped early, and a depth-limited descendant still protects its own rows.
+  for (const [prefixes, complete] of [[walk.completedPrefixes, true], [walk.truncatedPrefixes, false]]) {
+    for (const { root, segments } of prefixes) {
+      const key = foldPath(root);
+      if (!roots.has(key)) roots.set(key, new Map());
+      roots.get(key).set(foldPath(segments.join('/')), complete);
+    }
+  }
+  return (root, path) => {
+    const coverage = roots.get(root);
+    if (!coverage) return 1;
+    path = foldPath(path);
+    let slash;
+    while ((slash = path.lastIndexOf('/')) !== -1) {
+      path = path.slice(0, slash);
+      if (coverage.has(path)) return Number(coverage.get(path));
+    }
+    return Number(coverage.get('') ?? true);
+  };
+}
+
+async function synchronize(db, indexPath, verifyIndex, store, options) {
   if (!store.configured) {
-    db?.exec('DELETE FROM indexed_files');
+    if (db) {
+      verifyIndex();
+      db.exec('DELETE FROM indexed_files');
+    }
     return emptyStats();
   }
   const { folderIndex, subpath = [], signal } = options;
   const roots = availableRoots(store.selectedRoots());
   const stats = emptyStats();
-  stats.prunedFiles = Number(roots.length
-    ? db.prepare(`DELETE FROM indexed_files WHERE folder_root NOT IN (${parameters(roots)})`).run(...roots).changes
-    : db.prepare('DELETE FROM indexed_files').run().changes);
   const selected = availableRoots(store.selectedRoots(folderIndex));
-  if (!selected.length) return { ...stats, indexedFiles: countIndexedFiles(db) };
   const extensions = normalizedExtensions(options.extensions);
-  const inExtensions = extension => !extensions.size || extensions.has(extension);
+  const allowedExtensions = extensions && new Set(extensions);
   const prefix = foldPath(subpath.join('/'));
-  const scope = [`folder_root IN (${parameters(selected)})`];
+  const scope = [selected.length ? `folder_root IN (${parameters(selected)})` : '0'];
+  const scopeParameters = [...selected];
   if (prefix) {
     db.function('fold_project_path', { deterministic: true, directOnly: true }, foldPath);
     scope.push('substr(fold_project_path(rel_path), 1, length(?) + 1) = ? || \'/\'');
+    scopeParameters.push(prefix, prefix);
+  }
+  if (extensions) {
+    scope.push(extensionCondition(extensions));
+    scopeParameters.push(...extensions);
   }
   db.exec(`CREATE TEMP TABLE seen_files (
-    folder_root TEXT NOT NULL, rel_path TEXT NOT NULL, sha256 TEXT, PRIMARY KEY (folder_root, rel_path)
+    folder_root TEXT NOT NULL, rel_path TEXT NOT NULL, sha256 TEXT, file_id INTEGER, PRIMARY KEY (folder_root, rel_path)
   ) WITHOUT ROWID;
-  CREATE TEMP TABLE prune_candidates (id INTEGER PRIMARY KEY, updated_utc TEXT NOT NULL)`);
-  db.prepare(`INSERT INTO prune_candidates SELECT id, updated_utc FROM indexed_files WHERE ${scope.join(' AND ')}`)
-    .run(...selected, ...(prefix ? [prefix, prefix] : []));
+  CREATE TEMP TABLE prune_candidates (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL)`);
+  db.prepare(`INSERT INTO prune_candidates SELECT id, revision FROM indexed_files WHERE ${scope.join(' AND ')}`)
+    .run(...scopeParameters);
 
-  const seen = db.prepare('INSERT OR REPLACE INTO seen_files VALUES (?, ?, ?)');
+  const seen = db.prepare('INSERT OR REPLACE INTO seen_files VALUES (?, ?, ?, ?)');
   const findFile = db.prepare('SELECT * FROM indexed_files WHERE folder_root = ? AND rel_path = ?');
-  const touchFile = db.prepare(`UPDATE indexed_files SET mtime_ns = ?, updated_utc = ?
-    WHERE id = ? AND mtime_ns = ? AND sha256 = ? AND updated_utc = ?`);
+  const touchFile = db.prepare(`UPDATE indexed_files SET size_bytes = ?, mtime_ns = ?, ctime_ns = ?,
+    dev = ?, ino = ?, revision = revision + 1, updated_utc = ? WHERE id = ?`);
   const deleteChunks = db.prepare('DELETE FROM indexed_chunks WHERE file_id = ?');
   const insertChunk = db.prepare('INSERT INTO indexed_chunks(file_id, chunk_index, location_json, content) VALUES (?, ?, ?, ?)');
   const saveFile = db.prepare(`
-    INSERT INTO indexed_files(folder_root, rel_path, extension, kind, size_bytes, mtime_ns, sha256, status, warning, updated_utc)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO indexed_files(folder_root, rel_path, extension, kind, size_bytes, mtime_ns, ctime_ns, dev, ino,
+      sha256, status, warning, updated_utc)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(folder_root, rel_path) DO UPDATE SET size_bytes = excluded.size_bytes,
-      mtime_ns = excluded.mtime_ns, sha256 = excluded.sha256, status = excluded.status,
-      warning = excluded.warning, updated_utc = excluded.updated_utc
+      mtime_ns = excluded.mtime_ns, ctime_ns = excluded.ctime_ns, dev = excluded.dev, ino = excluded.ino,
+      sha256 = excluded.sha256, status = excluded.status,
+      warning = excluded.warning, revision = revision + 1, updated_utc = excluded.updated_utc
     RETURNING id`);
+  const fileCount = db.prepare('SELECT count(*) AS count FROM indexed_files');
+  const evictInactive = db.prepare(`DELETE FROM indexed_files WHERE id IN (
+    SELECT f.id FROM indexed_files f WHERE NOT EXISTS (
+      SELECT 1 FROM seen_files s WHERE s.folder_root = f.folder_root AND s.rel_path = f.rel_path
+    ) ORDER BY f.updated_utc, f.id LIMIT ?)`);
+  const evictOldest = db.prepare(`DELETE FROM indexed_files WHERE id IN (
+    SELECT id FROM indexed_files ORDER BY updated_utc, id LIMIT ?)`);
+  const enforceFileLimit = (reserve = 0) => {
+    let excess = fileCount.get().count + reserve - indexedFileLimit;
+    if (excess <= 0) return;
+    const inactive = Number(evictInactive.run(excess).changes);
+    excess -= inactive;
+    stats.prunedFiles += inactive + (excess ? Number(evictOldest.run(excess).changes) : 0);
+  };
+  const refreshAccess = db.prepare(`UPDATE indexed_files AS f SET updated_utc = max(f.updated_utc, ?)
+    WHERE f.id IN (SELECT file_id FROM seen_files WHERE file_id IS NOT NULL)`);
   const work = createExtractionBudget(workLimit);
   const cachePaths = new Set(sidecars.map(suffix => foldPath(indexPath + suffix)));
   let deferred = false, writeConflict = false, cacheFiles = 0;
@@ -264,18 +361,18 @@ async function synchronize(db, indexPath, store, options) {
     const path = segments.join('/');
     const rootKey = foldPath(root.canonical);
     const { extension, kind, limit } = projectDocumentFormat(segments.at(-1));
-    const inScope = inExtensions(extension);
-    const mark = (status, sha256 = null) => {
-      seen.run(rootKey, path, status === 'skipped' ? null : sha256);
-      if (inScope && status === 'skipped') stats.skippedFiles++;
-      if (inScope && status === 'partial') stats.partial = true;
+    if (allowedExtensions && !allowedExtensions.has(extension)) return true;
+    const mark = (status, sha256 = null, id = null) => {
+      seen.run(rootKey, path, status === 'skipped' ? null : sha256, id);
+      if (status === 'skipped') stats.skippedFiles++;
+      if (status === 'partial') stats.partial = true;
       return true;
     };
     if (!kind) return mark('skipped');
     const previous = findFile.get(rootKey, path);
-    if (previous?.size_bytes === Number(stat.size) && previous.mtime_ns === String(stat.mtimeNs)) {
+    if (sameMetadata(previous, fileMetadata(stat))) {
       stats.unchangedFiles++;
-      return mark(previous.status, previous.sha256);
+      return mark(previous.status, previous.sha256, previous.id);
     }
 
     let document, sha256 = null, status = 'skipped', warning = 'file_size_limit';
@@ -295,14 +392,18 @@ async function synchronize(db, indexPath, store, options) {
       sha256 = createHash('sha256').update(bytes).digest('hex');
       if (previous?.sha256 === sha256) {
         work.charge(bytes.length);
-        const result = touchFile.run(String(stat.mtimeNs), new Date().toISOString(), previous.id,
-          previous.mtime_ns, sha256, previous.updated_utc);
-        if (!result.changes) {
+        verifyIndex();
+        const touched = transaction(db, () => {
+          if (!sameRevision(previous, findFile.get(rootKey, path))) return false;
+          touchFile.run(...fileMetadata(stat), new Date().toISOString(), previous.id);
+          return true;
+        });
+        if (!touched) {
           writeConflict = true;
           return mark('skipped');
         }
         stats.unchangedFiles++;
-        return mark(previous.status, sha256);
+        return mark(previous.status, sha256, previous.id);
       }
       try {
         document = extractProjectDocument(kind, bytes, work);
@@ -321,9 +422,11 @@ async function synchronize(db, indexPath, store, options) {
         warning = 'document_decode_failed';
       }
     }
-    const saved = transaction(db, () => {
-      if (!sameRevision(previous, findFile.get(rootKey, path))) return false;
-      const { id } = saveFile.get(rootKey, path, extension, kind, Number(stat.size), String(stat.mtimeNs), sha256,
+    verifyIndex();
+    const id = transaction(db, () => {
+      if (!sameRevision(previous, findFile.get(rootKey, path))) return undefined;
+      if (!previous) enforceFileLimit(1);
+      const { id } = saveFile.get(rootKey, path, extension, kind, ...fileMetadata(stat), sha256,
         status, warning, new Date().toISOString());
       deleteChunks.run(id);
       if (status !== 'skipped') {
@@ -333,21 +436,36 @@ async function synchronize(db, indexPath, store, options) {
           insertChunk.run(id, index++, JSON.stringify(chunk.location), chunk.content);
         }
       }
-      return true;
+      return id;
     });
-    if (!saved) {
+    if (id === undefined) {
       writeConflict = true;
       return mark('skipped');
     }
     stats.updatedFiles++;
-    return mark(status, sha256);
+    return mark(status, sha256, id);
   });
 
-  if (!walk.truncated && !deferred && !writeConflict) {
-    stats.prunedFiles += Number(db.prepare(`DELETE FROM indexed_files AS f
-      WHERE EXISTS (SELECT 1 FROM prune_candidates p WHERE p.id = f.id AND p.updated_utc = f.updated_utc)
-        AND NOT EXISTS (SELECT 1 FROM seen_files s WHERE s.folder_root = f.folder_root AND s.rel_path = f.rel_path)`).run().changes);
-  }
+  signal?.throwIfAborted();
+  verifyIndex();
+  transaction(db, () => {
+    stats.prunedFiles += Number(roots.length
+      ? db.prepare(`DELETE FROM indexed_files WHERE folder_root NOT IN (${parameters(roots)})`).run(...roots).changes
+      : db.prepare('DELETE FROM indexed_files').run().changes);
+    if (!deferred && !writeConflict) {
+      let coverage = '';
+      if (walk.truncated) {
+        db.function('project_path_covered', { directOnly: true }, pruningCoverage(walk));
+        coverage = ' AND project_path_covered(f.folder_root, f.rel_path)';
+      }
+      stats.prunedFiles += Number(db.prepare(`DELETE FROM indexed_files WHERE id IN (
+        SELECT f.id FROM prune_candidates p JOIN indexed_files f ON f.id = p.id AND f.revision = p.revision
+        WHERE NOT EXISTS (SELECT 1 FROM seen_files s WHERE s.folder_root = f.folder_root AND s.rel_path = f.rel_path)${coverage}
+      )`).run().changes);
+    }
+    refreshAccess.run(new Date().toISOString());
+    enforceFileLimit();
+  });
   stats.indexedFiles = countIndexedFiles(db);
   stats.scannedFiles = walk.scannedFiles - cacheFiles;
   stats.skippedFiles += walk.skippedFiles;
@@ -356,7 +474,7 @@ async function synchronize(db, indexPath, store, options) {
 }
 
 export async function syncProjectDocsIndex(store, options) {
-  return await withIndex(store, options, (db, indexPath) => synchronize(db, indexPath, store, options));
+  return await withIndex(store, options, (db, indexPath, verifyIndex) => synchronize(db, indexPath, verifyIndex, store, options));
 }
 
 function queryTokens(query) {
@@ -404,14 +522,15 @@ function findMatches(db, roots, options) {
   const { query, maxMatches = 30, caseSensitive = false, signal } = options;
   const term = caseSensitive ? query : query.toLowerCase();
   const tokens = queryTokens(query);
-  const extensions = [...normalizedExtensions(options.extensions)];
+  const extensions = normalizedExtensions(options.extensions);
   const scope = `JOIN indexed_files f ON f.id = c.file_id
     JOIN seen_files s ON s.folder_root = f.folder_root AND s.rel_path = f.rel_path AND s.sha256 = f.sha256`;
-  const filter = extensions.length ? ` AND f.extension IN (${parameters(extensions)})` : '';
-  const chunkById = db.prepare(`SELECT c.content, c.location_json, f.folder_root, f.rel_path, f.kind
+  const filter = extensions ? ` AND ${extensionCondition(extensions)}` : '';
+  const chunkById = db.prepare(`SELECT c.file_id, c.content, c.location_json, f.folder_root, f.rel_path, f.kind
     FROM indexed_chunks c JOIN indexed_files f ON f.id = c.file_id WHERE c.id = ?`);
   const matches = [];
   const checked = new Set();
+  const reported = new Set();
   let truncated = false, partial = false;
   let queryMode = tokens ? 'fts5' : 'scan';
 
@@ -426,32 +545,41 @@ function findMatches(db, roots, options) {
       if (bytes > candidateBytes) { partial = true; break; }
       checked.add(id);
       for (const location of matchingLocations(chunk, term, caseSensitive)) {
+        const key = chunk.file_id + ':' + JSON.stringify(location.location);
+        if (reported.has(key)) continue;
+        reported.add(key);
         for (const folderIndex of roots.get(chunk.folder_root)) {
           if (matches.length === maxMatches) { truncated = true; return; }
           matches.push({ folderIndex, path: chunk.rel_path, kind: chunk.kind, ...location });
         }
       }
     }
+    return scanned;
   }
 
   if (tokens) {
-    const ranked = db.prepare(`SELECT c.id FROM chunks_fts JOIN indexed_chunks c ON c.id = chunks_fts.rowid
-      ${scope} WHERE chunks_fts MATCH ?${filter} ORDER BY bm25(chunks_fts), c.id LIMIT ${candidateLimit + 1}`);
-    collect(ranked.iterate(tokens, ...extensions));
+    const ranked = db.prepare(`WITH candidates AS MATERIALIZED (
+      SELECT c.id, bm25(chunks_fts) AS rank FROM chunks_fts JOIN indexed_chunks c ON c.id = chunks_fts.rowid
+      ${scope} WHERE chunks_fts MATCH ?${filter} LIMIT ${ftsCandidateLimit}
+    ) SELECT id FROM candidates ORDER BY rank, id`);
+    if (collect(ranked.iterate(tokens, ...(extensions ?? []))) === ftsCandidateLimit) {
+      if (matches.length < maxMatches) partial = true;
+      else truncated = true;
+    }
   }
-  if (!truncated) {
+  if (!tokens || matches.length === 0) {
     if (tokens) queryMode = 'fts5+scan';
     const scan = db.prepare(`SELECT c.id FROM indexed_chunks c ${scope}
       WHERE 1${filter} ORDER BY c.id LIMIT ${candidateLimit + 1}`);
-    collect(scan.iterate(...extensions));
+    collect(scan.iterate(...(extensions ?? [])));
   }
   return { matches, truncated, partial, queryMode };
 }
 
 export async function searchProjectDocsIndex(store, options) {
-  return await withIndex(store, options, async (db, indexPath) => {
+  return await withIndex(store, options, async (db, indexPath, verifyIndex) => {
     const { indexedFiles, unchangedFiles, updatedFiles, prunedFiles, scannedFiles, skippedFiles, partial } =
-      await synchronize(db, indexPath, store, options);
+      await synchronize(db, indexPath, verifyIndex, store, options);
     const roots = new Map();
     if (store.configured) {
       for (const root of store.selectedRoots(options.folderIndex)) {
@@ -461,6 +589,7 @@ export async function searchProjectDocsIndex(store, options) {
         roots.get(key).push(root.folder.index);
       }
     }
+    if (roots.size) verifyIndex();
     const result = roots.size
       ? transaction(db, () => findMatches(db, roots, options), 'DEFERRED')
       : { matches: [], truncated: false, partial: false, queryMode: queryTokens(options.query) ? 'fts5' : 'scan' };
