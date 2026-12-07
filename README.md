@@ -8,7 +8,7 @@ Explain Structured Text, explore PLC project code and find relevant Beckhoff
 documentation in a docked chat window. TwinCAT Assistant connects the active
 project and POU to a conversation that you can return to later.
 
-**0.2.0 Beta 17 · Analysis, Editor and Debug**
+**0.2.0 · Analysis, Editor and Debug**
 
 [Get started](#getting-started) · [Documentation](docs/README.md) · [Releases](https://github.com/Auda29/twincat-assistant/releases)
 
@@ -36,7 +36,10 @@ Host and chat support German and English with a shared, saved language choice.
 The chat includes model selection, streamed responses, tool activity, code
 blocks and attachments. Model requests go to the provider you configure.
 
-## New in Beta 17
+## TwinCAT Assistant 0.2.0
+
+The first non-beta release targets TwinCAT 3.1.4024.78 / TcXaeShell 15 x86.
+Operator acceptance on that host was completed with Beta 17.
 
 Editor stages up to 20 related Structured Text edits and object creations for
 one native review. Engineering MCP 0.8.0 supports edits to both sections of
@@ -50,9 +53,13 @@ bind the chat to the active project. Click the object pill to preview its source
 Knowledge MCP prewarms and caches its tool catalog per active revision and
 allows more time for first-use calls against a cold InfoSys index.
 
-[Beta 17 release notes and verification](docs/releases/native-v0.2.0-beta.17.md) ·
-[Checksums](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/SHA256.txt) ·
-[Build provenance](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/BUILD_PROVENANCE.json)
+Verified source and build receipts survive brief document/save events in the
+same project chat. Automatic Debug activation records the target in Diagnostics.
+
+[GitHub Release `native-v0.2.0`](https://github.com/Auda29/twincat-assistant/releases/tag/native-v0.2.0) ·
+[0.2.0 release notes and verification](docs/releases/native-v0.2.0.md) ·
+[Checksums](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/SHA256.txt) ·
+[Build provenance](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/BUILD_PROVENANCE.json)
 
 ## New in Beta 14
 
@@ -97,8 +104,8 @@ workflow acceptance remains open.
 
 ## Getting started
 
-Download the [Beta 17 Windows MSI](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/TwinCAT-Assistant-0.2.0-beta.17-x64.msi)
-or the companion [Setup EXE](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/TwinCAT-Assistant-0.2.0-beta.17-x64-setup.exe)
+Download the [0.2.0 Windows MSI](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/TwinCAT-Assistant-0.2.0-x64.msi)
+or the companion [Setup EXE](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/TwinCAT-Assistant-0.2.0-x64-setup.exe)
 for TwinCAT 3.1.4024.78 / TcXaeShell 15 x86 on Windows x64. You also need
 .NET 8 runtime, WebView2 and access to a supported model provider. Documentation
 search uses the Knowledge MCP with a prepared corpus from locally installed
@@ -106,7 +113,7 @@ Beckhoff InfoSys help.
 
 1. Close TcXaeShell, verify the installer checksum and run the MSI or Setup EXE.
    For an EXE installation, confirm UAC with your normal Windows account.
-   See the [Beta 17 installation instructions](docs/releases/native-v0.2.0-beta.17.md#installation-and-pinned-inputs)
+   See the [0.2.0 installation instructions](docs/releases/native-v0.2.0.md#installation-and-pinned-inputs)
    and the [migration notes for old unpackaged prototypes](docs/PROTOTYPE_PROFILE_MIGRATION_20261109.md).
 2. Open the TwinCAT Assistant tool window from **TwinCAT → TwinCAT Assistant** or
    **View → Other Windows → TwinCAT Assistant**, connect your model provider and select a model.
@@ -135,7 +142,7 @@ with `INSTALLROOT` and `HOSTID`, plus removal through Windows **Apps & Features*
 See [MSI installation](docs/INSTALLATION.md#windows-installer-msi) and the
 [installer build contract](docs/INSTALLER_CONTRACT.md#windows-installer-package).
 
-## Beta scope
+## Release scope
 
 Analysis reads documentation, saved project code, PLC tasks, hardware topology and I/O links. A project chat can also use read-only live IDE source, Error List and Output snapshots. Editor discovers Structured Text
 across the bound PLC project. Review single edits and creations individually,
@@ -147,8 +154,8 @@ Debug reads and watches scalar symbols from the already logged-in PLC. Editor
 and Debug can each request a separately approved selective PLC build.
 
 PLC activation, download, Online Change and runtime control are outside the
-profile permissions. Installed-host workflow acceptance and extraction
-quality and performance on a real documentation corpus are still open.
+profile permissions. Further validation of Knowledge extraction quality and
+parallel cold queries on real documentation corpora remains on the roadmap.
 
 Engineering tools read saved project files. An attached POU is a separate
 snapshot and does not guarantee complete access to unsaved editor changes or
@@ -174,6 +181,7 @@ indexes and user project files are not bundled with the application.
 
 ## Documentation
 
+- [0.2.0 — Release notes and verification](docs/releases/native-v0.2.0.md)
 - [0.2.0 Beta 17 — Staged Editor change-sets, active-object focus and Knowledge startup](docs/releases/native-v0.2.0-beta.17.md)
 - [0.2.0 Beta 16 — Windows MSI, TwinCAT menu and Knowledge migration](docs/releases/native-v0.2.0-beta.16.md)
 - [0.2.0 Beta 15 — Managed uninstall, Knowledge 0.1.3 and installer hardening](docs/releases/native-v0.2.0-beta.15.md)

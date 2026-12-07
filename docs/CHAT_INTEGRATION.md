@@ -1,11 +1,11 @@
 # Native project chat integration
 
-Beta 17 offers Analysis, Editor and Debug in the project chat composer.
+TwinCAT Assistant 0.2.0 offers Analysis, Editor and Debug in the project chat composer.
 Analysis remains read-only. Editor supports native-approved ST edits, rollback,
 object creation, staged change-sets and selective builds. Debug reads and watches
 live scalar symbols, waits for conditions and supports separately approved builds.
 See [profiles and approvals](EDITOR_PROFILE.md) and
-[Beta 17 release scope](releases/native-v0.2.0-beta.17.md).
+[0.2.0 release scope](releases/native-v0.2.0.md).
 
 Bound project chats include metadata for the active object and its reported
 change status. Click the object pill to preview the source. Use **More actions**

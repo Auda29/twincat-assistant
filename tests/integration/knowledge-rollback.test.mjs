@@ -24,6 +24,9 @@ const releases = [
   '60b3f037ed98c4631234de5f3a23e632c186aea0',
   '41a5a79e80f33baadb6afd383f43fd087c795834',
   '2ac20981aaa9d16d2bf7b184dcc063c2b026e46b',
+  '23a35f1edfc7282c1fdbb1dd26c568bf67560bb5',
+];
+const policyCheckpoints = [
   '5704ba83c5966f327cf9b16797030c46dfe238e5',
   '714eff6144d05cd77d0111429da667873144833c',
 ];
@@ -79,8 +82,8 @@ async function packaged(application, version, entries, revision) {
   await createManifest(application, { version, architecture: process.arch });
 }
 
-test('Beta 6–16, Slice 1 and Slice 2 round-trip through the current policy', {
-  skip: process.platform !== 'win32', timeout: 360000,
+test('Beta 6–17, Slice 1 and Slice 2 round-trip through the current policy', {
+  skip: process.platform !== 'win32', timeout: 480000,
 }, async t => {
   const parent = await mkdtemp(join(tmpdir(),'tc-knowledge-rollback-'));
   try {
@@ -88,9 +91,9 @@ test('Beta 6–16, Slice 1 and Slice 2 round-trip through the current policy', {
     await cp(resolve('node_modules'), join(parent,'node_modules'), {
       recursive: true, filter: path => !path.split(/[\\/]/).includes('.bin'),
     });
-    for (const [index, revision] of releases.entries()) {
-      const beforeFocus = index === 11;
-      const beforeBatch = index === 12;
+    for (const [index, revision] of [...releases, ...policyCheckpoints].entries()) {
+      const beforeFocus = index === releases.length;
+      const beforeBatch = index === releases.length + 1;
       const beta = beforeFocus || beforeBatch ? 16 : index + 6;
       await t.test(beforeBatch ? 'Slice 2 before staged change-sets' : beforeFocus ? 'Policy before active-object focus' : 'Beta ' + beta, async () => {
         const installation = join(parent,'beta' + beta);
@@ -128,7 +131,7 @@ test('Beta 6–16, Slice 1 and Slice 2 round-trip through the current policy', {
           }));
           const releasedPrompts = await promptTexts();
           const policyTexts = () => Promise.all(policyPaths.map(path => readFile(path, 'utf8').then(JSON.parse)));
-          const releasedPolicies = beforeBatch ? await policyTexts() : null;
+          const releasedPolicies = beforeBatch || beta === 17 ? await policyTexts() : null;
 
           const assertTimeouts = async (catalog, execution) => {
             for (const dir of [join(state, 'config'), before.workspace]) {
@@ -136,7 +139,7 @@ test('Beta 6–16, Slice 1 and Slice 2 round-trip through the current policy', {
               assert.deepEqual(mcp.servers.knowledge.timeout, { startup: 600000, catalog, execution });
             }
           };
-          const priorTimeouts = beforeFocus || beforeBatch ? [60000, 90000] : [15000, 30000];
+          const priorTimeouts = beforeFocus || beforeBatch || beta === 17 ? [60000, 90000] : [15000, 30000];
           await assertTimeouts(...priorTimeouts);
           await select(candidateVersion, oldVersion);
           assert.equal((await run(current, prepare, solution, project, owningProject)).workspace, before.workspace);
@@ -164,7 +167,7 @@ test('Beta 6–16, Slice 1 and Slice 2 round-trip through the current policy', {
           await select(oldVersion, candidateVersion);
           await assertTimeouts(...priorTimeouts);
           assert.deepEqual(await promptTexts(), releasedPrompts);
-          if (beforeBatch) assert.deepEqual(await policyTexts(), releasedPolicies);
+          if (releasedPolicies) assert.deepEqual(await policyTexts(), releasedPolicies);
           assert.deepEqual(await run(old, inspect), {
             configurationCurrent: true, executable: join(old,oldEntry),
           });

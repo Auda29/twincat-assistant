@@ -9,15 +9,20 @@ then [Roadmap](ROADMAP.md) for remaining work and exit gates. [MVP](MVP.md)
 defines the full product requirements. Dated prototype and planning documents
 retain their historical scope; they do not override the current profile guide.
 
+## 0.2.0
+
+[0.2.0](releases/native-v0.2.0.md) is the first non-beta release for TwinCAT
+3.1.4024.78 / TcXaeShell 15 x86. Operator live acceptance was completed with
+Beta 17. Download the [Windows MSI](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/TwinCAT-Assistant-0.2.0-x64.msi),
+[Setup EXE](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/TwinCAT-Assistant-0.2.0-x64-setup.exe),
+[checksums](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/SHA256.txt)
+and [build provenance](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/BUILD_PROVENANCE.json).
+
 ## Beta 17
 
-[0.2.0 Beta 17](releases/native-v0.2.0-beta.17.md) adds staged Editor
+[0.2.0 Beta 17](releases/native-v0.2.0-beta.17.md) introduced staged Editor
 change-sets with Engineering MCP 0.8.0, active-object focus metadata and
-Knowledge cold-start improvements. Download the [Windows MSI](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/TwinCAT-Assistant-0.2.0-beta.17-x64.msi),
-[Setup EXE](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/TwinCAT-Assistant-0.2.0-beta.17-x64-setup.exe),
-[checksums](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/SHA256.txt)
-and [build provenance](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/BUILD_PROVENANCE.json).
-Installed-host acceptance remains open.
+Knowledge cold-start improvements.
 
 ## Beta 16
 
@@ -57,7 +62,7 @@ acceptance and real-corpus quality/performance checks remain open.
 
 ## Start here
 
-- [Install Beta 17 and review verification](releases/native-v0.2.0-beta.17.md)
+- [Install 0.2.0 and review verification](releases/native-v0.2.0.md)
 - [Profiles and native approvals](EDITOR_PROFILE.md)
 - [Project chats and attachments](CHAT_INTEGRATION.md)
 - [Set up Beckhoff documentation search](KNOWLEDGE_SETUP.md)
@@ -65,7 +70,7 @@ acceptance and real-corpus quality/performance checks remain open.
 - [Windows release code signing](CODE_SIGNING.md)
 - [Current status](STATUS.md) and [remaining work](ROADMAP.md)
 
-The Beta 17 MCP inputs are Engineering 0.8.0 and Knowledge 0.1.3. The
+The 0.2.0 MCP inputs are Engineering 0.8.0 and Knowledge 0.1.3. The
 [MCP-first integration record](MCP_P1_INTEGRATION_20261112.md) retains earlier
 private-development evidence.
 

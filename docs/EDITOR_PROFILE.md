@@ -1,7 +1,7 @@
 # Profiles and native engineering
 
 Choose the profile in the chat composer. Analysis is the default.
-These profiles apply to TwinCAT Assistant 0.2.0 Beta 17 with Engineering MCP 0.8.0.
+These profiles apply to TwinCAT Assistant 0.2.0 with Engineering MCP 0.8.0.
 Open the tool window from **TwinCAT → TwinCAT Assistant** or **View → Other Windows → TwinCAT Assistant**.
 To use Editor or Debug, open a chat for the active PLC project in this
 Assistant window. With the PLC project selected in TwinCAT, click **+**
@@ -103,7 +103,8 @@ By default, **Connect Debug automatically** is enabled in the Assistant's
 `...` menu (persisted in `preferences.json` as `autoDebug: true`). When
 enabled and the PLC project provides a valid configured AMS Net ID and ADS port
 (`851–899`), selecting **Debug** connects directly in read-only mode for all
-symbols (`symbolScope: "all"`) without a modal dialog.
+symbols (`symbolScope: "all"`). Diagnostics records the configured AMS Net ID
+and ADS port. Warnings and errors still appear in the chat banner.
 
 If you turn **Connect Debug automatically** off (or if the project does not
 report a configured ADS port), selecting **Debug** falls back to the manual
@@ -155,12 +156,12 @@ registration before the runtime registers the next profile. A broken control cha
 whose job reaps the broker. Pending bind generations, fresh chat epochs and
 single-flight toggling prevent late activation after a context switch.
 
-## Acceptance still required
+## Supported host and verification
 
 The supported host is exactly TcXaeShell x86 / TwinCAT 3.1.4024.78.
-The [Beta 17 release notes](releases/native-v0.2.0-beta.17.md) record the
-verification with synthetic saved projects and standalone Windows fixtures.
-End-to-end acceptance in the installed host remains open.
+Operator live acceptance on that host was completed with Beta 17. The
+[0.2.0 release notes](releases/native-v0.2.0.md) record the subsequent fixes
+and local verification.
 
 The attached native ST buffer and Automation Interface boundaries are documented in
 [NORMAL_ST_TRANSACTIONS.md](NORMAL_ST_TRANSACTIONS.md). The three-project

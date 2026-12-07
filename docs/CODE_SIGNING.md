@@ -199,7 +199,7 @@ trusted under `SYSTEM`.
 
 ### Signing status and team roles
 
-- **Current status:** Beta 17 installers remain unsigned pending Authenticode
+- **Current status:** 0.2.0 installers remain unsigned pending Authenticode
   signing provider onboarding. SignPath Foundation prequalification is in
   progress. Signed releases require end-to-end verification with the approved
   provider.

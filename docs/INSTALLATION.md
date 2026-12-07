@@ -1,21 +1,21 @@
 # Local development and operator setup
 
-For packaged installation, download the [Beta 17 Windows MSI](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/TwinCAT-Assistant-0.2.0-beta.17-x64.msi)
-or the companion [Setup EXE](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/TwinCAT-Assistant-0.2.0-beta.17-x64-setup.exe).
-The release also provides [SHA-256 checksums](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/SHA256.txt)
-and [build provenance](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0-beta.17/BUILD_PROVENANCE.json).
-See the [Beta 17 release instructions](releases/native-v0.2.0-beta.17.md#installation-and-pinned-inputs).
+For packaged installation, download the [0.2.0 Windows MSI](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/TwinCAT-Assistant-0.2.0-x64.msi)
+or the companion [Setup EXE](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/TwinCAT-Assistant-0.2.0-x64-setup.exe).
+The release also provides [SHA-256 checksums](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/SHA256.txt)
+and [build provenance](https://github.com/Auda29/twincat-assistant/releases/download/native-v0.2.0/BUILD_PROVENANCE.json).
+See the [0.2.0 release instructions](releases/native-v0.2.0.md#installation-and-pinned-inputs).
 The development commands below apply to source checkouts.
 
 Run the development commands at the repository root. Windows operator commands
 require the built native helper for safe JSON reads and Job Object ownership.
 Build it before running `init`, `doctor`, tests or `start` on Windows.
-Beta 17's packaged installation target is TcXaeShell 15 x86 / TwinCAT
-3.1.4024.78 on Windows x64. The separate amd64 build is development groundwork;
-4026/Shell64 is not an enabled installer target. Full installed-host workflow
-acceptance remains open. See [Windows acceptance](WINDOWS_ACCEPTANCE.md).
+The 0.2.0 packaged installation target is TcXaeShell 15 x86 / TwinCAT
+3.1.4024.78 on Windows x64. Operator live acceptance on that host was
+completed with Beta 17. The separate amd64 build is development groundwork.
+TwinCAT 4026 / TcXaeShell64 and Visual Studio 2022 remain disabled.
 
-Both Beta 17 installers are unsigned pending Authenticode signing provider onboarding.
+Both 0.2.0 installers are unsigned pending Authenticode signing provider onboarding.
 After installation, open the tool window from **TwinCAT → TwinCAT Assistant** or
 **View → Other Windows → TwinCAT Assistant**.
 

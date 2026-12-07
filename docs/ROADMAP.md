@@ -1,28 +1,24 @@
 # Implementation Roadmap
 
-Release and source status reconciled on **2026-12-04**.
+Release and source status reconciled on **2026-12-07**.
 [Status](STATUS.md) records evidence. [MVP](MVP.md) describes the eventual product.
 This roadmap defines work order and exit gates.
 
 The [solution startup investigation](SOLUTION_STARTUP_INVESTIGATION.md) remains
-open. Host acceptance must include cold startup with restored PLC editors and the
-Assistant window. The observed toolbox wait has not been attributed to Assistant.
-
-## Immediate priority before new features
-
-Validate the published workflows in the installed IDE before starting new
-features. For [approval and diff dialog placement](ENGINEERING_DIALOG_PLACEMENT.md),
-move the owning IDE between monitors and check mixed scaling and a floating
-Assistant pane. Standalone placement tests passed across two displays in x86 and
-x64.
+open. It tracks cold startup with restored PLC editors and the Assistant window.
+The cause of the observed toolbox wait remains unknown.
 
 ## Current release and remaining work
 
-[Beta 17 (`native-v0.2.0-beta.17`)](releases/native-v0.2.0-beta.17.md) targets
-TwinCAT 3.1.4024.78 with TcXaeShell 15 x86. Engineering MCP 0.8.0 enables staged
-Editor change-sets, and Knowledge MCP 0.1.3 gets longer cold-start timeouts
-and catalog prewarm through the Assistant broker. Bound project chats include
-active-object focus metadata.
+[0.2.0 (`native-v0.2.0`)](releases/native-v0.2.0.md) targets TwinCAT
+3.1.4024.78 with TcXaeShell 15 x86. Operator live acceptance was completed
+with Beta 17. The release preserves verified mutation receipts across
+transient document/save suspension and logs automatic Debug targets in
+Diagnostics.
+
+[Beta 17](releases/native-v0.2.0-beta.17.md) introduced staged Editor
+change-sets with Engineering MCP 0.8.0, active-object focus metadata and
+longer cold-start timeouts and catalog prewarm for Knowledge MCP 0.1.3.
 
 [Beta 16](releases/native-v0.2.0-beta.16.md) introduced the per-machine MSI,
 the TwinCAT menu command and forward migration after quarantine of the legacy
@@ -37,29 +33,19 @@ monitor-aware dialogs.
 
 Remaining work and exit gates:
 
-- **Installed-host acceptance:** exercise Editor edits/creation/rollback, Debug
-  waits/watches, profile changes with queued follow-ups, builds and diagnostic
-  navigation in the installed application. Verify provider login, managed
-  update, rollback and uninstall with retained conversations and credentials,
-  cold startup, restored editors and multiple-IDE isolation on TwinCAT
-  3.1.4024.78.
 - **Authenticode signing:** complete provider onboarding and verify signed
   release artifacts end to end. SignPath Foundation prequalification remains
-  open. Both Beta 17 installers are unsigned pending provider onboarding.
+  open. Both 0.2.0 installers are unsigned pending provider onboarding.
 - **Knowledge acceptance:** verify typed extraction quality, citations and
   cold startup with parallel queries on a real operator corpus. Beta 16 hit
   the 30 s tool-call timeout before warm queries succeeded. Beta 17 extends
   that timeout to 90 s and prewarms the tool catalog.
-- **Multi-object Editor workflows:** verify the implemented staged change-set
-  in the installed IDE, then pursue opt-in chat-scoped autopilot.
-- **Active-object context:** verify the new header in the installed IDE. Cover
-  focus status, saved-source reads and snapshot action refresh while the
-  overflow menu is open.
+- **Editor Stage 2:** plan opt-in chat-scoped autopilot for 0.3.0 or later.
 - **TwinCAT 4026 / TcXaeShell64:** keep the installation target disabled until
   extension loading, editor/context behavior, chat, both MCPs and engineering
   operations pass on the exact real host. Full Visual Studio 2022 integration
   follows Shell64 under the previously agreed host priority.
-- **Inline completion:** remains unimplemented. Define its editor support,
+- **Inline completion:** planned for 0.3.0 or later. Define its editor support,
   context/disclosure contract, latency and explicit accept/discard behavior
   before implementation.
 
@@ -82,9 +68,9 @@ creations for one review when refactoring several objects or rewriting a POU.
    partial application and records per-edit journals. `twincat-assistant`
    independently checks the approval payload, presents one native review
    dialog and blocks further mutations after an unknown outcome until the
-   user inspects and acknowledges it. Installed-IDE acceptance remains open.
+   user inspects and acknowledges it.
    A post-apply build requires its own approval.
-2. **Stage 2 — Opt-in Chat-Scoped Autopilot (planned).**
+2. **Stage 2 — Opt-in Chat-Scoped Autopilot (0.3.0 or later).**
    This stage requires durable rollback for creations and `.plcproj` changes,
    explicit consent to save before building and bounded edit–build–fix loops.
    The consolidated review would let the user keep or roll back the run.
@@ -92,7 +78,7 @@ creations for one review when refactoring several objects or rewriting a POU.
 
 ### Active-object focus metadata and compact context bar
 
-Included in Beta 17. Live TwinCAT IDE acceptance is still open.
+Introduced in Beta 17 and included in 0.2.0.
 
 - Messages in the matching bound PLC project chat carry the focused object
   identity and the observed `saved`, `unsaved` or `unknown` state. The agent
@@ -105,8 +91,8 @@ Included in Beta 17. Live TwinCAT IDE acceptance is still open.
   New chat and More actions.
 
 The original priority list below remains the product scope. Items 5 (Editor)
-and 6 (localization) now ship in the x86 beta, with the acceptance limits above;
-item 7 (inline completion) remains future work. Earlier claims that source tools
+and 6 (localization) ship in the 0.2.0 x86 release.
+Item 7 (inline completion) remains future work. Earlier claims that source tools
 were disabled describe their dated releases. See [current status](STATUS.md)
 and [profiles](EDITOR_PROFILE.md) for the active scope.
 

@@ -1,6 +1,6 @@
 # Architecture and integration boundaries
 
-TwinCAT Assistant 0.2.0 Beta 17 embeds the source-built OpenChamber 2.1.1 interface in a native WPF/WebView2 host and uses OpenCode 2.0.23 for sessions, model access and MCP clients. The IDE host resolves the IDE, solution and exact PLC project. External processes provide Knowledge and Engineering services. See [Runtime integration](RUNTIME_INTEGRATION.md) and [installation](INSTALLATION.md) for build inputs and setup.
+TwinCAT Assistant 0.2.0 embeds the source-built OpenChamber 2.1.1 interface in a native WPF/WebView2 host and uses OpenCode 2.0.23 for sessions, model access and MCP clients. The IDE host resolves the IDE, solution and exact PLC project. External processes provide Knowledge and Engineering services. See [Runtime integration](RUNTIME_INTEGRATION.md) and [installation](INSTALLATION.md) for build inputs and setup.
 
 The same native tool-window command is available from **TwinCAT → TwinCAT Assistant**
 and **View → Other Windows → TwinCAT Assistant**.
@@ -50,11 +50,11 @@ reviewed compatibility adapter so citations and article content reach the model.
 Tool discovery alone is not evidence that content was received. See
 [native MCP integration](NATIVE_MCP.md) for protocol and broker details.
 
-## Eligibility and remaining acceptance
+## Supported host and verification
 
 The installation target is TwinCAT 3.1.4024.78 / TcXaeShell 15 x86 on Windows x64.
-TwinCAT 4026 and Shell64 are not enabled. An isolated Beta 12 run on a synthetic
-standard PLC project verified clean/unsaved project detection and a selective
-build with 0 errors and 0 warnings. Full installed-host workflows, diagnostic
-navigation, real-corpus typed extraction quality and performance remain open.
-See [Beta 17 release scope](releases/native-v0.2.0-beta.17.md) and [status](STATUS.md).
+Operator live acceptance on the supported host was completed with Beta 17.
+TwinCAT 4026 / TcXaeShell64 and Visual Studio 2022 remain disabled. An isolated
+Beta 12 run on a synthetic standard PLC project verified clean/unsaved project
+detection and a selective build with 0 errors and 0 warnings. See the
+[0.2.0 release notes](releases/native-v0.2.0.md) and [status](STATUS.md).

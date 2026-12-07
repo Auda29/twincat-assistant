@@ -1,5 +1,20 @@
 # Implementation status
 
+## 0.2.0
+
+Application `0.2.0` / native `0.2.0.24` is the first non-beta release for
+TwinCAT 3.1.4024.78 / TcXaeShell 15 x86. Operator live acceptance on the
+supported host was completed with Beta 17. Engineering MCP remains at 0.8.0
+and Knowledge MCP at 0.1.3.
+
+Verified staged change-set, source and build receipts survive transient
+document/save suspension when the same bound project chat resumes. Automatic
+Debug activation records the configured AMS Net ID and ADS port in Diagnostics.
+Managed Beta 6–17 migration and rollback are covered by local Windows fixtures.
+Both installers remain unsigned pending signing provider onboarding. The
+TwinCAT 4026 / TcXaeShell64 and Visual Studio 2022 targets remain disabled.
+See the [0.2.0 release notes](releases/native-v0.2.0.md) for assets and verification.
+
 ## Beta 17
 
 Application `0.2.0-beta.17` / native `0.2.0.23` pins Engineering MCP
@@ -9,11 +24,11 @@ change status and offer explicit snapshot and binding actions under **More
 actions**. Knowledge prewarms its tool catalog per revision and uses 60 s list
 and 90 s call timeouts for cold startup.
 
-Managed Beta 6–16 migrations and rollbacks remain covered by local fixtures.
-The MSI, Setup EXE, checksums and build provenance are planned. Both installers
-are unsigned pending provider onboarding. Installed-host acceptance remains
-open, and TwinCAT 4026 / Shell64 remains disabled. See the [Beta 17 release notes](releases/native-v0.2.0-beta.17.md)
-for verification.
+Local fixtures covered managed Beta 6–16 migration and rollback. The release
+notes listed an unsigned MSI and Setup EXE, checksums and build provenance.
+The operator subsequently completed live acceptance on TwinCAT 3.1.4024.78 /
+TcXaeShell 15 x86. See the [Beta 17 release notes](releases/native-v0.2.0-beta.17.md)
+for the original scope.
 
 ## Beta 16
 
