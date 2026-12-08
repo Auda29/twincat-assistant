@@ -84,6 +84,40 @@ async function packaged(application, version, entries, revision) {
   await createManifest(application, { version, architecture: process.arch });
 }
 
+test('0.2.1 policy rollback accepts each supported host target', { skip: process.platform !== 'win32' }, async t => {
+  const installation = await mkdtemp(join(tmpdir(), 'tc-rollback-targets-'));
+  try {
+    await cp(resolve('node_modules'), join(installation, 'node_modules'), {
+      recursive: true, filter: path => !path.split(/[\\/]/).includes('.bin'),
+    });
+    const currentVersion = '0.2.2';
+    const previousVersion = '0.2.1';
+    const current = join(installation, 'versions', currentVersion, 'application');
+    const target = join(installation, 'versions', previousVersion, 'application');
+    const entries = [EMBEDDED_PYTHON, KNOWLEDGE_MODULE];
+    await write(join(installation, '.assistant-install-root'), 'TwinCatAssistant installation v1');
+    await packaged(current, currentVersion, entries);
+    await packaged(target, previousVersion, entries, '9bf728aeb6ce378a1a0ca37b380bf2b93645476d');
+    const select = targetId => json(join(installation, 'state.json'), { targetId, current: currentVersion, previous: previousVersion });
+    const rollback = () => exec(join(current, 'runtime/node/node.exe'), [
+      '--input-type=module', '-e', imports + `
+        const { holdPolicyRollback } = await source('rollback-policy');
+        await holdPolicyRollback({ state, target: args[0], installation: args[1] }, () => console.log('ready'));
+      `, current, join(installation, 'profile'), target, installation,
+    ], { windowsHide: true, timeout: 60000 });
+    for (const id of ['tcxaeshell-x86-tc4024', 'tcxaeshell-x86-tc4026', 'tcxaeshell64-amd64-tc4026']) {
+      await t.test(id, async () => {
+        await select(id);
+        assert.equal((await rollback()).stdout.trim(), 'ready');
+      });
+    }
+    await t.test('refuses an unrecognized host target', async () => {
+      await select('visualstudio-2022-amd64');
+      await assert.rejects(rollback, /Rollback selection mismatch/);
+    });
+  } finally { await rm(installation, cleanup); }
+});
+
 test('C0, Beta 6–17 and 0.2.0 round-trip through the current policy', {
   skip: process.platform !== 'win32', timeout: 720000,
 }, async t => {

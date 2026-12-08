@@ -80,6 +80,11 @@ try {
  Step 'Knowledge validator equivalence' { node --test tests/integration/knowledge-validation-overlay.test.mjs }
  $app=Join-Path $BuildDirectory 'release-application'
  Step 'application package' { node scripts/build-application-package.mjs $app $inputRoot }
+ Step 'reviewed Engineering provider copies' {
+  $providers = @(Get-PackagedEngineeringProviders $app)
+  if ($providers.Count -ne $engineeringProviders.Count) { throw 'Packaged Engineering provider inventory is incomplete.' }
+  Assert-IdenticalEngineeringProviders $providers (Join-Path $inputRoot 'engineering/native/host/TwinCatMcp.Engineering.Host.dll')
+ }
  Step 'packaged runtime and both MCPs' { node scripts/test-built-application.mjs $app }
  Step 'EXE installer' { & scripts/Build-WindowsInstaller.ps1 @signingOptions -PackageDirectory $app -OutputDirectory $output }
  Step 'MSI installer' { & scripts/Build-WindowsMsiInstaller.ps1 @signingOptions -PackageDirectory $app -OutputDirectory $output -DotNetRoot $DotNetRoot }

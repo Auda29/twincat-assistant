@@ -21,9 +21,9 @@
       <RegistrySearch Id="FindHostId" Root="HKLM" Key="SOFTWARE\Auda29\TwinCAT Assistant"
                       Name="HostId" Type="raw" Bitness="always64" />
     </Property>
-    <!-- Reload the original selection before resolving directories on upgrade and repair. -->
+    <!-- Preserve the root across upgrades. The host transaction reads state.json when the caller omits HOSTID. -->
     <SetProperty Id="INSTALLROOT" Value="[SAVEDINSTALLROOT]" Before="CostFinalize" Condition="SAVEDINSTALLROOT AND NOT INSTALLROOT" />
-    <SetProperty Id="HOSTID" Value="[SAVEDHOSTID]" Before="CostFinalize" Condition="SAVEDHOSTID AND NOT HOSTID" />
+    <SetProperty Id="HOSTID" Value="[SAVEDHOSTID]" Before="CostFinalize" Condition="Installed AND SAVEDHOSTID AND NOT HOSTID" />
 
     <!-- The saved directory includes the trailing backslash added by CostFinalize.
          Check the incoming selection before costing fills in an omitted directory. -->

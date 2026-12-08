@@ -101,7 +101,9 @@ function Get-ValidatedMsiSelection {
             if (!$key) { throw 'MSI installation selection is missing.' }
             try {
                 $InstallRoot = $key.GetValue('InstallRoot', $null, 'DoNotExpandEnvironmentNames')
-                $HostId = $key.GetValue('HostId', '', 'DoNotExpandEnvironmentNames')
+                # The registry stores the optional install request. During removal,
+                # the retained transaction state records the host actually installed.
+                $HostId = if ($Action -eq 'Install') { $key.GetValue('HostId', '', 'DoNotExpandEnvironmentNames') } else { '' }
             } finally { $key.Dispose() }
         } finally { $machine.Dispose() }
     } elseif ($Action -eq 'Uninstall') {

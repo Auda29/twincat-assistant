@@ -49,6 +49,11 @@ const C0_COMPATIBLE_CONFIGS = new Set([
  BEFORE_PROJECT_DOCS_CONFIG,
  '3bda1d566edaf7e548e2ff3326aacf85ce0bc331f1fb319a316d06df72fe9c5a',
 ]);
+const SUPPORTED_TARGETS = new Set([
+ 'tcxaeshell-x86-tc4024',
+ 'tcxaeshell-x86-tc4026',
+ 'tcxaeshell64-amd64-tc4026',
+]);
 const hash = text => createHash('sha256').update(text).digest('hex');
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
 const equalPath = (a,b) => typeof a === 'string' && typeof b === 'string'
@@ -73,7 +78,7 @@ export async function verifyRollbackTarget(target, installation) {
  if ((await readFile(join(installation,'.assistant-install-root'),'utf8')) !== 'TwinCatAssistant installation v1') throw new Error('Unowned rollback installation');
  const selected=await readJsonFile(join(installation,'state.json'));
  const current=await verifyManifest(applicationRoot), old=await verifyManifest(target);
- if (selected.targetId!=='tcxaeshell-x86-tc4024' || selected.current!==current.version || selected.previous!==old.version
+ if (!SUPPORTED_TARGETS.has(selected.targetId) || selected.current!==current.version || selected.previous!==old.version
    || dirname(target).split(/[\\/]/).at(-1)!==old.version || dirname(applicationRoot).split(/[\\/]/).at(-1)!==current.version
    || old.architecture!==current.architecture || old.platform!==current.platform) throw new Error('Rollback selection mismatch');
  if (!same(await readJsonFile(join(target,'src/package-runtime.json')),{version:1})) throw new Error('Invalid rollback package marker');

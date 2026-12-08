@@ -44,6 +44,7 @@ async function evaluate(facts, extra = []) {
 function shell(overrides = {}) {
   return {
     id: 'tcxaeshell:TcXaeShell\\15.0', kind: 'TcXaeShell', displayName: 'TwinCAT XAE Shell', productVersion: '1.22.0.0',
+    discoverySource: 'registry', registryView: 'Registry32', registryKey: 'SOFTWARE\\Beckhoff\\TcXaeShell\\15.0', registeredRoot: 'C:\\Fixture\\Shell15',
     executable: { name: 'TcXaeShell.exe', fileVersion: '15.0.0.0', architecture: 'x86' },
     shellBase: { msenvVersion: '15.0.35826.140 built by: D15.9', major: 15, minor: 0 },
     dte: { progId: 'TcXaeShell.DTE.15.0', registered: true, matchesExecutable: true },
@@ -58,6 +59,7 @@ function shell(overrides = {}) {
 function shell64(overrides = {}) {
   return shell({
     id: 'tcxaeshell:TcXaeShell\\17.0', kind: 'TcXaeShell64', productVersion: '9.0.2.0',
+    registryView: 'Registry64', registryKey: 'SOFTWARE\\Beckhoff\\TcXaeShell\\17.0', registeredRoot: 'C:\\Fixture\\Shell17',
     executable: { name: 'TcXaeShell.exe', fileVersion: '17.0.0.0', architecture: 'amd64' },
     shellBase: { msenvVersion: '17.0.37328.7 built by: d17.12', major: 17, minor: 0 },
     dte: { progId: 'TcXaeShell.DTE.17.0', registered: true, matchesExecutable: true },
@@ -66,10 +68,10 @@ function shell64(overrides = {}) {
   });
 }
 const classicInterop = {
-  path: 'C:\\TwinCAT\\3.1\\Components\\TcBlockDiagram\\Common\\TCatSysManagerLib.dll', source: 'twincat-install-dir',
+  path: 'C:\\TwinCAT\\3.1\\Components\\TcBlockDiagram\\Common\\TCatSysManagerLib.dll', source: 'twincat-install-dir', valid: true,
 };
 const gacInterop = {
-  path: 'C:\\Windows\\Microsoft.NET\\assembly\\GAC_MSIL\\TCatSysManagerLib\\v4.0_3.4.0.0__180016cd49e5e8c3\\TCatSysManagerLib.dll', source: 'dotnet-gac',
+  path: 'C:\\Windows\\Microsoft.NET\\assembly\\GAC_MSIL\\TCatSysManagerLib\\v4.0_3.4.0.0__180016cd49e5e8c3\\TCatSysManagerLib.dll', source: 'dotnet-gac', valid: true,
 };
 
 function facts({ version = '3.1.4024.78', mechanism = 'classic-setup', hosts = [shell()],
@@ -193,6 +195,20 @@ test('verified 4026 with GAC interop lists both shell registrations as eligible'
     assert.equal(host.installerDecision, 'eligible');
     assert.deepEqual(host.warnings, []);
     assert.deepEqual(host.openGates, targets.gates.map(gate => gate.id));
+  }
+});
+
+test('preflight refuses mismatched discovery evidence and invalid interop', { skip: skipShell }, async () => {
+  for (const [fixture, reason] of [
+    [dualShellFacts({ hosts: [shell64({ registryView: 'Registry32' })] }), /Registry64/],
+    [dualShellFacts({ hosts: [shell64({ registryKey: 'SOFTWARE\\Beckhoff\\TcXaeShell64\\17.0' })] }), /TcXaeShell\\17\.0/],
+    [facts({ hosts: [shell({ discoverySource: 'fallback' })] }), /Registry32/],
+    [facts({ automationInterop: gacInterop }), /assembly is invalid/],
+    [dualShellFacts({ hosts: [shell64()], automationInterop: { ...gacInterop, valid: false, reason: 'Rejected reparse point.' } }), /reparse point/],
+  ]) {
+    const { document, status } = await evaluate(fixture, ['-RequireAlphaTarget']);
+    assert.equal(status, 3);
+    assert.match(only(document).reasons.join(' '), reason);
   }
 });
 

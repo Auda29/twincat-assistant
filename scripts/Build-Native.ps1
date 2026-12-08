@@ -42,6 +42,14 @@ try {
         # version. Rebuild only these generated host outputs; never deploy them.
         & $msbuild "native/IdeHost/$hostArchitecture/IdeHost.$hostArchitecture.csproj" /restore /t:Rebuild /p:RestoreLockedMode=true /p:Configuration=Release /v:minimal /nologo "/p:TwinCatInteropPath=$TwinCatInteropPath"
         if ($LASTEXITCODE -ne 0) { throw "$hostArchitecture host build failed." }
+        if ($hostArchitecture -eq 'Amd64') {
+            $assembly = 'native/IdeHost/Amd64/bin/Release/net472/TwinCatAssistant.IdeHost.dll'
+            $reference = & powershell.exe -NoProfile -File scripts/installer/Inspect-HostInterop.ps1 -HostDll $assembly -ReferenceName Microsoft.VisualStudio.Threading
+            if ($LASTEXITCODE -ne 0) { throw 'Unable to inspect the Shell64 threading assembly reference.' }
+            $threading = [Reflection.AssemblyName]::new($reference)
+            if ($threading.Version -gt [Version]'17.12.0.0') { throw "Shell64 requires Microsoft.VisualStudio.Threading 17.12.0.0 or earlier, found $($threading.Version)." }
+            Write-Host "Shell64 Microsoft.VisualStudio.Threading reference: $($threading.Version)"
+        }
     }
 } finally {
     foreach ($key in $keys) { [Environment]::SetEnvironmentVariable($key, $old[$key], 'Process') }

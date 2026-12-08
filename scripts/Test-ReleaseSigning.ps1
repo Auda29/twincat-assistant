@@ -115,11 +115,11 @@ function Test-TimestampBinding($Certificate) {
 }
 
 function Test-SignedInstallerEngineering([string]$Node, $Certificate) {
-    # Keep the fixture offline. Real signature policy applies to both Engineering
+    # Keep the fixture offline. Real signature policy applies to all Engineering
     # copies. The other test artifacts use the ephemeral certificate created here.
     $fixtureScripts = Join-Path $work 'fixture scripts'
     $null = [IO.Directory]::CreateDirectory((Join-Path $fixtureScripts 'installer'))
-    foreach ($name in @('Test-WindowsInstallerPayload.ps1','ReleaseArtifactInventory.ps1','installer/PackageContract.ps1')) {
+    foreach ($name in @('Test-WindowsInstallerPayload.ps1','ReleaseArtifactInventory.ps1','installer/PackageContract.ps1','installer/HostTransaction.ps1','installer/PolicyRollback.ps1')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $fixtureScripts $name)
     }
     @'
@@ -145,10 +145,10 @@ $rejected = $false
 try {
     & "$PSScriptRoot/Test-WindowsInstallerPayload.ps1" -InstallerPath $UnsignedCopyInstaller -RequireSigned -SignatureReportPath $Report
 } catch {
-    if ($_.Exception.Message -notlike '*NotSigned*package\host\x86\TwinCatMcp.Engineering.Host.dll') { throw }
+    if ($_.Exception.Message -notlike '*NotSigned*package\host\amd64\TwinCatMcp.Engineering.Host.dll') { throw }
     $rejected = $true
 }
-if (!$rejected -or (Test-Path -LiteralPath $Report)) { throw 'An unsigned x86 Engineering copy passed verification or produced a report.' }
+if (!$rejected -or (Test-Path -LiteralPath $Report)) { throw 'An unsigned amd64 Engineering copy passed verification or produced a report.' }
 & "$PSScriptRoot/Test-WindowsInstallerPayload.ps1" -InstallerPath $SignedInstaller -RequireSigned -SignatureReportPath $Report
 '@ | Set-Content -LiteralPath (Join-Path $fixtureScripts 'Invoke-FixtureVerification.ps1')
 
@@ -168,26 +168,27 @@ if (!$rejected -or (Test-Path -LiteralPath $Report)) { throw 'An unsigned x86 En
     Copy-Item -LiteralPath (Join-Path $repo 'native/host-targets.json') -Destination $staging
     $info = Join-Path $staging 'setup-info.json'
     @{schemaVersion=1;version=$fixtureVersion} | ConvertTo-Json -Compress | Set-Content -LiteralPath $info -Encoding ASCII
-    $runtimeProvider, $x86Provider = $engineeringProviders | ForEach-Object { Join-Path $stagedPackage $_ }
+    $runtimeProvider, $x86Provider, $amd64Provider = $engineeringProviders | ForEach-Object { Join-Path $stagedPackage $_ }
     $null = [IO.Directory]::CreateDirectory((Split-Path $runtimeProvider -Parent))
     Copy-Item -LiteralPath $Node -Destination $runtimeProvider
     Write-FixtureManifest $stagedPackage
     $installerBuilder = Join-Path $PSScriptRoot 'Build-WindowsInstaller.ps1'
     $engineeringOutput = Join-Path $work 'refused Engineering output'
     Refuses { & $installerBuilder -PackageDirectory $stagedPackage -OutputDirectory $engineeringOutput } 'Missing packaged Engineering provider'
-    Copy-Item -LiteralPath $hostDll -Destination $x86Provider
+    Copy-Item -LiteralPath $runtimeProvider -Destination $x86Provider
+    Copy-Item -LiteralPath $hostDll -Destination $amd64Provider
     Write-FixtureManifest $stagedPackage
-    Refuses { & $installerBuilder -PackageDirectory $stagedPackage -OutputDirectory $engineeringOutput } 'must have identical SHA-256 hashes'
+    Refuses { & $installerBuilder -PackageDirectory $stagedPackage -OutputDirectory $engineeringOutput } 'differs from the reference SHA-256'
     if (@(Get-ChildItem -LiteralPath $engineeringOutput -Force).Count) { throw 'Engineering validation left a release file.' }
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $versionSource = Join-Path $work 'SignedSetupAssemblyInfo.cs'
     & "$PSScriptRoot/Write-ReleaseAssemblyInfo.ps1" -Kind Setup -Version $fixtureVersion -Path $versionSource
-    $badInstaller = Join-Path $work 'Installer With Unsigned x86 Engineering.exe'
+    $badInstaller = Join-Path $work 'Installer With Unsigned amd64 Engineering.exe'
     $goodInstaller = Join-Path $work 'Signed Engineering Installer.exe'
     foreach ($installer in @($badInstaller,$goodInstaller)) {
         if ($installer -eq $goodInstaller) {
-            Copy-Item -LiteralPath $runtimeProvider -Destination $x86Provider -Force
+            Copy-Item -LiteralPath $runtimeProvider -Destination $amd64Provider -Force
             Write-FixtureManifest $stagedPackage
         }
         $zip = [IO.Path]::ChangeExtension($installer, '.zip')
@@ -220,7 +221,7 @@ if (!$rejected -or (Test-Path -LiteralPath $Report)) { throw 'An unsigned x86 En
             throw "Signed installer report omitted $relative."
         }
     }
-    Write-Host "PASS both Engineering signatures, unsigned x86 copy refusal and signature report ($($verified.Count) files)."
+    Write-Host "PASS all Engineering signatures, unsigned amd64 copy refusal and signature report ($($verified.Count) files)."
 }
 
 try {
@@ -291,15 +292,17 @@ try {
 
     $package = Join-Path $work 'package'
     foreach ($relative in $packageBinaries) {
-        $source = if ($relative.StartsWith('host/x86/')) {
-            Join-Path $repo ('native/IdeHost/X86/bin/Release/net472/' + $relative.Substring('host/x86/'.Length))
+        $source = if ($relative -cmatch '^host/(x86|amd64)/(.+)$') {
+            Join-Path $repo "native/IdeHost/$($Matches[1])/bin/Release/net472/$($Matches[2])"
         } else { Join-Path $repo $relative }
         $destination = Join-Path $package $relative
         $null = [IO.Directory]::CreateDirectory((Split-Path $destination -Parent))
         Copy-Item -LiteralPath $source -Destination $destination
     }
-    $vsix = Join-Path $package 'host/x86/extension.vsixmanifest'
-    Copy-Item -LiteralPath (Join-Path $repo 'native/IdeHost/X86/source.extension.vsixmanifest') -Destination $vsix
+    foreach ($architecture in @('X86','Amd64')) {
+        $vsix = Join-Path $package ('host/' + $architecture.ToLowerInvariant() + '/extension.vsixmanifest')
+        Copy-Item -LiteralPath (Join-Path $repo "native/IdeHost/$architecture/source.extension.vsixmanifest") -Destination $vsix
+    }
     Write-FixtureManifest $package
     Test-InstallerCleanupFailure $package
     $output = Join-Path $work 'installer output'

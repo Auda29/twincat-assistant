@@ -1,10 +1,28 @@
-[CmdletBinding()]
-param([Parameter(Mandatory)][ValidateSet('Install','Rollback','Uninstall')][string]$Action,
-      [Parameter(Mandatory)][string]$InstallRoot,
-      [string]$HostId,
-      [switch]$MachineWide)
+[CmdletBinding(DefaultParameterSetName='Transaction')]
+param([Parameter(Mandatory, ParameterSetName='Transaction')][ValidateSet('Install','Rollback','Uninstall')][string]$Action,
+      [Parameter(Mandatory, ParameterSetName='Transaction')][string]$InstallRoot,
+      [Parameter(ParameterSetName='Transaction')][string]$HostId,
+      [Parameter(ParameterSetName='Transaction')][switch]$MachineWide,
+      [Parameter(Mandatory, ParameterSetName='Inventory')][switch]$ListHosts)
 $ErrorActionPreference = 'Stop'
 if ($MachineWide -and $Action -eq 'Rollback') { throw 'MachineWide is supported for Install and Uninstall only.' }
+. "$PSScriptRoot/HostSelection.ps1"
+$inventoryScript = Join-Path $PSScriptRoot 'Get-AssistantHostInventory.ps1'
+$targetsPath = Join-Path $PSScriptRoot 'host-targets.json'
+$targets = (Get-Content -LiteralPath $targetsPath -Raw | ConvertFrom-Json).targets
+# Both entry points collect local live facts. The transaction always repeats the wizard's discovery.
+$json = & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $inventoryScript -TargetsPath $targetsPath
+if ($LASTEXITCODE -ne 0) { throw 'Live TwinCAT host discovery failed.' }
+$inventory = ($json | Out-String) | ConvertFrom-Json
+if ($inventory.collection.mode -cne 'live-read-only') { throw 'Live host inventory required.' }
+$eligible = @(Get-InstallerHosts $inventory $targets)
+if ($ListHosts) {
+    $options = @(foreach ($entry in $eligible) {
+        [pscustomobject]@{ hostId = $entry.hostId; targetId = $entry.target.id; architecture = $entry.target.match.processArchitecture; shellVersion = "$($entry.target.match.shellBaseMajor).0" }
+    })
+    ConvertTo-Json -InputObject $options -Compress
+    return
+}
 Write-Host 'Pruefe Benutzerprofil und TwinCAT-Host ...'
 . "$PSScriptRoot/HostTransaction.ps1"
 . "$PSScriptRoot/RuntimePrerequisites.ps1"
@@ -21,40 +39,21 @@ if ($MachineWide) {
 if ($privateOverride) {
     throw 'Private data override is validated, but registered-host deployment is forbidden until an isolated extension-search target is implemented.'
 }
-$inventoryScript = Join-Path $PSScriptRoot 'Get-AssistantHostInventory.ps1'
-$targetsPath = Join-Path $PSScriptRoot 'host-targets.json'
-# This command always collects local live facts. No supplied-inventory option is exposed.
-$json = & "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $inventoryScript -TargetsPath $targetsPath -RequireAlphaTarget
-if ($LASTEXITCODE -ne 0) { throw 'No eligible alpha host found by live inventory.' }
-$inventory = ($json | Out-String) | ConvertFrom-Json
-if ($inventory.collection.mode -cne 'live-read-only') { throw 'Live host inventory required.' }
-$eligible = @($inventory.evaluation.hosts | Where-Object { $_.installerDecision -eq 'eligible' -and $_.targetId -eq 'tcxaeshell-x86-tc4024' })
-if ($HostId) { $eligible = @($eligible | Where-Object { $_.hostId -ceq $HostId }) }
-if ($eligible.Count -ne 1) { throw 'Select exactly one eligible host with -HostId; see Get-AssistantHostInventory.ps1 output.' }
-$hostFacts = @($inventory.facts.hosts | Where-Object { $_.id -ceq $eligible[0].hostId })
-if ($hostFacts.Count -ne 1 -or @($hostFacts[0].running).Count) { throw 'Close the selected TcXaeShell and retry; the installer will not close it.' }
-if ($hostFacts[0].id -cne 'tcxaeshell:TcXaeShell\15.0' -or -not $hostFacts[0].dte.registered -or -not $hostFacts[0].dte.matchesExecutable) { throw 'Host must be registry-discovered with a matching DTE registration.' }
-if ($inventory.facts.twinCat.version -cne '3.1.4024.78') { throw 'Unsupported TwinCAT build.' }
-$hostRoot = [Environment]::ExpandEnvironmentVariables([string]$hostFacts[0].installRoot)
-$executable = [Environment]::ExpandEnvironmentVariables([string]$hostFacts[0].executable.path)
-$interop = [Environment]::ExpandEnvironmentVariables([string]$inventory.facts.twinCat.automationInterop.path)
-$registry = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine,[Microsoft.Win32.RegistryView]::Registry32)
-try {
-    $key = $registry.OpenSubKey('SOFTWARE\Beckhoff\TwinCAT3\3.1', $false)
-    if (-not $key) { throw 'TwinCAT installation root is not registered.' }
-    try { $twincatRoot = [string]$key.GetValue('InstallDir') } finally { $key.Dispose() }
-} finally { $registry.Dispose() }
-if (-not $twincatRoot -or -not [IO.Path]::IsPathRooted($twincatRoot)) { throw 'TwinCAT installation root is not registered.' }
-$expectedInterop = Join-Path $twincatRoot 'Components\TcBlockDiagram\Common\TCatSysManagerLib.dll'
-if (-not [string]::Equals([IO.Path]::GetFullPath($interop),[IO.Path]::GetFullPath($expectedInterop),[StringComparison]::OrdinalIgnoreCase)) { throw 'Interop is not from the registered TwinCAT installation.' }
-if (-not [string]::Equals([IO.Path]::GetFullPath($executable),[IO.Path]::GetFullPath((Join-Path $hostRoot 'Common7\IDE\TcXaeShell.exe')),[StringComparison]::OrdinalIgnoreCase)) { throw 'Host executable is not in the inventoried installation.' }
-foreach ($process in @(Get-Process -Name TcXaeShell -ErrorAction SilentlyContinue)) {
-    if (-not $process.Path -or [string]::Equals($process.Path,$executable,[StringComparison]::OrdinalIgnoreCase)) { throw 'Close the selected TcXaeShell and retry; the installer will not close it.' }
+$statePath = Join-Path $InstallRoot 'state.json'
+$current = if (Test-Path -LiteralPath $statePath) {
+    Assert-NoLinks $statePath
+    Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
 }
-$target = @((Get-Content $targetsPath -Raw | ConvertFrom-Json).targets | Where-Object { $_.id -ceq 'tcxaeshell-x86-tc4024' })
-if ($target.Count -ne 1) { throw 'Host target is missing or ambiguous.' }
-$expectedExtension = Join-Path $hostRoot $target[0].payload.installDirectory
-foreach ($payload in @($hostFacts[0].assistantPayloads)) {
+if (-not $current -and $Action -ne 'Install') { throw 'An existing installation is required.' }
+$selected = Select-InstallerHost $eligible $HostId $current
+$target = $selected.target
+$hostRoot = $selected.hostRoot
+$interop = Get-InstallerInterop $inventory.facts.twinCat $target
+Assert-NoLinks $selected.executable
+Assert-HostClosed $selected.executable
+$expectedExtension = Join-Path $hostRoot $target.payload.installDirectory
+if ($current) { Assert-InstalledHost $current $target.id $selected.hostId $hostRoot $expectedExtension }
+foreach ($payload in @($selected.facts.assistantPayloads)) {
     $directory = [Environment]::ExpandEnvironmentVariables([string]$payload.directory)
     if (-not [string]::Equals($directory,$expectedExtension,[StringComparison]::OrdinalIgnoreCase)) { throw 'Another Assistant extension is already present; review it before installing.' }
 }
@@ -67,7 +66,6 @@ if ($Action -eq 'Install') {
 }
 $runtimePackage = $package
 if ($Action -eq 'Rollback') {
-    $current = Get-Content -LiteralPath (Join-Path $InstallRoot 'state.json') -Raw | ConvertFrom-Json
     Assert-PolicyRollbackOwner $current $policyStateRoot
     if (-not $current.previous -or $current.previous -cnotmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*$' -or $current.previous.EndsWith('.')) { throw 'No valid previous version.' }
     $runtimePackage = Join-Path $InstallRoot "versions/$($current.previous)/application"
@@ -80,7 +78,7 @@ if ($Action -eq 'Uninstall') {
     Assert-ApplicationRuntimePrerequisites $runtimePackage (Join-Path $programs 'dotnet')
     Write-Host 'Voraussetzungen erfuellt. Installiere bzw. stelle die ausgewaehlte Version wieder her ...'
 }
-Invoke-HostTransaction -PolicyStateRoot $policyStateRoot -MachineWide:$MachineWide -Action $Action -InstallRoot $InstallRoot -HostRoot $hostRoot -Interop $interop -Package $package -Target $target[0]
+Invoke-HostTransaction -PolicyStateRoot $policyStateRoot -MachineWide:$MachineWide -Action $Action -InstallRoot $InstallRoot -HostRoot $hostRoot -Interop $interop -Package $package -Target $target
 if ($Action -eq 'Uninstall') {
     Write-Host 'Installation entfernt. Nutzerdaten wurden beibehalten.'
 } else {

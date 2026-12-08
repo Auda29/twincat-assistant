@@ -3,6 +3,7 @@ $installerScripts = @(
     'Invoke-MsiTransaction.ps1'
     'MsiPayload.ps1'
     'HostTransaction.ps1'
+    'HostSelection.ps1'
     'Inspect-HostInterop.ps1'
     'PackageContract.ps1'
     'RuntimePrerequisites.ps1'
@@ -12,14 +13,25 @@ $installerScripts = @(
 )
 $windowsHostBinaries = @('WindowsHost.exe', 'WindowsHost.dll')
 $ideHostBinaries = @('TwinCatAssistant.IdeHost.dll', 'en/TwinCatAssistant.IdeHost.resources.dll')
+$ideHostDirectories = @('host/x86', 'host/amd64')
 $packageBinaries = @(
     $windowsHostBinaries | ForEach-Object { "native/WindowsHost/bin/Release/net8.0-windows/$_" }
-    $ideHostBinaries | ForEach-Object { "host/x86/$_" }
+    foreach ($directory in $ideHostDirectories) { $ideHostBinaries | ForEach-Object { "$directory/$_" } }
 )
 $engineeringProviders = @(
     'runtime/mcp/engineering/native/host/TwinCatMcp.Engineering.Host.dll'
-    'host/x86/TwinCatMcp.Engineering.Host.dll'
+    $ideHostDirectories | ForEach-Object { "$_/TwinCatMcp.Engineering.Host.dll" }
 )
+
+function Assert-InstallerPackagePayloads([string]$Package, [string]$TargetsPath) {
+    $targets = (Get-Content -LiteralPath $TargetsPath -Raw | ConvertFrom-Json).targets
+    foreach ($target in @($targets | Where-Object status -CEQ 'alpha-target')) {
+        $null = Assert-HostPayload $Package $target
+    }
+    foreach ($file in $packageBinaries) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Package $file) -PathType Leaf)) { throw "Missing packaged binary: $file" }
+    }
+}
 
 function Get-PackagedEngineeringProviders([string]$Package) {
     $providers = @($engineeringProviders | ForEach-Object { Join-Path $Package $_ })
@@ -32,10 +44,14 @@ function Get-PackagedEngineeringProviders([string]$Package) {
     }
 }
 
-function Assert-IdenticalEngineeringProviders([string[]]$Providers) {
-    if ($Providers.Count -and (Get-FileHash -LiteralPath $Providers[0] -Algorithm SHA256).Hash -cne
-        (Get-FileHash -LiteralPath $Providers[1] -Algorithm SHA256).Hash) {
-        throw 'Packaged Engineering providers must have identical SHA-256 hashes.'
+function Assert-IdenticalEngineeringProviders([string[]]$Providers, [string]$ReviewedInput) {
+    if (-not $Providers.Count -and -not $ReviewedInput) { return }
+    $reference = if ($ReviewedInput) { $ReviewedInput } else { $Providers[0] }
+    $hash = (Get-FileHash -LiteralPath $reference -Algorithm SHA256).Hash
+    foreach ($provider in $Providers) {
+        if ((Get-FileHash -LiteralPath $provider -Algorithm SHA256).Hash -cne $hash) {
+            throw "Packaged Engineering provider differs from the reference SHA-256: $provider"
+        }
     }
 }
 

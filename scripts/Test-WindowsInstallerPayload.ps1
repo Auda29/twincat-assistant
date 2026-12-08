@@ -64,11 +64,12 @@ try {
     $parameters = New-Object 'object[]' 2
     $parameters[0] = $stream; $parameters[1] = [string]$extracted
     try { $null = $extract.Invoke($null, $parameters) } finally { $stream.Dispose() }
-    . (Join-Path $PSScriptRoot 'installer/PackageContract.ps1')
+    . (Join-Path $PSScriptRoot 'installer/HostTransaction.ps1')
     $package = Join-Path $extracted 'package'
     Assert-ReleaseManifestHash $package $ExpectedManifestSha256
     $actual = Test-ApplicationPackage $package
     if ($actual.version -cne $manifest.version -or $actual.files.Count -ne $manifest.files.Count) { throw 'Extracted package identity changed.' }
+    Assert-InstallerPackagePayloads $package (Join-Path $extracted 'host-targets.json')
     $binaries = @($packageBinaries | ForEach-Object { Join-Path $package $_ })
     foreach ($file in $binaries) { Assert-ReleaseVersionInfo $file }
     $providers = @(Get-PackagedEngineeringProviders $package)

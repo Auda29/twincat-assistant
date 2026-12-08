@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/installer/HostTransaction.ps1"
+. "$PSScriptRoot/installer/HostSelection.ps1"
 . "$PSScriptRoot/ReleaseArtifactInventory.ps1"
 $root = Join-Path ([IO.Path]::GetTempPath()) ('tc-registration-test-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $root | Out-Null
@@ -27,20 +28,93 @@ $interop = [IO.Path]::Combine([IO.Path]::GetDirectoryName($HostDll), $ReferenceN
  try { Assert-Interop $hostDll $interop }
  finally { $script:interopInspector = $originalInspector }
  Write-Host 'PASS interop inspector launched with RemoteSigned and NonInteractive.'
+ $tokens = $null; $errors = $null
+ $collector = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Get-AssistantHostInventory.ps1'), [ref]$tokens, [ref]$errors)
+ foreach ($definition in $collector.FindAll({ param($ast) $ast -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $ast.Name -in @('Protect-Path','Get-AutomationInteropFacts') }, $false)) {
+  . ([scriptblock]::Create($definition.Extent.Text))
+ }
+ $invalid = Get-AutomationInteropFacts $interop 'twincat-install-dir'
+ if ($invalid.valid -or $invalid.reason -notlike '*identity does not match*') { throw 'Mismatched CLR metadata was not rejected.' }
+ $linked = Join-Path $root 'linked-interop'
+ $null = New-Item -ItemType Junction -Path $linked -Target $root
+ try {
+  $invalid = Get-AutomationInteropFacts (Join-Path $linked 'TCatSysManagerLib.dll') 'twincat-install-dir'
+  if ($invalid.valid -or $invalid.reason -notlike '*reparse point*') { throw 'A linked interop ancestor was not rejected.' }
+ } finally { [IO.Directory]::Delete($linked) }
+ Write-Host 'PASS interop collection refuses mismatched CLR identity and linked ancestors.'
  $hostRoot=Join-Path $root 'fake-host'; $ext=Join-Path $hostRoot 'Common7/IDE/Extensions'
  New-Item -ItemType Directory $ext -Force | Out-Null
  $marker=Join-Path $ext 'extensions.configurationchanged'; Set-Content $marker 'keep'
- $target=@((Get-Content "$PSScriptRoot/../native/host-targets.json" -Raw | ConvertFrom-Json).targets | Where-Object { $_.id -eq 'tcxaeshell-x86-tc4024' })[0]
+ $targets = (Get-Content "$PSScriptRoot/../native/host-targets.json" -Raw | ConvertFrom-Json).targets
+ $target = $targets | Where-Object id -CEQ 'tcxaeshell-x86-tc4024'
  function New-Package($version) {
-  $p=Join-Path $root "package-$version"; $h=Join-Path $p 'host/x86'; New-Item -ItemType Directory $h -Force | Out-Null
-  Copy-Item $hostDll $h
-  '<PackageManifest xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011"><Metadata><Identity Id="TwinCatAssistant.Native.X86" Version="1.0.0" /></Metadata><Installation><InstallationTarget Id="Microsoft.VisualStudio.IntegratedShell"><ProductArchitecture>x86</ProductArchitecture></InstallationTarget></Installation></PackageManifest>' | Set-Content (Join-Path $h 'extension.vsixmanifest')
-  Set-Content (Join-Path $h 'payload.txt') $version
-  $files=@(@('TwinCatAssistant.IdeHost.dll','extension.vsixmanifest','payload.txt') | ForEach-Object { Get-Item (Join-Path $h $_) } | ForEach-Object { @{path=$_.FullName.Substring($p.Length+1).Replace('\','/');size=$_.Length;sha256=(Get-FileHash $_.FullName).Hash.ToLowerInvariant()} })
+  $p=Join-Path $root "package-$version"
+  foreach ($architecture in @('X86','Amd64')) {
+   $h = Join-Path $p ('host/' + $architecture.ToLowerInvariant())
+   New-Item -ItemType Directory $h -Force | Out-Null
+   Copy-Item -LiteralPath $hostDll -Destination $h
+   Copy-Item -LiteralPath "$PSScriptRoot/../native/IdeHost/$architecture/source.extension.vsixmanifest" -Destination (Join-Path $h 'extension.vsixmanifest')
+   Set-Content (Join-Path $h 'payload.txt') $version
+  }
+  foreach ($relative in ($packageBinaries + $engineeringProviders)) {
+   $binary = Join-Path $p $relative
+   $null = [IO.Directory]::CreateDirectory((Split-Path $binary -Parent))
+   if (-not (Test-Path -LiteralPath $binary)) { Copy-Item -LiteralPath $hostDll -Destination $binary }
+  }
+  $paths = [Collections.Generic.List[string]]::new()
+  foreach ($file in Get-ChildItem -LiteralPath $p -File -Recurse) { $paths.Add($file.FullName.Substring($p.Length + 1).Replace('\','/')) }
+  $paths.Sort([Comparison[string]]{ param($left, $right) Compare-InventoryPath $left $right })
+  $files = @(foreach ($path in $paths) {
+   $file = Get-Item -LiteralPath (Join-Path $p $path)
+   @{path=$path;size=$file.Length;sha256=(Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant()}
+  })
   @{schemaVersion=1;version=$version;platform='win32';architecture='x64';files=$files} | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $p 'application-manifest.json')
   return $p
  }
  $p1=New-Package '1.0.0'; $p2=New-Package '1.1.0'; $p3=New-Package '1.2.0'
+ $choices = @(foreach ($modern in @($targets | Where-Object { $_.id -like '*4026' })) {
+  $id = 'tcxaeshell:' + $modern.match.registryKey.path.Substring('SOFTWARE\Beckhoff\'.Length)
+  $modernRoot = Join-Path $root $modern.id
+  $modernMarker = Join-Path $modernRoot $modern.payload.configurationChangedMarker
+  $null = [IO.Directory]::CreateDirectory((Split-Path $modernMarker -Parent))
+  Set-Content -LiteralPath $modernMarker -Value 'keep'
+  [pscustomobject]@{hostRoot=$modernRoot;target=$modern;hostId=$id}
+ })
+ if ((Select-InstallerHost $choices '' $null).hostId -cne 'tcxaeshell:TcXaeShell\17.0' -or
+     (Select-InstallerHost $choices 'tcxaeshell:TcXaeShell\15.0' $null).target.id -cne 'tcxaeshell-x86-tc4026') { throw 'Incorrect fresh or explicit host selection.' }
+ $localInterop = Join-Path $root 'Components\TcBlockDiagram\Common\TCatSysManagerLib.dll'
+ $gacInterop = Join-Path $env:WINDIR 'Microsoft.NET\assembly\GAC_MSIL\TCatSysManagerLib\v4.0_3.4.0.0__180016cd49e5e8c3\TCatSysManagerLib.dll'
+ $classicFacts = @{ registeredInstallRoot=$root; automationInterop=@{ valid=$true; path=$localInterop; source='twincat-install-dir' } }
+ $modernFacts = @{ automationInterop=@{ valid=$true; path=$gacInterop; source='dotnet-gac' } }
+ if ((Get-InstallerInterop $classicFacts $target) -ine $localInterop -or (Get-InstallerInterop $modernFacts $choices[1].target) -ine $gacInterop) { throw 'Installer did not select the expected interop source.' }
+ $refused = $false
+ try { $null = Get-InstallerInterop $modernFacts $target } catch { $refused = $_.Exception.Message -like '*Unsupported*source*' }
+ if (-not $refused) { throw 'Installer accepted GAC interop for a classic target.' }
+ & {
+  $selectedExe = Join-Path $choices[1].hostRoot 'Common7\IDE\TcXaeShell.exe'
+  $unrelatedExe = Join-Path $choices[0].hostRoot 'Common7\IDE\TcXaeShell.exe'
+  function Get-Process { [pscustomobject]@{Path=$unrelatedExe} }
+  Assert-HostClosed $selectedExe
+  $refused = $false
+  try { Assert-HostClosed $unrelatedExe } catch { $refused = $_.Exception.Message -like 'Close the selected*' }
+  if (-not $refused) { throw 'Installer accepted the selected running host.' }
+ }
+ Write-Host 'PASS interop source contracts and selected-executable process guard.'
+ foreach ($choice in $choices) {
+  $modernInstall = Join-Path $root ('installed-' + $choice.target.id)
+  $modernArgs = @{InstallRoot=$modernInstall;HostRoot=$choice.hostRoot;Interop=$interop;Target=$choice.target}
+  $modernState = Invoke-HostTransaction @modernArgs -Action Install -Package $p1 -MachineWide
+  $expectedExtension = Join-Path $choice.hostRoot $choice.target.payload.installDirectory
+  if ($modernState.extensionDirectory -cne $expectedExtension -or $modernState.hostId -cne $choice.hostId) { throw 'Incorrect modern host recorded in state.' }
+  $legacyState = [pscustomobject]@{targetId=$choice.target.id;hostRoot=$choice.hostRoot}
+  if ((Select-InstallerHost $choices '' $legacyState).hostId -cne $choice.hostId) { throw 'Legacy state did not select the installed host.' }
+  $null = Invoke-HostTransaction @modernArgs -Action Install -Package $p2 -MachineWide
+  $modernState = Invoke-HostTransaction @modernArgs -Action Rollback
+  if ($modernState.current -cne '1.0.0' -or $modernState.previous -cne '1.1.0' -or $modernState.targetId -cne $choice.target.id) { throw 'Modern host rollback selected the wrong snapshot.' }
+  Invoke-HostTransaction @modernArgs -Action Uninstall -MachineWide
+  if ((Test-Path -LiteralPath $expectedExtension) -or (Test-Path -LiteralPath $modernInstall)) { throw 'Modern host uninstall left managed files.' }
+ }
+ Write-Host 'PASS both 4026 host transactions, fresh and explicit selection, and legacy state selection.'
  $install=Join-Path $root 'owned'; $args=@{InstallRoot=$install;HostRoot=$hostRoot;Interop=$interop;Target=$target}
  $policy = Join-Path $root 'custom-policy'
  $state=Invoke-HostTransaction @args -Action Install -Package $p1 -PolicyStateRoot $policy
@@ -488,7 +562,7 @@ $interop = [IO.Path]::Combine([IO.Path]::GetDirectoryName($HostDll), $ReferenceN
  & $csc /nologo /target:library "/out:$badInterop" $src
  $failed=$false; try { Assert-Interop $hostDll $badInterop } catch { $failed=$true }; if (-not $failed) { throw 'Wrong interop accepted.' }
  Copy-Item $interop (Join-Path $p1 'host/x86/TCatSysManagerLib.dll')
- $failed=$false; try { Assert-HostPayload $p1 | Out-Null } catch { $failed=$true }; if (-not $failed) { throw 'Bundled interop accepted.' }
+ $failed=$false; try { Assert-HostPayload $p1 $target | Out-Null } catch { $failed=$true }; if (-not $failed) { throw 'Bundled interop accepted.' }
  Remove-Item (Join-Path $p1 'host/x86/TCatSysManagerLib.dll')
  $out=Join-Path $root 'out'
  $priorSigningConfig = $env:TWINCAT_ASSISTANT_SIGNING_CONFIG
@@ -504,6 +578,10 @@ $interop = [IO.Path]::Combine([IO.Path]::GetDirectoryName($HostDll), $ReferenceN
  try {
   foreach ($name in $installerScripts) {
    if (!$archive.GetEntry($name)) { throw "Missing fixture installer script: $name" }
+  }
+  foreach ($relative in ($packageBinaries + $engineeringProviders)) {
+   $name = ('package/' + $relative).Replace('/','\')
+   if (!$archive.GetEntry($name)) { throw "Missing fixture installer payload: $name" }
   }
   if ($archive.GetEntry('AssemblyInfo.cs')) { throw 'Build-only assembly information was packaged.' }
  } finally { $archive.Dispose(); $stream.Dispose() }

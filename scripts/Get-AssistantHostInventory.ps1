@@ -156,6 +156,27 @@ function Get-WindowsFacts {
     }
 }
 
+function Get-AutomationInteropFacts([string]$Path, [string]$Source) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+    $result = [ordered]@{ path = Protect-Path $Path; source = $Source; valid = $false }
+    try {
+        for ($current = [IO.Path]::GetFullPath($Path); $current; $current = [IO.Path]::GetDirectoryName($current)) {
+            if ([IO.File]::GetAttributes($current) -band [IO.FileAttributes]::ReparsePoint) {
+                $result.reason = 'The interop path contains a reparse point.'
+                return $result
+            }
+        }
+        $assembly = [Reflection.AssemblyName]::GetAssemblyName($Path)
+        $publicKeyToken = $assembly.GetPublicKeyToken()
+        $token = if ($publicKeyToken) { [BitConverter]::ToString($publicKeyToken).Replace('-', '').ToLowerInvariant() }
+        $result.assemblyName = $assembly.FullName
+        $result.valid = $assembly.Name -ceq 'TCatSysManagerLib' -and $assembly.Version -eq [Version]'3.4.0.0' -and
+            $assembly.CultureName -ceq '' -and $token -ceq '180016cd49e5e8c3'
+        if (-not $result.valid) { $result.reason = 'The interop CLR assembly identity does not match TCatSysManagerLib 3.4.0.0.' }
+    } catch { $result.reason = 'The interop CLR assembly metadata could not be read.' }
+    return $result
+}
+
 function Get-TwinCatFacts($Uninstall) {
     $version = $null; $versionSource = $null
     foreach ($view in 'Registry32', 'Registry64') {
@@ -167,6 +188,7 @@ function Get-TwinCatFacts($Uninstall) {
         $value = Get-RegistryValue 'LocalMachine' $view 'SOFTWARE\Beckhoff\TwinCAT3\3.1' 'InstallDir'
         if ($value) { $installDir = [string]$value; break }
     }
+    $registeredInstallRoot = $installDir
     if (-not $installDir) { $installDir = 'C:\TwinCAT\3.1\' }
     $setups = @($Uninstall | Where-Object { $_.displayName -match '^Beckhoff TwinCAT 3\.1 \(Build \d+\)' } |
         ForEach-Object { [ordered]@{ displayName = $_.displayName; displayVersion = $_.displayVersion; installDate = $_.installDate } })
@@ -181,17 +203,18 @@ function Get-TwinCatFacts($Uninstall) {
     # Require a matching classic setup record, or a 4026 family plus manager.
     if (@($setups | Where-Object { $_.displayVersion -eq $version }).Count -gt 0 -and (Get-TwinCatFamily $version) -eq '4024') { $mechanism = 'classic-setup' }
     elseif ($tcpkgPath -and (Get-TwinCatFamily $version) -eq '4026') { $mechanism = 'package-manager' }
-    $automationInterop = Get-FileFacts (Join-Path $installDir 'Components\TcBlockDiagram\Common\TCatSysManagerLib.dll')
-    if ($automationInterop) { $automationInterop['source'] = 'twincat-install-dir' }
-    elseif ($env:WINDIR) {
-        $automationInterop = Get-FileFacts (Join-Path $env:WINDIR 'Microsoft.NET\assembly\GAC_MSIL\TCatSysManagerLib\v4.0_3.4.0.0__180016cd49e5e8c3\TCatSysManagerLib.dll')
-        if ($automationInterop) { $automationInterop['source'] = 'dotnet-gac' }
+    $automationInterop = if ($registeredInstallRoot -and [IO.Path]::IsPathRooted($registeredInstallRoot)) {
+        Get-AutomationInteropFacts (Join-Path $registeredInstallRoot 'Components\TcBlockDiagram\Common\TCatSysManagerLib.dll') 'twincat-install-dir'
+    }
+    if (-not $automationInterop -and (Get-TwinCatFamily $version) -eq '4026' -and $env:WINDIR) {
+        $automationInterop = Get-AutomationInteropFacts (Join-Path $env:WINDIR 'Microsoft.NET\assembly\GAC_MSIL\TCatSysManagerLib\v4.0_3.4.0.0__180016cd49e5e8c3\TCatSysManagerLib.dll') 'dotnet-gac'
     }
     return [ordered]@{
         version = $version
         versionSource = $versionSource
         family = Get-TwinCatFamily $version
         installationMechanism = $mechanism
+        registeredInstallRoot = Protect-Path $registeredInstallRoot
         setups = $setups
         xaeBase = Get-FileFacts (Join-Path $installDir 'Components\Base\TwinCAT XAE Base.dll')
         automationInterop = $automationInterop
@@ -323,7 +346,7 @@ function New-HostFacts([string]$Id, [string]$Kind, [string]$DisplayName, [string
     }
 }
 
-function Get-HostFacts($Uninstall) {
+function Get-HostFacts($Uninstall, $Targets) {
     $hosts = @()
     $seen = @{}
     $processes = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -in @('TcXaeShell', 'TcXaeShell64', 'devenv') })
@@ -340,7 +363,9 @@ function Get-HostFacts($Uninstall) {
                         $versionKey = $shellKey.OpenSubKey($version, $false)
                         try {
                             $dir = [string]$versionKey.GetValue('InstallDir')
-                            if ($dir) { $shellRoots += [pscustomobject]@{ root = $dir; key = "$name\$version"; productVersion = [string]$versionKey.GetValue('Version') } }
+                            if ($dir -and [IO.Path]::IsPathRooted($dir)) {
+                                $shellRoots += [pscustomobject]@{ root = $dir; key = "$name\$version"; view = $view; path = "SOFTWARE\Beckhoff\$name\$version"; productVersion = [string]$versionKey.GetValue('Version') }
+                            }
                         } finally { $versionKey.Dispose() }
                     }
                 } finally { $shellKey.Dispose() }
@@ -348,9 +373,18 @@ function Get-HostFacts($Uninstall) {
         } finally { $beckhoff.Dispose() }
     }
     foreach ($fallback in @("${env:ProgramFiles(x86)}\Beckhoff\TcXaeShell", "$env:ProgramFiles\Beckhoff\TcXaeShell", "$env:ProgramFiles\Beckhoff\TcXaeShell64")) {
-        if ($fallback -and -not $fallback.StartsWith('\')) { $shellRoots += [pscustomobject]@{ root = $fallback; key = $null; productVersion = $null } }
+        if ($fallback -and -not $fallback.StartsWith('\')) { $shellRoots += [pscustomobject]@{ root = $fallback; key = $null; view = $null; path = $null; productVersion = $null } }
     }
-    foreach ($shell in $shellRoots) {
+    $targetMatches = @($Targets.targets | ForEach-Object { $_.match } | Where-Object { Get-Prop $_ 'registryKey' })
+    # Prefer the exact registration when multiple registry views refer to the same executable.
+    $ranked = $shellRoots | Sort-Object -Property {
+        $entry = $_
+        if (-not $entry.key) { return 2 }
+        $architecture = Get-PeArchitecture (Join-Path $entry.root 'Common7\IDE\TcXaeShell.exe')
+        if ($targetMatches | Where-Object { $_.registryKey.path -eq $entry.path -and $_.registryKey.view -ceq $entry.view -and $_.processArchitecture -eq $architecture }) { return 0 }
+        return 1
+    }
+    foreach ($shell in $ranked) {
         foreach ($exeName in 'TcXaeShell.exe', 'TcXaeShell64.exe') {
             $exe = Join-Path $shell.root "Common7\IDE\$exeName"
             if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
@@ -360,7 +394,12 @@ function Get-HostFacts($Uninstall) {
             $version = $shell.productVersion
             if (-not $version -and $shellProduct) { $version = $shellProduct.displayVersion }
             $kind = if ($shell.key -like 'TcXaeShell64*' -or $exeName -eq 'TcXaeShell64.exe') { 'TcXaeShell64' } else { 'TcXaeShell' }
-            $hosts += New-HostFacts ("tcxaeshell:" + $(if ($shell.key) { $shell.key } else { $full })) $kind 'TwinCAT XAE Shell' $version (Split-Path (Split-Path (Split-Path $full -Parent) -Parent) -Parent) $full 'TcXaeShell.DTE' @() $processes
+            $hostFacts = New-HostFacts ("tcxaeshell:" + $(if ($shell.key) { $shell.key } else { Protect-Path $full })) $kind 'TwinCAT XAE Shell' $version (Split-Path (Split-Path (Split-Path $full -Parent) -Parent) -Parent) $full 'TcXaeShell.DTE' @() $processes
+            $hostFacts['discoverySource'] = if ($shell.key) { 'registry' } else { 'fallback' }
+            $hostFacts['registryView'] = $shell.view
+            $hostFacts['registryKey'] = $shell.path
+            $hostFacts['registeredRoot'] = if ($shell.key) { Protect-Path $shell.root }
+            $hosts += $hostFacts
         }
     }
     $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -380,14 +419,14 @@ function Get-HostFacts($Uninstall) {
     return ,@($hosts)
 }
 
-function Get-LiveFacts {
+function Get-LiveFacts($Targets) {
     if ($env:OS -ne 'Windows_NT') { throw 'Live collection requires Windows; use -InventoryPath to evaluate recorded facts.' }
     $uninstall = Get-UninstallEntries
     return [ordered]@{
         windows = Get-WindowsFacts
         twinCat = Get-TwinCatFacts $uninstall
         prerequisites = Get-PrerequisiteFacts $uninstall
-        hosts = Get-HostFacts $uninstall
+        hosts = Get-HostFacts $uninstall $Targets
     }
 }
 
@@ -437,6 +476,12 @@ function Get-HostEvaluation($Facts, $Targets) {
                 $classification = 'not-usable'; $reasons += 'TwinCAT XAE Base/Plc integration was not found in this host.'
             }
             if ($classification -eq 'alpha-target') {
+                $registry = Get-Prop $match 'registryKey'
+                if ($registry -and ((Get-Prop $hostFacts 'discoverySource') -cne 'registry' -or
+                    (Get-Prop $hostFacts 'registryView') -cne $registry.view -or
+                    (Get-Prop $hostFacts 'registryKey') -ine $registry.path -or -not (Get-Prop $hostFacts 'registeredRoot'))) {
+                    $classification = 'not-usable'; $reasons += "Host was not discovered through $($registry.view) HKLM\$($registry.path)."
+                }
                 $expectedProgId = Get-Prop $match 'dteProgId'
                 $dte = Get-Prop $hostFacts 'dte'
                 if ($expectedProgId -and ((Get-Prop $dte 'progId') -ne $expectedProgId -or
@@ -446,8 +491,12 @@ function Get-HostEvaluation($Facts, $Targets) {
                 if ((Get-Prop $target 'payload.configurationChangedMarker') -and -not (Get-Prop $hostFacts 'configurationChangedMarker.present')) {
                     $classification = 'not-usable'; $reasons += 'The extension configuration change marker was not found in this host.'
                 }
-                if (-not (Get-Prop $Facts 'twinCat.automationInterop.path')) {
+                $interop = Get-Prop $Facts 'twinCat.automationInterop'
+                if (-not (Get-Prop $interop 'path')) {
                     $classification = 'not-usable'; $reasons += 'The TwinCAT Automation Interface assembly was not found.'
+                } elseif ((Get-Prop $interop 'valid') -ne $true -or ((Get-Prop $interop 'source') -ne 'twincat-install-dir' -and
+                    ($family -ne '4026' -or (Get-Prop $interop 'source') -ne 'dotnet-gac'))) {
+                    $classification = 'not-usable'; $reasons += ('The TwinCAT Automation Interface assembly is invalid. ' + (Get-Prop $interop 'reason')).TrimEnd()
                 }
             }
             if ($classification -eq 'alpha-target') {
@@ -524,7 +573,7 @@ if ($InventoryPath) {
     $facts = if ($supplied.PSObject.Properties['facts']) { $supplied.facts } else { $supplied }
     $collection = [ordered]@{ mode = 'supplied'; source = [IO.Path]::GetFileName($InventoryPath) }
 } else {
-    $facts = Get-LiveFacts
+    $facts = Get-LiveFacts $targets
     $collection = [ordered]@{ mode = 'live-read-only'; elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
 }
 $document = [ordered]@{

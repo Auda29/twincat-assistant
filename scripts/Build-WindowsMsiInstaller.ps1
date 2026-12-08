@@ -16,7 +16,8 @@ if ($PSBoundParameters.ContainsKey('SigningConfig')) { $signing.SigningConfig = 
 $configuredPath = if ($signing.ContainsKey('SigningConfig')) { $SigningConfig } else { $env:TWINCAT_ASSISTANT_SIGNING_CONFIG }
 $config = Read-ReleaseSigningConfig $configuredPath
 $manifest = Test-ApplicationPackage $PackageDirectory
-$null = Assert-HostPayload $PackageDirectory
+$targetsPath = Join-Path $PSScriptRoot '../native/host-targets.json'
+Assert-InstallerPackagePayloads $PackageDirectory $targetsPath
 $productVersion = Get-ReleaseNumericVersion $manifest.version
 if (([version]$productVersion).Major -gt 255 -or ([version]$productVersion).Minor -gt 255) {
     throw 'MSI product version major and minor fields must fit in one byte.'
@@ -50,7 +51,7 @@ try {
     if ($stagedManifest.version -cne $manifest.version -or $stagedManifest.architecture -cne $manifest.architecture) {
         throw 'Package identity changed during staging.'
     }
-    $null = Assert-HostPayload $package
+    Assert-InstallerPackagePayloads $package $targetsPath
     $providers = @(Get-PackagedEngineeringProviders $package)
     Assert-IdenticalEngineeringProviders $providers
     if ($RequireSigning -or $config['Mode'] -ne 'None') {
@@ -64,7 +65,7 @@ try {
         $destination
     })
     $null = & "$PSScriptRoot/Sign-ReleaseArtifact.ps1" @signing -Path $stagedScripts
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../native/host-targets.json') -Destination $stage
+    Copy-Item -LiteralPath $targetsPath -Destination $stage
     $info = @{schemaVersion=1;version=$manifest.version} | ConvertTo-Json -Compress
     [IO.File]::WriteAllText((Join-Path $stage 'setup-info.json'), $info, [Text.UTF8Encoding]::new($false))
     Add-Type -AssemblyName System.IO.Compression.FileSystem

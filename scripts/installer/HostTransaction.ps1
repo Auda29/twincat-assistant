@@ -7,16 +7,21 @@ function Assert-NoLinks([string]$path) {
     $item = Get-Item -LiteralPath $path -Force
     while ($item) { if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse point refused: $($item.FullName)" }; $item = if ($item -is [IO.FileInfo]) { $item.Directory } else { $item.Parent } }
 }
-function Assert-HostPayload([string]$package) {
-    $payload = Join-Path $package 'host/x86'
+function Assert-HostPayload([string]$package, $Target) {
+    $payload = Join-Path $package $Target.payload.packageDirectory
     $manifest = Join-Path $payload 'extension.vsixmanifest'
     $assembly = Join-Path $payload 'TwinCatAssistant.IdeHost.dll'
-    if (-not (Test-Path $manifest -PathType Leaf) -or -not (Test-Path $assembly -PathType Leaf)) { throw 'Package requires host/x86/extension.vsixmanifest and host/x86/TwinCatAssistant.IdeHost.dll.' }
+    if (-not (Test-Path -LiteralPath $manifest -PathType Leaf) -or -not (Test-Path -LiteralPath $assembly -PathType Leaf)) { throw "Host payload files are missing for $($Target.id)." }
     [xml]$xml = Get-Content -LiteralPath $manifest -Raw
     $identity = $xml.SelectSingleNode("//*[local-name()='Metadata']/*[local-name()='Identity']")
-    $target = $xml.SelectSingleNode("//*[local-name()='InstallationTarget']")
-    $arch = if ($target) { $target.SelectSingleNode("*[local-name()='ProductArchitecture']") } else { $null }
-    if (-not $identity -or $identity.Id -cne 'TwinCatAssistant.Native.X86' -or -not $target -or $target.Id -cne 'Microsoft.VisualStudio.IntegratedShell' -or -not $arch -or $arch.InnerText -cne 'x86') { throw 'Invalid x86 VSIX identity or target.' }
+    $installation = $xml.SelectNodes("//*[local-name()='InstallationTarget']")
+    $arch = if ($installation.Count -eq 1) { $installation[0].SelectSingleNode("*[local-name()='ProductArchitecture']") }
+    $expected = $Target.payload.vsixInstallationTarget
+    if (-not $identity -or $identity.GetAttribute('Id') -cne $Target.payload.identity -or
+        -not $arch -or $arch.InnerText -cne $expected.productArchitecture -or
+        $installation[0].GetAttribute('Id') -cne $expected.id -or $installation[0].GetAttribute('Version') -cne $expected.versionRange) {
+        throw "Invalid VSIX identity or installation target for $($Target.id)."
+    }
     if (@(Get-ChildItem -LiteralPath $package -Recurse -Force -File | Where-Object { $_.Name -ieq 'TCatSysManagerLib.dll' -or $_.Extension -ieq '.vsix' }).Count) { throw 'Package must not contain Beckhoff interop or opaque VSIX archives.' }
     foreach ($reserved in @('.assistant-owner','assistant-installation.json')) { if (Test-Path (Join-Path $payload $reserved)) { throw 'Reserved installer metadata in host payload.' } }
     return $payload
@@ -49,8 +54,9 @@ function Get-TreeDigest([string]$path) {
     foreach ($d in @(Get-ChildItem -LiteralPath $path -Force -Directory -Recurse)) { if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked payload rejected.' } }
     return ($entries -join "`n")
 }
-function Assert-ExtensionSnapshot([string]$versionDir, [string]$interop, [string]$targetId, [string]$version) {
-    $source = Join-Path $versionDir 'application/host/x86'
+function Assert-ExtensionSnapshot([string]$versionDir, [string]$interop, $Target, [string]$version) {
+    $source = Join-Path (Join-Path $versionDir 'application') $Target.payload.packageDirectory
+    $targetId = $Target.id
     $snapshot = Join-Path $versionDir 'extension'
     Assert-NoLinks $snapshot
     $sourceFiles = @(Get-ChildItem -LiteralPath $source -Recurse -File -Force)
@@ -67,10 +73,10 @@ function Assert-ExtensionSnapshot([string]$versionDir, [string]$interop, [string
     if ($selection.schemaVersion -ne 1 -or $selection.targetId -cne $targetId -or $selection.version -cne $version -or $selection.applicationRoot -cne (Join-Path $versionDir 'application')) { throw 'Invalid application selection.' }
     $null = Get-TreeDigest $snapshot
 }
-function Assert-HostClosed([string]$hostRoot) {
-    $executable = Join-Path $hostRoot 'Common7/IDE/TcXaeShell.exe'
-    foreach ($process in @(Get-Process -Name TcXaeShell -ErrorAction SilentlyContinue)) {
-        if (-not $process.Path -or [string]::Equals($process.Path,$executable,[StringComparison]::OrdinalIgnoreCase)) { throw 'Close the selected TcXaeShell and retry; the installer will not close it.' }
+function Assert-HostClosed([string]$executable) {
+    $name = [IO.Path]::GetFileNameWithoutExtension($executable)
+    foreach ($process in @(Get-Process -Name $name -ErrorAction SilentlyContinue)) {
+        if ([string]::Equals($process.Path,$executable,[StringComparison]::OrdinalIgnoreCase)) { throw 'Close the selected TcXaeShell and retry.' }
     }
 }
 function Initialize-UninstallNative {
@@ -718,14 +724,23 @@ function Assert-RecordedPolicyVolumePath([string]$installVolume, $state) {
         throw 'Install root overlaps the recorded policy StateRoot volume path.'
     }
 }
+function Assert-InstalledHost($State, [string]$TargetId, [string]$HostId, [string]$HostRoot, [string]$Extension) {
+    if ($State.targetId -isnot [string] -or $State.targetId -cne $TargetId -or
+        $State.hostRoot -isnot [string] -or $State.hostRoot -ine $HostRoot -or
+        ($State.PSObject.Properties['hostId'] -and ($State.hostId -isnot [string] -or $State.hostId -cne $HostId)) -or
+        ($State.PSObject.Properties['extensionDirectory'] -and ($State.extensionDirectory -isnot [string] -or $State.extensionDirectory -ine $Extension))) {
+        throw 'Installation belongs to another host.'
+    }
+}
+
 function Remove-HostInstallation([string]$installRoot, [string]$hostRoot, [string]$extension, [string]$marker,
-                                 [string]$targetId, [string]$policyStateRoot, [string]$injectFailure) {
+                                 [string]$targetId, [string]$hostId, [string]$executable, [string]$policyStateRoot, [string]$injectFailure) {
     Initialize-UninstallNative
     $root = [TwinCatAssistant.Installer.UninstallRoot]::Pin($installRoot)
     $live = $null
     try {
         Assert-UninstallRoot $root.VolumePath $hostRoot @($policyStateRoot)
-        Assert-HostClosed $hostRoot
+        Assert-HostClosed $executable
         $root.CaptureTree()
         if ($root.ReadMetadata('.assistant-install-root') -cne 'TwinCatAssistant installation v1') {
             throw 'Refusing unowned installation root.'
@@ -733,8 +748,7 @@ function Remove-HostInstallation([string]$installRoot, [string]$hostRoot, [strin
         $state = $root.ReadMetadata('state.json') | ConvertFrom-Json
         if (-not $state -or $state.current -isnot [string] -or $state.current -cnotmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*\z' -or
             $state.current.EndsWith('.')) { throw 'Invalid installed version.' }
-        if ($state.targetId -isnot [string] -or $state.targetId -cne $targetId -or $state.hostRoot -isnot [string] -or
-            -not [string]::Equals($state.hostRoot, $hostRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Installation belongs to another host.' }
+        Assert-InstalledHost $state $targetId $hostId $hostRoot $extension
         Assert-RecordedPolicyVolumePath $root.VolumePath $state
         if ($state.PSObject.Properties['policyStateRoot']) { Assert-UninstallRoot $root.VolumePath $hostRoot @($state.policyStateRoot) }
 
@@ -756,7 +770,7 @@ function Remove-HostInstallation([string]$installRoot, [string]$hostRoot, [strin
             $old = Join-Path $hostRoot ('.assistant-old-' + [guid]::NewGuid().ToString('N'))
         }
 
-        Assert-HostClosed $hostRoot
+        Assert-HostClosed $executable
         $markerFile = Get-Item -LiteralPath $marker -Force
         $markerTime = $markerFile.LastWriteTimeUtc
         $journalData = @{ action='Uninstall'; hostRoot=$hostRoot; extension=$extension; old=$old; marker=$marker; markerTimeUtc=$markerTime }
@@ -811,9 +825,17 @@ function Invoke-HostTransaction {
     $hostRoot = (Resolve-Path -LiteralPath $HostRoot).Path.TrimEnd('\')
     Assert-NoLinks $hostRoot
     $installRoot = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
-    $extension = Join-Path $hostRoot $Target.payload.installDirectory
-    $marker = Join-Path $hostRoot $Target.payload.configurationChangedMarker
-    if ($Target.id -cne 'tcxaeshell-x86-tc4024' -or $Target.payload.installMethod -cne 'unpacked-extension-directory' -or $Target.payload.installDirectory -cne 'Common7\IDE\Extensions\TwinCatAssistant.Native.X86' -or $Target.payload.configurationChangedMarker -cne 'Common7\IDE\Extensions\extensions.configurationchanged') { throw 'Unsupported target paths.' }
+    $targetPayload = $Target.payload
+    if ($Target.status -cne 'alpha-target' -or $targetPayload.installMethod -cne 'unpacked-extension-directory' -or
+        $targetPayload.packageDirectory -cnotmatch '^host/(x86|amd64)\z' -or
+        $targetPayload.identity -cnotmatch '^TwinCatAssistant\.Native\.(X86|Amd64)\z' -or
+        $targetPayload.installDirectory -cne "Common7\IDE\Extensions\$($targetPayload.identity)" -or
+        $targetPayload.configurationChangedMarker -cne 'Common7\IDE\Extensions\extensions.configurationchanged' -or
+        $Target.match.executableName -cne 'TcXaeShell.exe' -or $Target.match.registryKey.path -notmatch '^SOFTWARE\\Beckhoff\\(TcXaeShell\\(?:15|17)\.0)\z') { throw 'Unsupported target paths.' }
+    $hostId = 'tcxaeshell:' + $Target.match.registryKey.path.Substring('SOFTWARE\Beckhoff\'.Length)
+    $executable = Join-Path $hostRoot "Common7\IDE\$($Target.match.executableName)"
+    $extension = Join-Path $hostRoot $targetPayload.installDirectory
+    $marker = Join-Path $hostRoot $targetPayload.configurationChangedMarker
     if ($installRoot.StartsWith((Join-Path $hostRoot 'Common7\IDE\Extensions') + '\',[StringComparison]::OrdinalIgnoreCase) -or $installRoot -eq (Join-Path $hostRoot 'Common7\IDE\Extensions') -or $installRoot -eq $hostRoot) { throw 'Install root must be outside host extensions.' }
     if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) { throw 'Host configuration marker is missing.' }
     Assert-NoLinks $marker
@@ -821,7 +843,7 @@ function Invoke-HostTransaction {
     if ($Action -eq 'Uninstall') {
         if (Test-Path -LiteralPath $hostLockPath) { Assert-NoLinks $hostLockPath }
         $hostLock = [IO.File]::Open($hostLockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
-        try { Remove-HostInstallation $installRoot $hostRoot $extension $marker $Target.id $PolicyStateRoot $InjectFailure }
+        try { Remove-HostInstallation $installRoot $hostRoot $extension $marker $Target.id $hostId $executable $PolicyStateRoot $InjectFailure }
         finally { $hostLock.Dispose() }
         return
     }
@@ -846,7 +868,7 @@ function Invoke-HostTransaction {
         $statePath = Join-Path $installRoot 'state.json'
         $state = if (Test-Path $statePath) { Get-Content $statePath -Raw | ConvertFrom-Json } else { $null }
         if ($state -and ($state.current -cnotmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*$' -or $state.current.EndsWith('.'))) { throw 'Invalid installed version.' }
-        if ($state -and ($state.hostRoot -cne $hostRoot -or $state.targetId -cne $Target.id)) { throw 'Installation belongs to another host.' }
+        if ($state) { Assert-InstalledHost $state $Target.id $hostId $hostRoot $extension }
         if ($Action -eq 'Rollback' -and $PolicyStateRoot) {
             Assert-PolicyRollbackOwner $state $PolicyStateRoot
         }
@@ -889,7 +911,7 @@ function Invoke-HostTransaction {
         } elseif ($state) { throw 'Managed extension is missing.' }
         if ($Action -eq 'Install') {
             $m = Test-ApplicationPackage $Package
-            $payload = Assert-HostPayload $Package
+            $payload = Assert-HostPayload $Package $Target
             Assert-Interop (Join-Path $payload 'TwinCatAssistant.IdeHost.dll') $Interop
             $version = $m.version
             if ($version -cnotmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*$' -or $version.EndsWith('.')) { throw 'Invalid version.' }
@@ -909,12 +931,12 @@ function Invoke-HostTransaction {
             $version = [string]$state.previous
             $versionDir = Join-Path $versions $version
             $null = Test-ApplicationPackage (Join-Path $versionDir 'application')
-            $payload = Assert-HostPayload (Join-Path $versionDir 'application')
+            $payload = Assert-HostPayload (Join-Path $versionDir 'application') $Target
             Assert-Interop (Join-Path $payload 'TwinCatAssistant.IdeHost.dll') $Interop
             if (-not (Test-Path (Join-Path $versionDir 'extension/.assistant-owner'))) { throw 'Previous extension snapshot missing.' }
             if ((Get-FileHash $Interop).Hash -cne (Get-FileHash (Join-Path $versionDir 'extension/TCatSysManagerLib.dll')).Hash) { throw 'Installed interop changed; rollback needs review.' }
         }
-        Assert-ExtensionSnapshot $versionDir $Interop $Target.id $version
+        Assert-ExtensionSnapshot $versionDir $Interop $Target $version
         $stage = Join-Path $hostRoot ('.assistant-stage-' + [guid]::NewGuid().ToString('N'))
         $old = Join-Path $hostRoot ('.assistant-old-' + [guid]::NewGuid().ToString('N'))
         Copy-Item -LiteralPath (Join-Path $versionDir 'extension') -Destination $stage -Recurse
@@ -924,11 +946,11 @@ function Invoke-HostTransaction {
         [IO.File]::WriteAllText($journal,($journalData | ConvertTo-Json),[Text.UTF8Encoding]::new($false))
         $movedOld = $false; $movedNew = $false; $markerTime = $null; $bak = $null
         try {
-            Assert-HostClosed $hostRoot
+            Assert-HostClosed $executable
             if ($Action -eq 'Rollback' -and $PolicyStateRoot) {
                 $currentApplication = Join-Path $versions "$($state.current)/application"
                 $policySession = Start-PolicyRollback $currentApplication (Join-Path $versionDir 'application') $PolicyStateRoot $installRoot
-                Assert-HostClosed $hostRoot
+                Assert-HostClosed $executable
                 if ($policySession -and $policySession.HasExited) { throw 'Policy helper exited before the swap.' }
                 if ($policySession -and $InjectFailure -eq 'after-policy') { throw 'Injected failure after policy downgrade.' }
             }
@@ -937,7 +959,7 @@ function Invoke-HostTransaction {
             if ($InjectFailure -eq 'after-swap') { throw 'Injected failure.' }
             $markerTime = (Get-Item -LiteralPath $marker).LastWriteTimeUtc
             (Get-Item -LiteralPath $marker).LastWriteTimeUtc = [DateTime]::UtcNow
-            $newState = $policyBinding + @{ targetId=$Target.id;hostRoot=$hostRoot;current=$version;previous=$(if ($state) {$state.current} else {$null}) }
+            $newState = $policyBinding + @{ targetId=$Target.id;hostId=$hostId;hostRoot=$hostRoot;extensionDirectory=$extension;current=$version;previous=$(if ($state) {$state.current} else {$null}) }
             $tempState = Join-Path $installRoot ('.state-' + [guid]::NewGuid().ToString('N'))
             [IO.File]::WriteAllText($tempState,($newState | ConvertTo-Json),[Text.UTF8Encoding]::new($false))
             if (Test-Path $statePath) { $bak = $tempState + '.bak'; [IO.File]::Replace($tempState,$statePath,$bak) } else { [IO.File]::Move($tempState,$statePath) }

@@ -14,7 +14,8 @@ if ($PSBoundParameters.ContainsKey('SigningConfig')) { $signing.SigningConfig = 
 $configuredPath = if ($signing.ContainsKey('SigningConfig')) { $SigningConfig } else { $env:TWINCAT_ASSISTANT_SIGNING_CONFIG }
 $config = Read-ReleaseSigningConfig $configuredPath
 $m = Test-ApplicationPackage $PackageDirectory
-$null = Assert-HostPayload $PackageDirectory
+$targetsPath = Join-Path $PSScriptRoot '../native/host-targets.json'
+Assert-InstallerPackagePayloads $PackageDirectory $targetsPath
 if (-not [IO.Path]::IsPathRooted($OutputDirectory)) { throw 'OutputDirectory must be absolute.' }
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 if (-not (Test-Path -LiteralPath $compiler)) { throw '.NET Framework C# compiler is required on the build machine.' }
@@ -29,6 +30,7 @@ try {
  $stagedPackage = Join-Path $temp 'package'
  Copy-Item -LiteralPath $PackageDirectory -Destination $stagedPackage -Recurse
  $null = Test-ApplicationPackage $stagedPackage
+ Assert-InstallerPackagePayloads $stagedPackage $targetsPath
  $providers = @(Get-PackagedEngineeringProviders $stagedPackage)
  if ($RequireSigning -or $config['Mode'] -ne 'None') {
   $binaries = @($packageBinaries | ForEach-Object { Join-Path $stagedPackage $_ }) + $providers
@@ -39,7 +41,7 @@ try {
   $source = if ($name -eq 'Get-AssistantHostInventory.ps1') { $name } else { "installer/$name" }
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot $source) -Destination $temp
  }
- Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../native/host-targets.json') -Destination $temp
+ Copy-Item -LiteralPath $targetsPath -Destination $temp
  $stagedScripts = @($installerScripts | ForEach-Object { Join-Path $temp $_ })
  $null = & "$PSScriptRoot/Sign-ReleaseArtifact.ps1" @signing -Path $stagedScripts
  $info = Join-Path $temp 'setup-info.json'

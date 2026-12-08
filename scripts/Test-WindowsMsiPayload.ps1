@@ -193,7 +193,8 @@ try {
     foreach ($sequence in @($execute, $ui)) {
         foreach ($property in @('INSTALLROOT','HOSTID')) {
             $row = $sequence["Set$property"]
-            if (!$row -or $row[1] -cne "SAVED$property AND NOT $property" -or
+            $condition = if ($property -eq 'HOSTID') { 'Installed AND SAVEDHOSTID AND NOT HOSTID' } else { 'SAVEDINSTALLROOT AND NOT INSTALLROOT' }
+            if (!$row -or $row[1] -cne $condition -or
                 [int]$row[2] -ge [int]$sequence['CostFinalize'][2]) {
                 throw "Unexpected MSI saved selection condition: $property"
             }
@@ -270,7 +271,7 @@ try {
     $package = Join-Path $expanded 'package'
     Assert-ReleaseManifestHash $package $ExpectedManifestSha256
     $manifest = Test-ApplicationPackage $package
-    $null = Assert-HostPayload $package
+    Assert-InstallerPackagePayloads $package (Join-Path $PSScriptRoot '../native/host-targets.json')
     if ($info.schemaVersion -ne 1 -or $info.version -cne $manifest.version -or
         $properties['ASSISTANTPACKAGEVERSION'] -cne $manifest.version -or
         $properties['ProductVersion'] -cne (Get-ReleaseNumericVersion $manifest.version) -or

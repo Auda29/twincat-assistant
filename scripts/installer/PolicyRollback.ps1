@@ -1,7 +1,8 @@
 Set-StrictMode -Version Latest
 function Start-PolicyRollback([string]$CurrentApplication,[string]$TargetApplication,[string]$StateRoot,[string]$InstallRoot) {
     # Validate every byte before executing the CURRENT package. Never load any
-    # executable, module or path supplied by an operator configuration.
+    # executable, module or path supplied by an operator configuration. The
+    # helper checks the installed target ID in state.json for either host architecture.
     $currentManifest = Test-ApplicationPackage $CurrentApplication
     $targetManifest = Test-ApplicationPackage $TargetApplication
     $embedded = 'runtime/mcp/knowledge/python/python.exe'

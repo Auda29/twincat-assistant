@@ -76,7 +76,7 @@ class Bootstrap {
   }
  }
  internal sealed class InstallationInfo {
-  internal string Current, Previous;
+  internal string Current, Previous, HostId, TargetId;
   internal bool Pending;
  }
  // Display-only metadata. The transaction repeats all ownership, Host and hash checks.
@@ -106,16 +106,23 @@ class Bootstrap {
   object previous; value.TryGetValue("previous", out previous);
   if (previous != null && !ValidVersion(previous)) throw new IOException("Vorherige Version konnte nicht gelesen werden.");
   var pending = Path.Combine(root, "transaction.pending");
-  return new InstallationInfo { Current = (string)value["current"], Previous = previous as string, Pending = File.Exists(pending) || Directory.Exists(pending) };
+  object hostId, targetId;
+  value.TryGetValue("hostId", out hostId); value.TryGetValue("targetId", out targetId);
+  return new InstallationInfo { Current = (string)value["current"], Previous = previous as string,
+   HostId = hostId as string, TargetId = targetId as string, Pending = File.Exists(pending) || Directory.Exists(pending) };
  }
  // Shared with payload verification; this helper never starts installation.
  internal static void ExtractPayload(Stream input, string dir) {
+  ExtractArchive(input, dir, null);
+ }
+ static void ExtractArchive(Stream input, string dir, HashSet<string> include) {
   Directory.CreateDirectory(dir);
   using (var archive = new ZipArchive(input, ZipArchiveMode.Read)) {
    foreach (var e in archive.Entries) {
     // Framework ZIPs on Windows can use backslashes, including empty folders.
     // Classify and resolve the same normalized name before opening any file.
     var name = e.FullName.Replace('\\', '/');
+    if (include != null && !include.Contains(name)) continue;
     var target = Path.GetFullPath(Path.Combine(dir, name.Replace('/', Path.DirectorySeparatorChar)));
     if (!target.StartsWith(dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new Exception("Invalid archive path");
     if (name.EndsWith("/")) { Directory.CreateDirectory(target); continue; }
@@ -126,14 +133,35 @@ class Bootstrap {
  }
  // Wizard and command line share the existing package/host transaction.
  internal static int Run(string[] args, Action<string> report) {
+  return RunInstaller(args, report, false);
+ }
+ internal sealed class HostOption {
+  public string hostId { get; set; }
+  public string targetId { get; set; }
+  public string architecture { get; set; }
+  public string shellVersion { get; set; }
+  public override string ToString() { return "TcXaeShell " + shellVersion + (architecture == "amd64" ? " (64-bit)" : " (32-bit)"); }
+ }
+ internal static HostOption[] ListHosts() {
+  var output = new StringBuilder();
+  if (RunInstaller(new[] { "-ListHosts" }, line => { lock (output) { output.AppendLine(line); } }, true) != 0)
+   throw new IOException("Host discovery failed.");
+  var options = new JavaScriptSerializer().Deserialize<HostOption[]>(output.ToString());
+  Array.Sort(options, (a, b) => (b.architecture == "amd64").CompareTo(a.architecture == "amd64"));
+  return options;
+ }
+ static int RunInstaller(string[] args, Action<string> report, bool inventoryOnly) {
   string dir = Path.Combine(Path.GetTempPath(), "twincat-installer-" + Guid.NewGuid().ToString("N"));
   bool created = false;
   try {
-   report("Anwendungspaket wird entpackt. Das kann einige Minuten dauern ...");
+   if (!inventoryOnly) report("Anwendungspaket wird entpackt. Das kann einige Minuten dauern ...");
    CreatePrivateExtractionDirectory(dir);
    created = true;
-   using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip")) ExtractPayload(input, dir);
-   report("Voraussetzungen und Paket werden geprueft ...");
+   var inventoryFiles = inventoryOnly ? new HashSet<string>(StringComparer.Ordinal) {
+    "Invoke-Installer.ps1", "HostSelection.ps1", "Get-AssistantHostInventory.ps1", "host-targets.json"
+   } : null;
+   using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip")) ExtractArchive(input, dir, inventoryFiles);
+   if (!inventoryOnly) report("Voraussetzungen und Paket werden geprueft ...");
    var arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + Quote(Path.Combine(dir, "Invoke-Installer.ps1"));
    foreach (var arg in args) arguments += " " + Quote(arg);
    var start = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell\\v1.0\\powershell.exe"), arguments) {
@@ -158,7 +186,7 @@ class Bootstrap {
 
 class InstallerWizard : Form {
  readonly TextBox destination = new TextBox();
- readonly ComboBox action = new ComboBox();
+ readonly ComboBox action = new ComboBox(), host = new ComboBox();
  readonly Button browse = new Button(), install = new Button(), close = new Button(), openLog = new Button();
  readonly Label status = new Label();
  readonly Label packageVersion = new Label(), installedVersion = new Label(), operation = new Label();
@@ -174,10 +202,10 @@ class InstallerWizard : Form {
   using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("setup.ico"))
   using (var icon = new Icon(stream)) { Icon = (Icon)icon.Clone(); }
   Text = "TwinCAT Assistant Setup"; Font = new Font("Segoe UI", 9F);
-  AutoScaleMode = AutoScaleMode.Dpi; ClientSize = new Size(650, 620);
+  AutoScaleMode = AutoScaleMode.Dpi; ClientSize = new Size(650, 680);
   FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
   var title = new Label { Text = "TwinCAT Assistant Setup", Font = new Font(Font.FontFamily, 17F), AutoSize = true, Location = new Point(24, 22) };
-  var intro = new Label { Text = "Setup fuer TwinCAT 3.1.4024.78 / TcXaeShell x86.\r\nTwinCAT vor dem Start schliessen. Nutzerdaten bleiben erhalten.", Location = new Point(24, 65), Size = new Size(600, 45) };
+  var intro = new Label { Text = "Setup fuer TwinCAT 3.1 (4024 / 4026) und TcXaeShell (x86 / 64-Bit).\r\nBitte den ausgewaehlten Host vor der Installation schliessen.", Location = new Point(24, 65), Size = new Size(600, 45) };
   try { offeredVersion = Bootstrap.ReadSetupVersion(); } catch { offeredVersion = null; }
   packageVersion.Text = offeredVersion == null ? "Setup-Version: nicht verfuegbar" : "Setup enthaelt: " + offeredVersion;
   packageVersion.Font = new Font(Font, FontStyle.Bold); packageVersion.SetBounds(24, 116, 600, 20);
@@ -190,17 +218,23 @@ class InstallerWizard : Form {
   destination.Text = initialRoot;
   browse.Text = "Durchsuchen ..."; browse.SetBounds(519, 283, 105, 29);
   browse.Click += delegate { using (var dialog = new FolderBrowserDialog { Description = "Installationsordner auswaehlen", SelectedPath = destination.Text }) { if (dialog.ShowDialog(this) == DialogResult.OK) destination.Text = dialog.SelectedPath; } };
-  var prerequisites = new Label { Text = "Setup prueft den Host. Installation, Update und Wiederherstellung brauchen\r\ndie passende .NET-8-Laufzeit. Zur Wiederherstellung muss eine kompatible\r\nVersion mit diesem Installer installiert worden sein.", Location = new Point(24, 325), Size = new Size(600, 60) };
-  status.Text = "Bereit."; status.SetBounds(24, 395, 600, 42);
-  progress.SetBounds(24, 440, 600, 12);
-  details.SetBounds(24, 465, 600, 90); details.Multiline = true; details.ReadOnly = true; details.ScrollBars = ScrollBars.Vertical; details.BackColor = SystemColors.Window;
-  openLog.Text = "Protokoll oeffnen"; openLog.SetBounds(24, 573, 135, 30); openLog.Visible = false;
+  var hostLabel = new Label { Text = "TwinCAT-Host", Location = new Point(24, 322), AutoSize = true };
+  host.SetBounds(24, 345, 600, 27); host.DropDownStyle = ComboBoxStyle.DropDownList;
+  try { host.Items.AddRange(Bootstrap.ListHosts()); }
+  catch { status.Text = "Die TwinCAT-Hosts konnten nicht ermittelt werden."; }
+  if (host.Items.Count > 0) host.SelectedIndex = 0;
+  var prerequisites = new Label { Text = "Setup prueft den Host. Installation, Update und Wiederherstellung brauchen\r\ndie passende .NET-8-Laufzeit. Zur Wiederherstellung muss eine kompatible\r\nVersion mit diesem Installer installiert worden sein.", Location = new Point(24, 385), Size = new Size(600, 60) };
+  if (status.Text.Length == 0) status.Text = "Bereit.";
+  status.SetBounds(24, 455, 600, 42);
+  progress.SetBounds(24, 500, 600, 12);
+  details.SetBounds(24, 525, 600, 90); details.Multiline = true; details.ReadOnly = true; details.ScrollBars = ScrollBars.Vertical; details.BackColor = SystemColors.Window;
+  openLog.Text = "Protokoll oeffnen"; openLog.SetBounds(24, 633, 135, 30); openLog.Visible = false;
   openLog.Click += delegate { try { Process.Start(new ProcessStartInfo("notepad.exe", Bootstrap.Quote(logPath)) { UseShellExecute = false }); } catch (Exception e) { MessageBox.Show(this, e.Message, "Protokoll"); } };
-  install.Text = "Installieren"; install.SetBounds(354, 573, 130, 30); install.Click += BeginInstallation;
-  close.Text = "Abbrechen"; close.SetBounds(494, 573, 130, 30); close.Click += delegate { Close(); };
+  install.Text = "Installieren"; install.SetBounds(354, 633, 130, 30); install.Click += BeginInstallation;
+  close.Text = "Abbrechen"; close.SetBounds(494, 633, 130, 30); close.Click += delegate { Close(); };
   action.SelectedIndexChanged += delegate { RefreshSelection(); };
   destination.TextChanged += delegate { RefreshSelection(); };
-  Controls.AddRange(new Control[] { title, intro, packageVersion, installedVersion, operation, actionLabel, action, pathLabel, destination, browse, prerequisites, status, progress, details, openLog, install, close });
+  Controls.AddRange(new Control[] { title, intro, packageVersion, installedVersion, operation, actionLabel, action, pathLabel, destination, browse, hostLabel, host, prerequisites, status, progress, details, openLog, install, close });
   AcceptButton = install; CancelButton = close;
   RefreshSelection();
   FormClosing += delegate(object sender, FormClosingEventArgs e) { if (running) { e.Cancel = true; MessageBox.Show(this, "Bitte warten, bis der laufende Vorgang abgeschlossen ist.", "Installation laeuft"); } };
@@ -214,6 +248,20 @@ class InstallerWizard : Form {
    if (offeredVersion == null && action.SelectedIndex != 2) throw new IOException("Setup-Version ist nicht verfuegbar. Bitte Setup erneut herunterladen.");
    var root = Path.GetFullPath(destination.Text.Trim());
    var existing = Bootstrap.ReadInstallation(destination.Text.Trim());
+   if (existing != null) {
+    host.Enabled = false;
+    host.SelectedIndex = -1;
+    for (int i = 0; i < host.Items.Count; i++) {
+     var option = (Bootstrap.HostOption)host.Items[i];
+     if (option.targetId == existing.TargetId && (existing.HostId == null || option.hostId == existing.HostId)) {
+      host.SelectedIndex = i;
+      break;
+     }
+    }
+   } else {
+    if ((!host.Enabled || host.SelectedIndex < 0) && host.Items.Count > 0) host.SelectedIndex = 0;
+    host.Enabled = host.Items.Count > 1;
+   }
    installedVersion.Text = existing == null ? "Im gewaehlten Ordner ist noch keine Installation vorhanden." : "Installiert: " + existing.Current;
    if (existing != null && existing.Pending) { operation.Text = "Eine unterbrochene Installation muss zuerst wiederhergestellt werden."; return; }
    if (action.SelectedIndex == 1) {
@@ -231,11 +279,16 @@ class InstallerWizard : Form {
     operation.Text = "Update: " + existing.Current + " -> " + offeredVersion;
     install.Text = "Aktualisieren";
    }
+   if (host.SelectedItem == null) { operation.Text = "Kein passender TcXaeShell-Host fuer diesen Vorgang gefunden."; return; }
    install.Enabled = true;
   } catch {
    installedVersion.Text = "Vorhandene Version: nicht sicher ermittelbar.";
    operation.Text = "Installationsordner oder gespeicherten Installationsstatus pruefen.";
   }
+ }
+ internal string[] InstallerArguments(string selectedAction, string root) {
+  var selected = (Bootstrap.HostOption)host.SelectedItem;
+  return new[] { "-Action", selectedAction, "-InstallRoot", root, "-HostId", selected.hostId };
  }
  void BeginInstallation(object sender, EventArgs args) {
   RefreshSelection();
@@ -246,6 +299,7 @@ class InstallerWizard : Form {
    root = Path.GetFullPath(root);
   } catch (Exception e) { MessageBox.Show(this, e.Message, "Installationsordner"); return; }
   string selectedAction = action.SelectedIndex == 0 ? "Install" : action.SelectedIndex == 1 ? "Rollback" : "Uninstall";
+  var arguments = InstallerArguments(selectedAction, root);
   StreamWriter log;
   try {
    Directory.CreateDirectory(logDirectory);
@@ -253,7 +307,7 @@ class InstallerWizard : Form {
    log = new StreamWriter(logPath, false, new UTF8Encoding(false)) { AutoFlush = true };
    log.WriteLine("TwinCAT Assistant Setup: " + selectedAction + " / " + root);
   } catch (Exception e) { MessageBox.Show(this, "Protokoll konnte nicht angelegt werden: " + e.Message, "Setup"); return; }
-  running = true; destination.Enabled = action.Enabled = browse.Enabled = install.Enabled = close.Enabled = false;
+  running = true; destination.Enabled = action.Enabled = host.Enabled = browse.Enabled = install.Enabled = close.Enabled = false;
   progress.Style = ProgressBarStyle.Marquee; status.Text = "Vorgang wird vorbereitet ...";
   var worker = new BackgroundWorker();
   worker.DoWork += delegate(object s, DoWorkEventArgs e) {
@@ -261,7 +315,7 @@ class InstallerWizard : Form {
     lock (log) { log.WriteLine(line); }
     BeginInvoke((Action)delegate { details.AppendText(line + Environment.NewLine); status.Text = "Vorgang laeuft. Bitte warten ..."; });
    };
-   try { e.Result = Bootstrap.Run(new string[] { "-Action", selectedAction, "-InstallRoot", root }, report); }
+   try { e.Result = Bootstrap.Run(arguments, report); }
    finally { log.Dispose(); }
   };
   worker.RunWorkerCompleted += delegate(object s, RunWorkerCompletedEventArgs e) {

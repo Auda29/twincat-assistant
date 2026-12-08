@@ -17,14 +17,23 @@ New-Item -ItemType Directory -Path $fixture -Force | Out-Null
 # backslash-terminated entries on Windows; extraction must recognize these.
 [IO.Directory]::CreateDirectory((Join-Path $fixture 'package/upstream/node_modules/@clack')) | Out-Null
 @'
-param([Parameter(Mandatory)][ValidateSet('Install','Rollback','Uninstall')][string]$Action,
-      [Parameter(Mandatory)][string]$InstallRoot)
+[CmdletBinding(DefaultParameterSetName='Transaction')]
+param([Parameter(Mandatory, ParameterSetName='Transaction')][ValidateSet('Install','Rollback','Uninstall')][string]$Action,
+      [Parameter(Mandatory, ParameterSetName='Transaction')][string]$InstallRoot,
+      [Parameter(ParameterSetName='Transaction')][string]$HostId,
+      [Parameter(Mandatory, ParameterSetName='Inventory')][switch]$ListHosts)
+if ($ListHosts) {
+    if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'package')) { throw 'Discovery extracted the application package.' }
+    '[{"hostId":"tcxaeshell:TcXaeShell\\15.0","targetId":"tcxaeshell-x86-tc4024","architecture":"x86","shellVersion":"15.0"},{"hostId":"tcxaeshell:TcXaeShell\\17.0","targetId":"tcxaeshell64-amd64-tc4026","architecture":"amd64","shellVersion":"17.0"}]'
+    exit 0
+}
 if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'package/upstream/node_modules/@clack') -PathType Container)) { throw 'Missing extracted empty Windows directory' }
 if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'package/forward-empty') -PathType Container)) { throw 'Missing extracted empty ZIP directory' }
 if ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'package/forward-parent/data.txt')) -cne 'forward') { throw 'Changed forward-slash file' }
 if ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'package/back-parent/data.txt')) -cne 'back') { throw 'Changed backslash file' }
 Write-Output ('FIXTURE-ACTION:' + $Action)
 Write-Output ('FIXTURE-ROOT:' + $InstallRoot)
+Write-Output ('FIXTURE-HOST:' + $HostId)
 if ($InstallRoot -eq 'failure') { Write-Error 'Synthetic installer failure'; exit 7 }
 exit 0
 '@ | Set-Content -LiteralPath (Join-Path $fixture 'Invoke-Installer.ps1') -Encoding UTF8
@@ -113,6 +122,12 @@ try {
     $fields = [Reflection.BindingFlags]'Instance,NonPublic'
     $path = $wizardType.GetField('destination',$fields).GetValue($form)
     $actions = $wizardType.GetField('action',$fields).GetValue($form)
+    $picker = $wizardType.GetField('host',$fields).GetValue($form)
+    if (!$picker.Enabled -or $picker.Items.Count -ne 2 -or $picker.SelectedItem.ToString() -cne 'TcXaeShell 17.0 (64-bit)') { throw 'Unexpected fresh host picker selection.' }
+    $picker.SelectedIndex = 1
+    $arguments = $wizardType.GetMethod('InstallerArguments',$fields).Invoke($form, @('Install', $path.Text))
+    if ((Invoke-Fixture $arguments) -ne 0 -or -not [WizardOutput]::Lines.Contains('FIXTURE-HOST:tcxaeshell:TcXaeShell\15.0')) { throw 'Wizard did not forward the selected host.' }
+    Write-Host 'PASS: fresh wizard prefers Shell64 and forwards an explicit x86 choice.'
     if ($actions.Items.Count -ne 3 -or $actions.SelectedIndex -ne 0 -or $actions.Items[2] -cne 'Deinstallieren') { throw 'Unexpected wizard actions.' }
     $packageVersion = $wizardType.GetField('packageVersion',$fields).GetValue($form)
     $installedVersion = $wizardType.GetField('installedVersion',$fields).GetValue($form)
@@ -139,13 +154,14 @@ try {
         $directory = Join-Path $displayRoot $name
         [IO.Directory]::CreateDirectory($directory) | Out-Null
         [IO.File]::WriteAllText((Join-Path $directory '.assistant-install-root'),'TwinCatAssistant installation v1')
-        [IO.File]::WriteAllText((Join-Path $directory 'state.json'),(@{current=$current;previous=$previous}|ConvertTo-Json))
+        [IO.File]::WriteAllText((Join-Path $directory 'state.json'),(@{current=$current;previous=$previous;targetId='tcxaeshell-x86-tc4024'}|ConvertTo-Json))
         return $directory
     }
     Save-Wizard 'new'
     $update = Managed-Root 'update' '0.2.0-preview.6' '0.2.0-preview.5'
     $before = (Get-FileHash -LiteralPath (Join-Path $update 'state.json')).Hash
     $path.Text = $update
+    if ($picker.Enabled -or $picker.SelectedItem.ToString() -cne 'TcXaeShell 15.0 (32-bit)') { throw 'Legacy update did not retain the installed host.' }
     if ($installedVersion.Text -notmatch '0\.2\.0-preview\.6' -or $operation.Text -cne 'Update: 0.2.0-preview.6 -> 0.2.0-beta.1' -or $install.Text -ne 'Aktualisieren' -or -not $install.Enabled) { throw 'Update overview is wrong.' }
     Save-Wizard 'update'
     $actions.SelectedIndex = 1
@@ -192,7 +208,8 @@ try {
     if ($install.Visible -or $form.ExitCode -ne 0 -or
         $status.Text -cne 'Deinstallation abgeschlossen. Nutzerdaten wurden beibehalten.') { throw "Uninstall did not complete successfully: $($status.Text)" }
     $log = Get-Content -LiteralPath (Get-ChildItem -LiteralPath $logs -File).FullName
-    if ($log -cnotcontains 'FIXTURE-ACTION:Uninstall' -or $log -cnotcontains ('FIXTURE-ROOT:' + $update)) { throw 'Uninstall forwarded the wrong action or target.' }
+    if ($log -cnotcontains 'FIXTURE-ACTION:Uninstall' -or $log -cnotcontains ('FIXTURE-ROOT:' + $update) -or
+        $log -cnotcontains 'FIXTURE-HOST:tcxaeshell:TcXaeShell\15.0') { throw 'Uninstall forwarded the wrong action or target.' }
     Write-Host 'PASS: uninstall availability, selected version, action and path forwarding, and completion text.'
     Write-Host "Wizard screenshots: $displayRoot"
 } finally { $form.Dispose() }

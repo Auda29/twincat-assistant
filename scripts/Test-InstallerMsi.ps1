@@ -24,8 +24,10 @@ try {
     $package = Join-Path $work 'fixture package'
     $output = Join-Path $work 'fixture output'
     $null = [IO.Directory]::CreateDirectory((Join-Path $package 'upstream/node_modules/@clack'))
-    $null = [IO.Directory]::CreateDirectory((Join-Path $package 'host/x86'))
-    Copy-Item -LiteralPath "$PSScriptRoot/../native/IdeHost/X86/source.extension.vsixmanifest" -Destination (Join-Path $package 'host/x86/extension.vsixmanifest')
+    foreach ($architecture in @('X86','Amd64')) {
+        $hostDirectory = [IO.Directory]::CreateDirectory((Join-Path $package ('host/' + $architecture.ToLowerInvariant())))
+        Copy-Item -LiteralPath "$PSScriptRoot/../native/IdeHost/$architecture/source.extension.vsixmanifest" -Destination (Join-Path $hostDirectory.FullName 'extension.vsixmanifest')
+    }
 
     # Stand-ins for application binaries inside the ZIP. Windows Installer never loads them.
     $source = Join-Path $work 'Fixture.cs'
@@ -101,7 +103,7 @@ if ($env:PSModulePath -cne (Join-Path ([Environment]::SystemDirectory) 'WindowsP
     throw 'The wrapper inherited an untrusted PSModulePath.'
 }
 if ($Action -eq 'Install') {
-    foreach ($entry in @('package/upstream/node_modules/@clack', 'package/host/x86')) {
+    foreach ($entry in @('package/upstream/node_modules/@clack', 'package/host/x86', 'package/host/amd64')) {
         if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot $entry) -PathType Container)) { throw "Missing empty directory: $entry" }
     }
     foreach ($entry in @('package/forward.txt', 'package/backslash.txt', 'host-targets.json', 'MsiPayload.ps1')) {
@@ -148,7 +150,7 @@ Export-ModuleMember -Function Join-Path
     $hostChoice = 'tcxaeshell:TcXaeShell\15.0'
     $powershell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
     $launch = @('-NoProfile','-NonInteractive','-ExecutionPolicy','RemoteSigned','-File')
-    New-FixtureZip @('package/upstream/node_modules/@clack/', 'package\host\x86\', 'package/forward.txt', 'package\backslash.txt')
+    New-FixtureZip @('package/upstream/node_modules/@clack/', 'package\host\x86\', 'package/host/amd64/', 'package/forward.txt', 'package\backslash.txt')
     $result = & $powershell @launch $wrapper -Action Install -InstallRoot $root -HostId $hostChoice | ConvertFrom-Json
     if ([IO.File]::Exists($poisonMarker)) { throw 'The wrapper loaded a module from the inherited PSModulePath.' }
     if ($LASTEXITCODE -ne 37 -or !$result -or $result.action -cne 'Install' -or
@@ -156,6 +158,12 @@ Export-ModuleMember -Function Join-Path
         $result.localAppData -cne [Environment]::GetFolderPath('LocalApplicationData') -or
         $result.source -ceq $fixture -or (Test-Path -LiteralPath $result.source)) {
         throw "Unexpected wrapper result (exit $LASTEXITCODE, expected root $root): $($result | ConvertTo-Json -Compress)"
+    }
+    foreach ($choice in @('tcxaeshell:TcXaeShell\17.0', '')) {
+        $flags = @{InstallRoot=$root}
+        if ($choice) { $flags.HostId = $choice }
+        $result = & $powershell @launch $wrapper -Action Install @flags | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 37 -or $result.hostId -cne $choice) { throw "Unexpected MSI host selection: $($result.hostId)" }
     }
 
     [IO.File]::WriteAllText($zip, 'This is deliberately not a ZIP file.')
