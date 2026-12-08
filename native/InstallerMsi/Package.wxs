@@ -21,16 +21,16 @@
       <RegistrySearch Id="FindHostId" Root="HKLM" Key="SOFTWARE\Auda29\TwinCAT Assistant"
                       Name="HostId" Type="raw" Bitness="always64" />
     </Property>
-    <!-- Preserve the root across upgrades. The host transaction reads state.json when the caller omits HOSTID. -->
+    <!-- Preserve the root and host across upgrades and repairs. -->
     <SetProperty Id="INSTALLROOT" Value="[SAVEDINSTALLROOT]" Before="CostFinalize" Condition="SAVEDINSTALLROOT AND NOT INSTALLROOT" />
-    <SetProperty Id="HOSTID" Value="[SAVEDHOSTID]" Before="CostFinalize" Condition="Installed AND SAVEDHOSTID AND NOT HOSTID" />
+    <SetProperty Id="HOSTID" Value="[SAVEDHOSTID]" Before="CostFinalize" Condition="(Installed OR WIX_UPGRADE_DETECTED) AND SAVEDHOSTID AND NOT HOSTID" />
 
     <!-- The saved directory includes the trailing backslash added by CostFinalize.
-         Check the incoming selection before costing fills in an omitted directory. -->
+         Check incoming repair and major-upgrade selections before costing fills in an omitted directory. -->
     <SetProperty Id="RepairInstallRootWithSlash" Value="[INSTALLROOT]\" Sequence="execute" Before="RejectRepairInstallRoot"
-                 Condition="Installed AND NOT REMOVE AND INSTALLROOT" />
-    <CustomAction Id="RejectRepairInstallRoot" Error="Repair cannot change INSTALLROOT. Use the existing installation directory." />
-    <CustomAction Id="RejectRepairHostId" Error="Repair cannot change HOSTID. Use the existing host selection." />
+                 Condition="(Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE AND INSTALLROOT" />
+    <CustomAction Id="RejectRepairInstallRoot" Error="Repair and upgrade cannot change INSTALLROOT. Use the existing installation directory." />
+    <CustomAction Id="RejectRepairHostId" Error="Repair and upgrade cannot change HOSTID. Use the existing host selection." />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <!-- UI/property only. HostTransaction owns everything under this path. -->
@@ -100,9 +100,9 @@
                   Execute="rollback" Impersonate="no" Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="RejectRepairInstallRoot" Before="SetINSTALLROOT"
-              Condition="Installed AND NOT REMOVE AND INSTALLROOT AND (NOT SAVEDINSTALLROOT OR (INSTALLROOT ~&lt;&gt; SAVEDINSTALLROOT AND RepairInstallRootWithSlash ~&lt;&gt; SAVEDINSTALLROOT))" />
+              Condition="(Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE AND INSTALLROOT AND (NOT SAVEDINSTALLROOT OR (INSTALLROOT ~&lt;&gt; SAVEDINSTALLROOT AND RepairInstallRootWithSlash ~&lt;&gt; SAVEDINSTALLROOT))" />
       <Custom Action="RejectRepairHostId" Before="SetHOSTID"
-              Condition="Installed AND NOT REMOVE AND HOSTID AND (NOT SAVEDHOSTID OR HOSTID &lt;&gt; SAVEDHOSTID)" />
+              Condition="(Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE AND HOSTID AND (NOT SAVEDHOSTID OR HOSTID &lt;&gt; SAVEDHOSTID)" />
       <Custom Action="InstallHost" Before="InstallFinalize" Condition='NOT Installed AND NOT REINSTALL AND NOT REMOVE' />
       <Custom Action="CleanupUninstallStageRollback" Before="StageUninstallHost" Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
       <Custom Action="StageUninstallHost" Before="RemoveRegistryValues" Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />

@@ -75,8 +75,13 @@ function Assert-ExtensionSnapshot([string]$versionDir, [string]$interop, $Target
 }
 function Assert-HostClosed([string]$executable) {
     $name = [IO.Path]::GetFileNameWithoutExtension($executable)
+    $fullExecutable = [IO.Path]::GetFullPath($executable)
     foreach ($process in @(Get-Process -Name $name -ErrorAction SilentlyContinue)) {
-        if ([string]::Equals($process.Path,$executable,[StringComparison]::OrdinalIgnoreCase)) { throw 'Close the selected TcXaeShell and retry.' }
+        $path = $null
+        try { $path = $process.Path } catch { $path = $null }
+        if (-not $path -or [string]::Equals([IO.Path]::GetFullPath($path), $fullExecutable, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Close the selected TcXaeShell and retry.'
+        }
     }
 }
 function Initialize-UninstallNative {
@@ -949,7 +954,7 @@ function Invoke-HostTransaction {
             Assert-HostClosed $executable
             if ($Action -eq 'Rollback' -and $PolicyStateRoot) {
                 $currentApplication = Join-Path $versions "$($state.current)/application"
-                $policySession = Start-PolicyRollback $currentApplication (Join-Path $versionDir 'application') $PolicyStateRoot $installRoot
+                $policySession = Start-PolicyRollback $currentApplication (Join-Path $versionDir 'application') $PolicyStateRoot $installRoot $Target.id
                 Assert-HostClosed $executable
                 if ($policySession -and $policySession.HasExited) { throw 'Policy helper exited before the swap.' }
                 if ($policySession -and $InjectFailure -eq 'after-policy') { throw 'Injected failure after policy downgrade.' }

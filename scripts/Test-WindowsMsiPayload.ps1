@@ -167,8 +167,8 @@ try {
         SetINSTALLROOT = @(51, 'INSTALLROOT', '[SAVEDINSTALLROOT]')
         SetHOSTID = @(51, 'HOSTID', '[SAVEDHOSTID]')
         SetRepairInstallRootWithSlash = @(51, 'RepairInstallRootWithSlash', '[INSTALLROOT]\')
-        RejectRepairInstallRoot = @(19, '', 'Repair cannot change INSTALLROOT. Use the existing installation directory.')
-        RejectRepairHostId = @(19, '', 'Repair cannot change HOSTID. Use the existing host selection.')
+        RejectRepairInstallRoot = @(19, '', 'Repair and upgrade cannot change INSTALLROOT. Use the existing installation directory.')
+        RejectRepairHostId = @(19, '', 'Repair and upgrade cannot change HOSTID. Use the existing host selection.')
         InstallHost = @(3073, $util, 'WixQuietExec')
         StageUninstallHost = @(3073, $util, 'WixQuietExec')
         UninstallHost = @(3073, $util, 'WixQuietExec')
@@ -193,7 +193,7 @@ try {
     foreach ($sequence in @($execute, $ui)) {
         foreach ($property in @('INSTALLROOT','HOSTID')) {
             $row = $sequence["Set$property"]
-            $condition = if ($property -eq 'HOSTID') { 'Installed AND SAVEDHOSTID AND NOT HOSTID' } else { 'SAVEDINSTALLROOT AND NOT INSTALLROOT' }
+            $condition = if ($property -eq 'HOSTID') { '(Installed OR WIX_UPGRADE_DETECTED) AND SAVEDHOSTID AND NOT HOSTID' } else { 'SAVEDINSTALLROOT AND NOT INSTALLROOT' }
             if (!$row -or $row[1] -cne $condition -or
                 [int]$row[2] -ge [int]$sequence['CostFinalize'][2]) {
                 throw "Unexpected MSI saved selection condition: $property"
@@ -209,18 +209,18 @@ try {
         }
     }
     $repairConditions = @{
-        SetRepairInstallRootWithSlash = 'Installed AND NOT REMOVE AND INSTALLROOT'
-        RejectRepairInstallRoot = 'Installed AND NOT REMOVE AND INSTALLROOT AND (NOT SAVEDINSTALLROOT OR (INSTALLROOT ~<> SAVEDINSTALLROOT AND RepairInstallRootWithSlash ~<> SAVEDINSTALLROOT))'
-        RejectRepairHostId = 'Installed AND NOT REMOVE AND HOSTID AND (NOT SAVEDHOSTID OR HOSTID <> SAVEDHOSTID)'
+        SetRepairInstallRootWithSlash = '(Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE AND INSTALLROOT'
+        RejectRepairInstallRoot = '(Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE AND INSTALLROOT AND (NOT SAVEDINSTALLROOT OR (INSTALLROOT ~<> SAVEDINSTALLROOT AND RepairInstallRootWithSlash ~<> SAVEDINSTALLROOT))'
+        RejectRepairHostId = '(Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE AND HOSTID AND (NOT SAVEDHOSTID OR HOSTID <> SAVEDHOSTID)'
     }
     foreach ($action in $repairConditions.Keys) {
         if (!$execute[$action] -or $execute[$action][1] -cne $repairConditions[$action] -or $ui.ContainsKey($action)) {
             throw "Unexpected MSI repair selection condition: $action"
         }
     }
-    Assert-MsiOrder @('AppSearch','SetRepairInstallRootWithSlash','RejectRepairInstallRoot','SetINSTALLROOT',
+    Assert-MsiOrder @('FindRelatedProducts','AppSearch','SetRepairInstallRootWithSlash','RejectRepairInstallRoot','SetINSTALLROOT',
         'CostFinalize','WriteRegistryValues')
-    Assert-MsiOrder @('AppSearch','RejectRepairHostId','SetHOSTID','CostFinalize','WriteRegistryValues')
+    Assert-MsiOrder @('FindRelatedProducts','AppSearch','RejectRepairHostId','SetHOSTID','CostFinalize','WriteRegistryValues')
     $installCondition = 'NOT Installed AND NOT REINSTALL AND NOT REMOVE'
     $uninstallCondition = 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
     foreach ($name in @('InstallHost','StageUninstallHost','CleanupUninstallStageRollback','UninstallHost')) {
@@ -270,8 +270,13 @@ try {
     Expand-MsiPayload (Join-Path $stage 'payload.zip') $expanded
     $package = Join-Path $expanded 'package'
     Assert-ReleaseManifestHash $package $ExpectedManifestSha256
+    $stagedTargets = Join-Path $stage 'host-targets.json'
+    $sourceTargets = Join-Path $PSScriptRoot '../native/host-targets.json'
+    if ((Get-FileHash -LiteralPath $stagedTargets -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $sourceTargets -Algorithm SHA256).Hash) {
+        throw 'Staged MSI host-targets.json does not match the reviewed host target matrix.'
+    }
     $manifest = Test-ApplicationPackage $package
-    Assert-InstallerPackagePayloads $package (Join-Path $PSScriptRoot '../native/host-targets.json')
+    Assert-InstallerPackagePayloads $package $stagedTargets
     if ($info.schemaVersion -ne 1 -or $info.version -cne $manifest.version -or
         $properties['ASSISTANTPACKAGEVERSION'] -cne $manifest.version -or
         $properties['ProductVersion'] -cne (Get-ReleaseNumericVersion $manifest.version) -or

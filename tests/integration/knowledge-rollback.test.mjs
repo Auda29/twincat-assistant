@@ -84,7 +84,13 @@ async function packaged(application, version, entries, revision) {
   await createManifest(application, { version, architecture: process.arch });
 }
 
-test('0.2.1 policy rollback accepts each supported host target', { skip: process.platform !== 'win32' }, async t => {
+async function writeExtensionSelector(application, version, targetId) {
+  await json(join(dirname(application), 'extension', 'assistant-installation.json'), {
+    schemaVersion: 1, targetId, version, applicationRoot: application,
+  });
+}
+
+test('0.2.1 policy rollback and managed relocation accept each supported host target and reject mismatches', { skip: process.platform !== 'win32' }, async t => {
   const installation = await mkdtemp(join(tmpdir(), 'tc-rollback-targets-'));
   try {
     await cp(resolve('node_modules'), join(installation, 'node_modules'), {
@@ -98,22 +104,59 @@ test('0.2.1 policy rollback accepts each supported host target', { skip: process
     await write(join(installation, '.assistant-install-root'), 'TwinCatAssistant installation v1');
     await packaged(current, currentVersion, entries);
     await packaged(target, previousVersion, entries, '9bf728aeb6ce378a1a0ca37b380bf2b93645476d');
-    const select = targetId => json(join(installation, 'state.json'), { targetId, current: currentVersion, previous: previousVersion });
-    const rollback = () => exec(join(current, 'runtime/node/node.exe'), [
+    const select = async targetId => {
+      await json(join(installation, 'state.json'), { targetId, current: currentVersion, previous: previousVersion });
+      await writeExtensionSelector(current, currentVersion, targetId);
+      await writeExtensionSelector(target, previousVersion, targetId);
+    };
+    const rollback = (profile, expectedTargetId) => exec(join(current, 'runtime/node/node.exe'), [
       '--input-type=module', '-e', imports + `
         const { holdPolicyRollback } = await source('rollback-policy');
-        await holdPolicyRollback({ state, target: args[0], installation: args[1] }, () => console.log('ready'));
-      `, current, join(installation, 'profile'), target, installation,
+        await holdPolicyRollback({ state, target: args[0], installation: args[1], ...(args[2] ? { targetId: args[2] } : {}) }, () => console.log('ready'));
+      `, current, profile, target, installation, ...(expectedTargetId ? [expectedTargetId] : []),
     ], { windowsHide: true, timeout: 60000 });
+    const solution = join(installation, 'Synthetic.sln');
+    const project = join(installation, 'Synthetic.plcproj');
+    const owningProject = join(installation, 'Synthetic.tsproj');
+    for (const path of [solution, project, owningProject]) await write(path, 'synthetic');
     for (const id of ['tcxaeshell-x86-tc4024', 'tcxaeshell-x86-tc4026', 'tcxaeshell64-amd64-tc4026']) {
       await t.test(id, async () => {
+        const profile = join(installation, 'profile-' + id);
         await select(id);
-        assert.equal((await rollback()).stdout.trim(), 'ready');
+        // Exercise managed profile relocation across an upgrade on each target.
+        await json(join(installation, 'state.json'), { targetId: id, current: previousVersion, previous: null });
+        await exec(join(target, 'runtime/node/node.exe'), [
+          '--input-type=module', '-e', imports + `const { initializeState } = await source('state'); await initializeState(state, {});`,
+          target, profile,
+        ], { windowsHide: true, timeout: 60000 });
+        const before = JSON.parse((await exec(join(target, 'runtime/node/node.exe'), [
+          '--input-type=module', '-e', imports + prepare, target, profile, solution, project, owningProject,
+        ], { windowsHide: true, timeout: 60000 })).stdout);
+        await select(id);
+        const after = JSON.parse((await exec(join(current, 'runtime/node/node.exe'), [
+          '--input-type=module', '-e', imports + prepare, current, profile, solution, project, owningProject,
+        ], { windowsHide: true, timeout: 60000 })).stdout);
+        assert.equal(after.workspace, before.workspace);
+        const relocated = JSON.parse((await exec(join(current, 'runtime/node/node.exe'), [
+          '--input-type=module', '-e', imports + inspect, current, profile,
+        ], { windowsHide: true, timeout: 60000 })).stdout);
+        assert.equal(relocated.configurationCurrent, true);
+        assert.equal(relocated.executable, join(current, EMBEDDED_PYTHON));
+        assert.equal((await rollback(profile, id)).stdout.trim(), 'ready');
       });
     }
+    await t.test('refuses a supported-to-supported target mismatch between state and retained extension selector', async () => {
+      await select('tcxaeshell64-amd64-tc4026');
+      await writeExtensionSelector(target, previousVersion, 'tcxaeshell-x86-tc4026');
+      await assert.rejects(() => rollback(join(installation, 'profile-mismatch'), 'tcxaeshell64-amd64-tc4026'), /Rollback selection mismatch/);
+    });
+    await t.test('refuses a supported-to-supported expected targetId mismatch', async () => {
+      await select('tcxaeshell64-amd64-tc4026');
+      await assert.rejects(() => rollback(join(installation, 'profile-expected'), 'tcxaeshell-x86-tc4026'), /Rollback selection mismatch/);
+    });
     await t.test('refuses an unrecognized host target', async () => {
       await select('visualstudio-2022-amd64');
-      await assert.rejects(rollback, /Rollback selection mismatch/);
+      await assert.rejects(() => rollback(join(installation, 'profile-unknown')), /Rollback selection mismatch/);
     });
   } finally { await rm(installation, cleanup); }
 });
@@ -158,6 +201,8 @@ test('C0, Beta 6–17 and 0.2.0 round-trip through the current policy', {
           await write(join(installation,'.assistant-install-root'), 'TwinCatAssistant installation v1');
           await packaged(old, oldVersion, [...new Set([oldEntry, EMBEDDED_PYTHON, KNOWLEDGE_MODULE])], revision);
           await packaged(current, candidateVersion, [EMBEDDED_PYTHON, KNOWLEDGE_MODULE]);
+          await writeExtensionSelector(old, oldVersion, 'tcxaeshell-x86-tc4024');
+          await writeExtensionSelector(current, candidateVersion, 'tcxaeshell-x86-tc4024');
           await select(oldVersion, null);
           await run(old, `const { initializeState } = await source('state'); await initializeState(state,{}); console.log('{}');`);
           const before = await run(old, prepare, solution, project);

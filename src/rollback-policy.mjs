@@ -66,7 +66,20 @@ async function directory(path) {
 async function exists(path) {
  try { await lstat(path); return true; } catch(e) { if(e.code==='ENOENT') return false; throw e; }
 }
-export async function verifyRollbackTarget(target, installation) {
+async function verifyExtensionSelector(appRoot, version, targetId) {
+ const extDir = join(dirname(appRoot), 'extension');
+ await directory(extDir);
+ const selectorPath = join(extDir, 'assistant-installation.json');
+ const stat = await lstat(selectorPath);
+ if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536) throw new Error('Invalid rollback extension selector');
+ const selector = await readJsonFile(selectorPath);
+ if (!selector || typeof selector !== 'object' || Array.isArray(selector)
+   || selector.schemaVersion !== 1 || selector.targetId !== targetId
+   || selector.version !== version || !equalPath(selector.applicationRoot, appRoot)) {
+   throw new Error('Rollback selection mismatch');
+ }
+}
+export async function verifyRollbackTarget(target, installation, expectedTargetId) {
  if (!requirePackage || !equalPath(process.execPath,join(applicationRoot,'runtime/node/node.exe'))) throw new Error('Use the currently installed verified runtime');
  await verifyPackageIfPresent();
  for (const p of [installation,join(installation,'versions'),dirname(applicationRoot),applicationRoot,dirname(target),target]) await directory(p);
@@ -78,9 +91,12 @@ export async function verifyRollbackTarget(target, installation) {
  if ((await readFile(join(installation,'.assistant-install-root'),'utf8')) !== 'TwinCatAssistant installation v1') throw new Error('Unowned rollback installation');
  const selected=await readJsonFile(join(installation,'state.json'));
  const current=await verifyManifest(applicationRoot), old=await verifyManifest(target);
- if (!SUPPORTED_TARGETS.has(selected.targetId) || selected.current!==current.version || selected.previous!==old.version
+ if (!SUPPORTED_TARGETS.has(selected.targetId) || (expectedTargetId !== undefined && selected.targetId !== expectedTargetId)
+   || selected.current!==current.version || selected.previous!==old.version
    || dirname(target).split(/[\\/]/).at(-1)!==old.version || dirname(applicationRoot).split(/[\\/]/).at(-1)!==current.version
    || old.architecture!==current.architecture || old.platform!==current.platform) throw new Error('Rollback selection mismatch');
+ await verifyExtensionSelector(applicationRoot, current.version, selected.targetId);
+ await verifyExtensionSelector(target, old.version, selected.targetId);
  if (!same(await readJsonFile(join(target,'src/package-runtime.json')),{version:1})) throw new Error('Invalid rollback package marker');
  const required=['runtime/node/node.exe','src/knowledge-client.mjs','runtime/mcp/engineering/packages/mcp/dist/index.js'];
  for(const m of [current,old]) if(required.some(p=>!m.files.some(f=>f.path===p))) throw new Error('Missing rollback entrypoint');
@@ -182,9 +198,10 @@ async function projectPlan(parent, entry, packages) {
  const previous=(value,config)=>known(config,full(value),workspace,packages)?[config]:[];
  return {workspace,receipt,after,configuration,previous,engineeringConfig,downgradeEngineering,plcOnly,key:projectKey(receipt.solution,receipt.project)};
 }
-export async function holdPolicyRollback({state,target,installation}, ready) {
+export async function holdPolicyRollback({state,target,installation,targetId}, ready) {
  for(const value of [state,target,installation]) if(typeof value!=='string' || !isAbsolute(value) || value.length>2048 || value.includes('\0')) throw new Error('Absolute rollback paths required');
- const packages=await verifyRollbackTarget(resolve(target),resolve(installation));
+ if(targetId !== undefined && typeof targetId !== 'string') throw new Error('Invalid rollback target');
+ const packages=await verifyRollbackTarget(resolve(target),resolve(installation),targetId);
  const paths=statePaths(state);
  try { await lstat(paths.root); } catch(e) { if(e.code==='ENOENT') return ready(); throw e; }
  await directory(paths.root);
@@ -236,7 +253,8 @@ async function main() {
  const first=await iterator.next();
  if(first.done || first.value.length>8192) throw new Error('Bounded rollback request required');
  const request=JSON.parse(first.value);
- if(Object.keys(request).sort().join(',')!=='installation,state,target') throw new Error('Unknown rollback request');
+ const keys=Object.keys(request).sort().join(',');
+ if(keys!=='installation,state,target' && keys!=='installation,state,target,targetId') throw new Error('Unknown rollback request');
  try {
   await holdPolicyRollback(request,async()=>{
    process.stdout.write('{"status":"policy-ready"}\n');

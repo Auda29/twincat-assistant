@@ -1,5 +1,5 @@
 Set-StrictMode -Version Latest
-function Start-PolicyRollback([string]$CurrentApplication,[string]$TargetApplication,[string]$StateRoot,[string]$InstallRoot) {
+function Start-PolicyRollback([string]$CurrentApplication,[string]$TargetApplication,[string]$StateRoot,[string]$InstallRoot,[string]$TargetId) {
     # Validate every byte before executing the CURRENT package. Never load any
     # executable, module or path supplied by an operator configuration. The
     # helper checks the installed target ID in state.json for either host architecture.
@@ -30,7 +30,9 @@ function Start-PolicyRollback([string]$CurrentApplication,[string]$TargetApplica
     $start.EnvironmentVariables['DOTNET_ROOT']=Join-Path $programs 'dotnet'
     $process=[Diagnostics.Process]::Start($start)
     try {
-        $process.StandardInput.WriteLine((@{state=$StateRoot;target=$TargetApplication;installation=$InstallRoot}|ConvertTo-Json -Compress))
+        $payload = @{state=$StateRoot;target=$TargetApplication;installation=$InstallRoot}
+        if ($TargetId) { $payload.targetId = $TargetId }
+        $process.StandardInput.WriteLine(($payload | ConvertTo-Json -Compress))
         $read=$process.StandardOutput.ReadLineAsync()
         if (-not $read.Wait(600000) -or $read.Result -cne '{"status":"policy-ready"}' -or $process.HasExited) { throw 'Policy downgrade did not reach its validated ready boundary; retain C1 for recovery.' }
         return $process

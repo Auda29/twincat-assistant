@@ -4,6 +4,12 @@ import { applicationRoot, requirePackage, verifyPackageIfPresent } from './packa
 import { verifyOperationManifest } from './package-verification-scope.mjs';
 import { EMBEDDED_PYTHON, LEGACY_KNOWLEDGE, inventoriedKnowledgeEntry, managedKnowledgeRoot, samePath } from './knowledge-command.mjs';
 
+const SUPPORTED_TARGETS = new Set([
+  'tcxaeshell-x86-tc4024',
+  'tcxaeshell-x86-tc4026',
+  'tcxaeshell64-amd64-tc4026',
+]);
+
 export function currentPackageSettings(settings) {
   if (!requirePackage) return true;
   return (!settings.knowledge || samePath(settings.knowledge.executable, join(applicationRoot, EMBEDDED_PYTHON)))
@@ -51,7 +57,7 @@ export async function previousPackageRuntime(actual, settings) {
   for (const path of [owner, state]) { const stat = await lstat(path); if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536) throw new Error('Invalid installation ownership'); }
   if (await readFile(owner, 'utf8') !== 'TwinCatAssistant installation v1') throw new Error('Invalid installation ownership');
   const selection = JSON.parse(await readFile(state, 'utf8'));
-  if (selection.targetId !== 'tcxaeshell-x86-tc4024' || selection.current !== dirname(current).slice(versions.length + 1)) throw new Error('Installation selection mismatch');
+  if (!SUPPORTED_TARGETS.has(selection.targetId) || selection.current !== dirname(current).slice(versions.length + 1)) throw new Error('Installation selection mismatch');
   await verifyPackageIfPresent();
   const currentManifest = JSON.parse(await readFile(join(current, 'application-manifest.json'), 'utf8'));
   if (currentManifest.version !== selection.current) throw new Error('Current package identity mismatch');

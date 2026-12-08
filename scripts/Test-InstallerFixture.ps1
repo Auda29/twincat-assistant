@@ -98,6 +98,10 @@ $interop = [IO.Path]::Combine([IO.Path]::GetDirectoryName($HostDll), $ReferenceN
   $refused = $false
   try { Assert-HostClosed $unrelatedExe } catch { $refused = $_.Exception.Message -like 'Close the selected*' }
   if (-not $refused) { throw 'Installer accepted the selected running host.' }
+  function Get-Process { [pscustomobject]@{Path=$null} }
+  $refusedNull = $false
+  try { Assert-HostClosed $selectedExe } catch { $refusedNull = $_.Exception.Message -like 'Close the selected*' }
+  if (-not $refusedNull) { throw 'Installer accepted a running host with an unreadable executable path.' }
  }
  Write-Host 'PASS interop source contracts and selected-executable process guard.'
  foreach ($choice in $choices) {

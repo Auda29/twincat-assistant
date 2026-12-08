@@ -230,6 +230,12 @@ test('two installed versions rebase managed profile and project on update and ro
       await writeFile(integrity, (await readFile(integrity, 'utf8')).replace('const requirePackage = false;', 'const requirePackage = true;'));
       await writeFile(join(old, 'src/package-runtime.json'), '{"version":1}\n');
       await createManifest(old, { version: released, architecture: process.arch });
+      for (const [appRoot, ver] of [[v1, version1], [old, released]]) {
+        await mkdir(join(appRoot, '..', 'extension'), { recursive: true });
+        await writeFile(join(appRoot, '..', 'extension', 'assistant-installation.json'), JSON.stringify({
+          schemaVersion: 1, targetId: 'tcxaeshell-x86-tc4024', version: ver, applicationRoot: appRoot,
+        }));
+      }
       await select(version1, released);
       assert.deepEqual(await invoke(v1, 'rollback-policy.mjs', { state, target: old, installation }, 'swap-complete\n'),
         { status: 'policy-ready' });
