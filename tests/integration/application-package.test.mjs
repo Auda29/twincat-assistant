@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { EMBEDDED_PYTHON, KNOWLEDGE_MODULE, LEGACY_KNOWLEDGE } from '../../src/knowledge-command.mjs';
-import { createManifest, verifyManifest } from '../../scripts/application-manifest.mjs';
+import { createManifest, verifyIdeHostPayloads, verifyManifest } from '../../scripts/application-manifest.mjs';
 import { ANALYSIS_PROFILE } from '../../src/agent-prompts.mjs';
 import { runtimeEnvironment as checkoutRuntimeEnvironment } from '../../src/state.mjs';
 
@@ -21,6 +21,24 @@ const helper = resolve('native/WindowsHost/bin/Release/net8.0-windows');
 const canRunFixture = process.platform === 'win32' && existsSync(join(sdk, 'dotnet.exe')) && existsSync(join(helper, 'WindowsHost.exe'));
 const env = Object.fromEntries(['SystemRoot','WINDIR','PATH','Path','PATHEXT','COMSPEC','TEMP','TMP','SystemDrive','ProgramFiles','ProgramFiles(x86)','ProgramW6432','CommonProgramFiles','CommonProgramFiles(x86)','CommonProgramW6432','ProgramData','ALLUSERSPROFILE','OS','PROCESSOR_ARCHITECTURE'].filter(k => process.env[k] !== undefined).map(k => [k, process.env[k]]));
 env.DOTNET_ROOT = sdk;
+
+test('built package verification requires both host payloads and the same reviewed provider', () => {
+  const provider = 'TwinCatMcp.Engineering.Host.dll';
+  const files = [{ path: 'runtime/mcp/engineering/native/host/' + provider, sha256: 'a'.repeat(64) }];
+  for (const [directory, runtime] of [['host/x86', 'win-x86'], ['host/amd64', 'win-x64']]) {
+    for (const name of ['extension.vsixmanifest', 'TwinCatAssistant.IdeHost.dll', 'TwinCatAssistant.IdeHost.pkgdef',
+      'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.Wpf.dll', 'Microsoft.Web.WebView2.WinForms.dll',
+      'en/TwinCatAssistant.IdeHost.resources.dll', `runtimes/${runtime}/native/WebView2Loader.dll`, provider])
+      files.push({ path: directory + '/' + name, sha256: 'a'.repeat(64) });
+  }
+  verifyIdeHostPayloads({ files });
+  for (const [directory, runtime] of [['host/x86', 'win-x86'], ['host/amd64', 'win-x64']]) {
+    const loader = `${directory}/runtimes/${runtime}/native/WebView2Loader.dll`;
+    assert.throws(() => verifyIdeHostPayloads({ files: files.filter(file => file.path !== loader) }), { message: 'Missing packaged IDE host asset: ' + loader });
+    assert.throws(() => verifyIdeHostPayloads({ files: files.map(file => file.path === directory + '/' + provider
+      ? { ...file, sha256: 'b'.repeat(64) } : file) }), { message: 'Packaged Engineering provider differs from the reviewed input: ' + directory });
+  }
+});
 
 async function freePort() {
   const server = createServer(); await new Promise(r => server.listen(0, '127.0.0.1', r));

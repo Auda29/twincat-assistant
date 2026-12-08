@@ -7,13 +7,14 @@ import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { PROJECT_DOCS_PACKAGE_FILES, verifyManifest } from './application-manifest.mjs';
+import { PROJECT_DOCS_PACKAGE_FILES, verifyIdeHostPayloads, verifyManifest } from './application-manifest.mjs';
 import { probeServer } from '../src/probe.mjs';
 import { textPdf } from '../tests/fixtures/project-docs.mjs';
 
 const application = resolve(process.argv[2] ?? '');
 if (!process.argv[2]) throw new Error('Supply an application package directory');
 const manifest = await verifyManifest(application);
+verifyIdeHostPayloads(manifest);
 for (const path of PROJECT_DOCS_PACKAGE_FILES)
   assert.ok(manifest.files.some(file => file.path === path), 'Missing packaged project document asset: ' + path);
 const { runtimeEnvironment } = await import(pathToFileURL(join(application, 'src/state.mjs')).href);

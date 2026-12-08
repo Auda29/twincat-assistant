@@ -380,10 +380,9 @@
   <data name="ValueUnknown" xml:space="preserve"><value>unknown</value></data>
   <data name="McpConnected" xml:space="preserve"><value>connected</value></data>
   <data name="McpConnecting" xml:space="preserve"><value>connecting</value></data>
-  <data name="Host4026" xml:space="preserve"><value>TwinCAT 4026 in the 32-bit shell has no Assistant acceptance.</value></data>
   <data name="HostBuildUnknown" xml:space="preserve"><value>TwinCAT 3.1 build was not identified.</value></data>
-  <data name="HostAlpha" xml:space="preserve"><value>Alpha target host; open acceptance gates remain open.</value></data>
-  <data name="Host64" xml:space="preserve"><value>TcXaeShell64 has no validated payload target or acceptance.</value></data>
+  <data name="HostAlpha" xml:space="preserve"><value>Host matches a verified alpha target configuration.</value></data>
+  <data name="HostExecutableNameMismatch" xml:space="preserve"><value>Shell executable name differs from the alpha target.</value></data>
   <data name="Host2026" xml:space="preserve"><value>No payload targets Visual Studio 2026.</value></data>
   <data name="HostVS" xml:space="preserve"><value>TwinCAT in full Visual Studio has no Assistant acceptance.</value></data>
   <data name="HostUnrecognized" xml:space="preserve"><value>Host is not a known TwinCAT engineering host.</value></data>

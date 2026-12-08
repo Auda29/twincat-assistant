@@ -8,10 +8,9 @@ namespace TwinCatAssistant.Native
         // call this method; source text and conversation content do not.
         private static readonly Dictionary<string, string> StatusKeys = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            { "TwinCAT 4026 in the 32-bit shell has no Assistant acceptance.", "Host4026" },
             { "TwinCAT 3.1 build was not identified.", "HostBuildUnknown" },
-            { "Alpha target host; open acceptance gates remain open.", "HostAlpha" },
-            { "TcXaeShell64 has no validated payload target or acceptance.", "Host64" },
+            { "Host matches a verified alpha target configuration.", "HostAlpha" },
+            { "Shell executable name differs from the alpha target.", "HostExecutableNameMismatch" },
             { "No payload targets Visual Studio 2026.", "Host2026" },
             { "TwinCAT in full Visual Studio has no Assistant acceptance.", "HostVS" },
             { "Host is not a known TwinCAT engineering host.", "HostUnrecognized" },

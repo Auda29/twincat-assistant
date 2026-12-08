@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "kind": "twincat-assistant-host-targets",
-  "recordedAt": "2026-11-05",
+  "recordedAt": "2026-12-08",
   "documentation": "docs/HOST_ACCEPTANCE_MATRIX.md",
   "policy": {
     "installerEligibleClassifications": ["alpha-target"],
-    "statement": "Only a host classified as alpha-target may be offered the first installable alpha. Every other classification is refused by default. A matching classification is not a live acceptance: open gates listed below remain open until recorded on that host.",
+    "statement": "Only a host classified as alpha-target is eligible in static preflight. The installer must also implement the target before it can offer it. Open acceptance gates require live evidence for that target.",
     "noGlobalSupportClaims": ["TcXaeShell64", "TwinCAT 3.1.4026", "full Visual Studio"]
   },
   "gateStatuses": {
@@ -40,6 +40,7 @@
       "status": "alpha-target",
       "title": "TwinCAT XAE Shell (VS 15.9 isolated shell, 32-bit) with TwinCAT 3.1 Build 4024",
       "payload": {
+        "packageDirectory": "host/x86",
         "identity": "TwinCatAssistant.Native.X86",
         "buildProject": "native/IdeHost/X86/IdeHost.X86.csproj",
         "vsixInstallationTarget": { "id": "Microsoft.VisualStudio.IntegratedShell", "versionRange": "[15.0,17.0)", "productArchitecture": "x86" },
@@ -105,19 +106,77 @@
     },
     {
       "id": "tcxaeshell-x86-tc4026",
-      "status": "unaccepted",
+      "status": "alpha-target",
       "title": "TwinCAT XAE Shell (32-bit) with TwinCAT 3.1 Build 4026 (Package Manager)",
-      "payload": { "identity": "TwinCatAssistant.Native.X86" },
-      "match": { "hostKind": "TcXaeShell", "processArchitecture": "x86", "shellBaseMajor": 15, "dteProgId": "TcXaeShell.DTE.15.0", "twinCatFamily": "4026" },
-      "reason": "Same shell generation, but 4026 integration, Automation Interface and editor behavior have no Assistant acceptance."
+      "payload": {
+        "packageDirectory": "host/x86",
+        "identity": "TwinCatAssistant.Native.X86",
+        "buildProject": "native/IdeHost/X86/IdeHost.X86.csproj",
+        "vsixInstallationTarget": { "id": "Microsoft.VisualStudio.IntegratedShell", "versionRange": "[15.0,17.0)", "productArchitecture": "x86" },
+        "installMethod": "unpacked-extension-directory",
+        "installDirectory": "Common7\\IDE\\Extensions\\TwinCatAssistant.Native.X86",
+        "configurationChangedMarker": "Common7\\IDE\\Extensions\\extensions.configurationchanged",
+        "requiresElevation": true,
+        "requiresHostClosed": true
+      },
+      "match": {
+        "hostKind": "TcXaeShell",
+        "processArchitecture": "x86",
+        "executableName": "TcXaeShell.exe",
+        "executableFileVersion": "15.0.0.0",
+        "shellBaseMajor": 15,
+        "dteProgId": "TcXaeShell.DTE.15.0",
+        "registryKey": { "view": "Registry32", "path": "SOFTWARE\\Beckhoff\\TcXaeShell\\15.0", "installDirValue": "InstallDir" },
+        "twinCatFamily": "4026",
+        "requiresTwinCatIntegration": true
+      },
+      "twinCat": {
+        "family": "4026",
+        "installationMechanism": "package-manager",
+        "verifiedBuilds": ["3.1.4026.29"],
+        "otherBuildsInFamily": "alpha-target-unverified-build"
+      },
+      "prerequisites": {
+        "netFrameworkMinimumRelease": 461808,
+        "webView2Runtime": { "required": true, "embeddedSdk": "1.0.4258.31" }
+      }
     },
     {
       "id": "tcxaeshell64-amd64-tc4026",
-      "status": "blocked",
+      "status": "alpha-target",
       "title": "TwinCAT XAE Shell64 (VS 2022 based, 64-bit) with TwinCAT 3.1 Build 4026",
-      "payload": { "identity": "TwinCatAssistant.Native.Amd64", "vsixInstallationTarget": { "id": "Microsoft.VisualStudio.Community", "versionRange": "[17.0,18.0)", "productArchitecture": "amd64" } },
-      "match": { "hostKind": "TcXaeShell64", "processArchitecture": "amd64", "shellBaseMajor": 17, "dteProgId": "TcXaeShell.DTE.17.0" },
-      "reason": "No installed TcXaeShell64 was available. The amd64 payload's installation target is a build-time placeholder, not a validated Shell64 identity."
+      "payload": {
+        "packageDirectory": "host/amd64",
+        "identity": "TwinCatAssistant.Native.Amd64",
+        "buildProject": "native/IdeHost/Amd64/IdeHost.Amd64.csproj",
+        "vsixInstallationTarget": { "id": "Microsoft.VisualStudio.Community", "versionRange": "[17.0,18.0)", "productArchitecture": "amd64" },
+        "installMethod": "unpacked-extension-directory",
+        "installDirectory": "Common7\\IDE\\Extensions\\TwinCatAssistant.Native.Amd64",
+        "configurationChangedMarker": "Common7\\IDE\\Extensions\\extensions.configurationchanged",
+        "requiresElevation": true,
+        "requiresHostClosed": true
+      },
+      "match": {
+        "hostKind": "TcXaeShell64",
+        "processArchitecture": "amd64",
+        "executableName": "TcXaeShell.exe",
+        "executableFileVersion": "17.0.0.0",
+        "shellBaseMajor": 17,
+        "dteProgId": "TcXaeShell.DTE.17.0",
+        "registryKey": { "view": "Registry64", "path": "SOFTWARE\\Beckhoff\\TcXaeShell\\17.0", "installDirValue": "InstallDir" },
+        "twinCatFamily": "4026",
+        "requiresTwinCatIntegration": true
+      },
+      "twinCat": {
+        "family": "4026",
+        "installationMechanism": "package-manager",
+        "verifiedBuilds": ["3.1.4026.29"],
+        "otherBuildsInFamily": "alpha-target-unverified-build"
+      },
+      "prerequisites": {
+        "netFrameworkMinimumRelease": 461808,
+        "webView2Runtime": { "required": true, "embeddedSdk": "1.0.4258.31" }
+      }
     },
     {
       "id": "visualstudio-2017-2019-x86",

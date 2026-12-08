@@ -37,11 +37,9 @@ try {
  Step 'build tools' { npm ci --prefix tools --no-audit --no-fund }
  Step 'reference runtime dependencies' { npm ci --prefix upstream --no-audit --no-fund }
  Step 'source runtime' { node scripts/build-source-runtime.mjs }
- $architecture = 'X86'
- Step 'native build' { & scripts/Build-Native.ps1 -DotNetRoot $DotNetRoot -Architecture $architecture }
+ Step 'native build' { & scripts/Build-Native.ps1 -DotNetRoot $DotNetRoot -Architecture Both }
  $nativeFiles = @($windowsHostBinaries | ForEach-Object { Join-Path $root "native/WindowsHost/bin/Release/net8.0-windows/$_" })
- $builtIdeHosts = if ($architecture -eq 'Both') { @('X86','Amd64') } else { @($architecture) }
- foreach ($hostArchitecture in $builtIdeHosts) {
+ foreach ($hostArchitecture in 'X86', 'Amd64') {
   $nativeFiles += @($ideHostBinaries | ForEach-Object { Join-Path $root "native/IdeHost/$hostArchitecture/bin/Release/net472/$_" })
  }
  $nativeSigning = & scripts/Sign-ReleaseArtifact.ps1 @signingOptions -Path $nativeFiles

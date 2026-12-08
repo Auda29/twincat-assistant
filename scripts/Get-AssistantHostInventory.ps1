@@ -20,7 +20,7 @@ document or a bare "facts" object) instead of collecting from this machine.
 Works on any platform with PowerShell.
 
 .PARAMETER RequireAlphaTarget
-Exit with code 3 when no host is eligible for the first installable alpha.
+Exit with code 3 when no host passes alpha target preflight.
 #>
 [CmdletBinding()]
 param(
@@ -181,6 +181,12 @@ function Get-TwinCatFacts($Uninstall) {
     # Require a matching classic setup record, or a 4026 family plus manager.
     if (@($setups | Where-Object { $_.displayVersion -eq $version }).Count -gt 0 -and (Get-TwinCatFamily $version) -eq '4024') { $mechanism = 'classic-setup' }
     elseif ($tcpkgPath -and (Get-TwinCatFamily $version) -eq '4026') { $mechanism = 'package-manager' }
+    $automationInterop = Get-FileFacts (Join-Path $installDir 'Components\TcBlockDiagram\Common\TCatSysManagerLib.dll')
+    if ($automationInterop) { $automationInterop['source'] = 'twincat-install-dir' }
+    elseif ($env:WINDIR) {
+        $automationInterop = Get-FileFacts (Join-Path $env:WINDIR 'Microsoft.NET\assembly\GAC_MSIL\TCatSysManagerLib\v4.0_3.4.0.0__180016cd49e5e8c3\TCatSysManagerLib.dll')
+        if ($automationInterop) { $automationInterop['source'] = 'dotnet-gac' }
+    }
     return [ordered]@{
         version = $version
         versionSource = $versionSource
@@ -188,7 +194,7 @@ function Get-TwinCatFacts($Uninstall) {
         installationMechanism = $mechanism
         setups = $setups
         xaeBase = Get-FileFacts (Join-Path $installDir 'Components\Base\TwinCAT XAE Base.dll')
-        automationInterop = Get-FileFacts (Join-Path $installDir 'Components\TcBlockDiagram\Common\TCatSysManagerLib.dll')
+        automationInterop = $automationInterop
         remoteManager = $remote
         tcpkg = [ordered]@{ found = [bool]$tcpkgPath; path = Protect-Path $tcpkgPath; executed = $false }
     }
@@ -400,8 +406,8 @@ function Test-TargetMatch($Match, $HostFacts, [string]$Family) {
 }
 
 function Get-HostEvaluation($Facts, $Targets) {
-    $family = Get-Prop $Facts 'twinCat.family'
     $version = Get-Prop $Facts 'twinCat.version'
+    $family = Get-TwinCatFamily $version
     $eligible = @(Get-Prop $Targets 'policy.installerEligibleClassifications')
     $gateIds = @(Get-Prop $Targets 'gates' | ForEach-Object { $_.id })
     $evaluations = @()
@@ -431,6 +437,20 @@ function Get-HostEvaluation($Facts, $Targets) {
                 $classification = 'not-usable'; $reasons += 'TwinCAT XAE Base/Plc integration was not found in this host.'
             }
             if ($classification -eq 'alpha-target') {
+                $expectedProgId = Get-Prop $match 'dteProgId'
+                $dte = Get-Prop $hostFacts 'dte'
+                if ($expectedProgId -and ((Get-Prop $dte 'progId') -ne $expectedProgId -or
+                    -not (Get-Prop $dte 'registered') -or -not (Get-Prop $dte 'matchesExecutable'))) {
+                    $classification = 'not-usable'; $reasons += "$expectedProgId is not registered for this executable."
+                }
+                if ((Get-Prop $target 'payload.configurationChangedMarker') -and -not (Get-Prop $hostFacts 'configurationChangedMarker.present')) {
+                    $classification = 'not-usable'; $reasons += 'The extension configuration change marker was not found in this host.'
+                }
+                if (-not (Get-Prop $Facts 'twinCat.automationInterop.path')) {
+                    $classification = 'not-usable'; $reasons += 'The TwinCAT Automation Interface assembly was not found.'
+                }
+            }
+            if ($classification -eq 'alpha-target') {
                 $minimum = Get-Prop $target 'prerequisites.netFrameworkMinimumRelease'
                 $release = Get-Prop $Facts 'prerequisites.netFrameworkRelease'
                 if ($minimum -and (-not $release -or [int]$release -lt [int]$minimum)) {
@@ -446,10 +466,6 @@ function Get-HostEvaluation($Facts, $Targets) {
                 $reasons += "TwinCAT $version is not a verified build of this target (verified: $((@(Get-Prop $target 'twinCat.verifiedBuilds')) -join ', '))."
             }
             if ($classification -eq 'alpha-target') { $reasons += "Matches $($target.id) with verified TwinCAT $version." }
-            $dte = Get-Prop $hostFacts 'dte'
-            if ((Get-Prop $match 'dteProgId') -and -not ((Get-Prop $dte 'registered') -and (Get-Prop $dte 'matchesExecutable'))) {
-                $warnings += "$(Get-Prop $match 'dteProgId') is not registered for this executable; external read-only probes cannot select this host by ProgID."
-            }
             if ((Get-Prop $Facts 'twinCat.installationMechanism') -ne (Get-Prop $target 'twinCat.installationMechanism')) {
                 $warnings += "Installation mechanism '$(Get-Prop $Facts 'twinCat.installationMechanism')' differs from the verified '$(Get-Prop $target 'twinCat.installationMechanism')'."
             }
@@ -476,7 +492,7 @@ function Get-HostEvaluation($Facts, $Targets) {
             hostId = Get-Prop $hostFacts 'id'
             kind = Get-Prop $hostFacts 'kind'
             architecture = $architecture
-            targetId = if ($target) { $target.id } else { $null }
+            targetId = if ($target -and $classification -ne 'unknown') { $target.id } else { $null }
             classification = $classification
             installerDecision = if ($eligible -contains $classification) { 'eligible' } else { 'refuse' }
             installedPayloads = @($payloads | ForEach-Object { "$(Get-Prop $_ 'identity') $(Get-Prop $_ 'version')" })

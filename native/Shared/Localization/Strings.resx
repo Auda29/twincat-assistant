@@ -380,10 +380,9 @@
   <data name="ValueUnknown" xml:space="preserve"><value>unbekannt</value></data>
   <data name="McpConnected" xml:space="preserve"><value>verbunden</value></data>
   <data name="McpConnecting" xml:space="preserve"><value>verbindet</value></data>
-  <data name="Host4026" xml:space="preserve"><value>TwinCAT 4026 in der 32-Bit-Shell ist für den Assistant nicht abgenommen.</value></data>
   <data name="HostBuildUnknown" xml:space="preserve"><value>Der TwinCAT-3.1-Build wurde nicht erkannt.</value></data>
-  <data name="HostAlpha" xml:space="preserve"><value>Alpha-Zielhost; offene Abnahmepunkte bleiben offen.</value></data>
-  <data name="Host64" xml:space="preserve"><value>Für TcXaeShell64 gibt es kein validiertes Installationsziel und keine Abnahme.</value></data>
+  <data name="HostAlpha" xml:space="preserve"><value>Der Host entspricht einer geprüften Konfiguration für das Alpha-Ziel.</value></data>
+  <data name="HostExecutableNameMismatch" xml:space="preserve"><value>Der Name der Shell-Programmdatei weicht vom Alpha-Ziel ab.</value></data>
   <data name="Host2026" xml:space="preserve"><value>Kein Installationspaket unterstützt Visual Studio 2026.</value></data>
   <data name="HostVS" xml:space="preserve"><value>TwinCAT im vollständigen Visual Studio ist für den Assistant nicht abgenommen.</value></data>
   <data name="HostUnrecognized" xml:space="preserve"><value>Der Host wurde nicht als bekannte TwinCAT-Engineeringumgebung erkannt.</value></data>

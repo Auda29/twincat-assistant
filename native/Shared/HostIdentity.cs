@@ -31,7 +31,8 @@ namespace TwinCatAssistant.Native
             get
             {
                 var match = Regex.Match(ShellBaseVersion ?? ExecutableVersion ?? "", @"^\s*(\d+)\.");
-                return match.Success ? int.Parse(match.Groups[1].Value) : (int?)null;
+                int major;
+                return match.Success && int.TryParse(match.Groups[1].Value, out major) ? major : (int?)null;
             }
         }
 
@@ -57,9 +58,16 @@ namespace TwinCatAssistant.Native
     // contract test). A classification is not live acceptance of the host.
     public static class HostTargets
     {
-        public const string AlphaTargetId = "tcxaeshell-x86-tc4024";
-        public const string AlphaExecutableVersion = "15.0.0.0";
-        public static readonly string[] AlphaVerifiedTwinCatBuilds = { "3.1.4024.78" };
+        private static readonly ShellTarget[] ShellTargets = {
+            new ShellTarget("tcxaeshell-x86-tc4024", "TcXaeShell", "x86", "TcXaeShell.exe", "15.0.0.0", 15, "4024", "host/x86", "3.1.4024.78"),
+            new ShellTarget("tcxaeshell-x86-tc4026", "TcXaeShell", "x86", "TcXaeShell.exe", "15.0.0.0", 15, "4026", "host/x86", "3.1.4026.29"),
+            new ShellTarget("tcxaeshell64-amd64-tc4026", "TcXaeShell64", "amd64", "TcXaeShell.exe", "17.0.0.0", 17, "4026", "host/amd64", "3.1.4026.29")
+        };
+
+        internal static bool HasPayload(string targetId, string packageDirectory)
+        {
+            return Array.Exists(ShellTargets, target => target.Id == targetId && target.PackageDirectory == packageDirectory);
+        }
 
         public static HostAssessment Assess(HostIdentity host)
         {
@@ -67,16 +75,20 @@ namespace TwinCatAssistant.Native
             var kind = host.Kind;
             var major = host.ShellBaseMajor;
             var family = host.TwinCatFamily;
-            if (kind == "TcXaeShell" && host.ProcessArchitecture == "x86" && major == 15)
+            foreach (var target in ShellTargets)
             {
-                if (family == "4026") return Result("tcxaeshell-x86-tc4026", "unaccepted", "TwinCAT 4026 in the 32-bit shell has no Assistant acceptance.");
-                if (family != "4024") return Result(null, "unknown", "TwinCAT 3.1 build was not identified.");
-                if (host.ExecutableVersion != AlphaExecutableVersion) return Result(null, "unknown", "Shell executable version " + host.ExecutableVersion + " differs from the alpha target.");
-                if (Array.IndexOf(AlphaVerifiedTwinCatBuilds, host.TwinCatVersion) < 0)
-                    return Result(AlphaTargetId, "alpha-target-unverified-build", "TwinCAT " + host.TwinCatVersion + " is not a verified build of the alpha target.");
-                return Result(AlphaTargetId, "alpha-target", "Alpha target host; open acceptance gates remain open.");
+                if (kind != target.Kind || host.ProcessArchitecture != target.Architecture || major != target.ShellBaseMajor || family != target.Family)
+                    continue;
+                if (!string.Equals(host.ExecutableName, target.ExecutableName, StringComparison.OrdinalIgnoreCase))
+                    return Result(null, "unknown", "Shell executable name differs from the alpha target.");
+                if (host.ExecutableVersion != target.ExecutableVersion)
+                    return Result(null, "unknown", "Shell executable version " + host.ExecutableVersion + " differs from the alpha target.");
+                if (Array.IndexOf(target.VerifiedBuilds, host.TwinCatVersion) < 0)
+                    return Result(target.Id, "alpha-target-unverified-build", "TwinCAT " + host.TwinCatVersion + " is not a verified build of the alpha target.");
+                return Result(target.Id, "alpha-target", "Host matches a verified alpha target configuration.");
             }
-            if (kind == "TcXaeShell64") return Result("tcxaeshell64-amd64-tc4026", "blocked", "TcXaeShell64 has no validated payload target or acceptance.");
+            if ((kind == "TcXaeShell" || kind == "TcXaeShell64") && family == null)
+                return Result(null, "unknown", "TwinCAT 3.1 build was not identified.");
             if (kind == "VisualStudio" && major == 18) return Result("visualstudio-2026", "out-of-scope", "No payload targets Visual Studio 2026.");
             if (kind == "VisualStudio" && host.ProcessArchitecture == "x86" && (major == 15 || major == 16))
                 return Result("visualstudio-2017-2019-x86", "unaccepted", "TwinCAT in full Visual Studio has no Assistant acceptance.");
@@ -94,6 +106,33 @@ namespace TwinCatAssistant.Native
         private static HostAssessment Result(string target, string classification, string reason)
         {
             return new HostAssessment { TargetId = target, Classification = classification, Reason = reason };
+        }
+
+        private sealed class ShellTarget
+        {
+            internal readonly string Id;
+            internal readonly string Kind;
+            internal readonly string Architecture;
+            internal readonly string ExecutableName;
+            internal readonly string ExecutableVersion;
+            internal readonly int ShellBaseMajor;
+            internal readonly string Family;
+            internal readonly string PackageDirectory;
+            internal readonly string[] VerifiedBuilds;
+
+            internal ShellTarget(string id, string kind, string architecture, string executableName, string executableVersion,
+                int shellBaseMajor, string family, string packageDirectory, params string[] verifiedBuilds)
+            {
+                Id = id;
+                Kind = kind;
+                Architecture = architecture;
+                ExecutableName = executableName;
+                ExecutableVersion = executableVersion;
+                ShellBaseMajor = shellBaseMajor;
+                Family = family;
+                PackageDirectory = packageDirectory;
+                VerifiedBuilds = verifiedBuilds;
+            }
         }
     }
 }

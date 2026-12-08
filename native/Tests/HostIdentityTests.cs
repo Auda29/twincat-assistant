@@ -1,35 +1,75 @@
+using System.Text.Json;
 using TwinCatAssistant.Native;
 
-// In-process host classification mirrors native/host-targets.json. These are
-// policy regressions, not live host acceptance.
 internal static class HostIdentityTests
 {
     internal static int Run()
     {
         var count = 0;
-        void Check(bool condition, string label) {
+        void Check(bool condition, string label)
+        {
             if (!condition) throw new InvalidOperationException("Host identity regression: " + label);
-            Console.WriteLine("PASS " + label); count++;
+            Console.WriteLine("PASS " + label);
+            count++;
         }
-        HostIdentity Host(string exe = "TcXaeShell.exe", string version = "15.0.0.0", string arch = "x86",
-            string shellBase = "15.0.35826.140 built by: D15.9", string twinCat = "3.1.4024.78") =>
-            new HostIdentity { ExecutableName = exe, ExecutableVersion = version, ProcessArchitecture = arch, ShellBaseVersion = shellBase, TwinCatVersion = twinCat };
 
-        var alpha = HostTargets.Assess(Host());
-        Check(alpha.AlphaTarget && alpha.TargetId == HostTargets.AlphaTargetId, "verified TcXaeShell x86 with 4024.78 is the alpha target");
-        Check(Host().Kind == "TcXaeShell" && Host().ShellBaseMajor == 15 && Host().TwinCatFamily == "4024", "identity fields are derived");
-        var other = HostTargets.Assess(Host(twinCat: "3.1.4024.62"));
-        Check(!other.AlphaTarget && other.Classification == "alpha-target-unverified-build", "other 4024 sub-build stays unverified");
-        Check(HostTargets.Assess(Host(twinCat: "3.1.4026.17")).Classification == "unaccepted", "4026 in the x86 shell is unaccepted");
-        Check(HostTargets.Assess(Host(twinCat: null)).Classification == "unknown", "unknown TwinCAT build fails closed");
-        Check(HostTargets.Assess(Host(version: "15.0.1.0")).Classification == "unknown", "different shell executable version fails closed");
-        Check(HostTargets.Assess(Host(arch: "amd64", shellBase: "17.0.1")).Classification == "blocked", "a 64-bit TcXaeShell is Shell64 and blocked");
-        Check(HostTargets.Assess(Host(exe: "TcXaeShell64.exe", arch: "amd64", shellBase: "17.0.1", twinCat: "3.1.4026.17")).Classification == "blocked", "TcXaeShell64 is blocked");
-        Check(HostTargets.Assess(Host(exe: "devenv.exe", version: "16.11.37827.8", shellBase: "16.11.37827.8")).Classification == "unaccepted", "VS2019 integration is unaccepted");
-        Check(HostTargets.Assess(Host(exe: "devenv.exe", version: "17.14.0", arch: "amd64", shellBase: "17.14.0", twinCat: "3.1.4026.17")).Classification == "unaccepted", "VS2022 integration is unaccepted");
-        Check(HostTargets.Assess(Host(exe: "devenv.exe", version: "18.0.0", arch: "amd64", shellBase: "18.0.0", twinCat: "3.1.4026.17")).Classification == "out-of-scope", "VS2026 is out of scope");
+        using var contract = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "host-targets.json")));
+        foreach (var target in contract.RootElement.GetProperty("targets").EnumerateArray())
+        {
+            var id = target.GetProperty("id").GetString();
+            var status = target.GetProperty("status").GetString();
+            var match = target.GetProperty("match");
+            if (status != "alpha-target")
+            {
+                var architecture = match.TryGetProperty("processArchitecture", out var arch) ? arch.GetString() : "amd64";
+                var majors = match.TryGetProperty("shellBaseMajor", out var major)
+                    ? new[] { major.GetInt32() } : match.GetProperty("shellBaseMajors").EnumerateArray().Select(value => value.GetInt32());
+                foreach (var shellMajor in majors)
+                {
+                    var assessment = HostTargets.Assess(Host("devenv.exe", architecture, shellMajor + ".0.0.0", shellMajor, "3.1.4026.29"));
+                    Check(assessment.TargetId == id && assessment.Classification == status, id + " shell major " + shellMajor + " matches the contract");
+                }
+                continue;
+            }
+
+            var name = match.GetProperty("executableName").GetString();
+            var shellVersion = match.GetProperty("executableFileVersion").GetString();
+            var processArchitecture = match.GetProperty("processArchitecture").GetString();
+            var baseMajor = match.GetProperty("shellBaseMajor").GetInt32();
+            var twinCat = target.GetProperty("twinCat");
+            var family = twinCat.GetProperty("family").GetString();
+            var payload = target.GetProperty("payload").GetProperty("packageDirectory").GetString();
+            var otherPayload = payload == "host/x86" ? "host/amd64" : "host/x86";
+            Check(HostTargets.HasPayload(id, payload) && !HostTargets.HasPayload(id, otherPayload), id + " selects the matching payload");
+            foreach (var value in twinCat.GetProperty("verifiedBuilds").EnumerateArray())
+            {
+                var build = value.GetString();
+                var host = Host(name, processArchitecture, shellVersion, baseMajor, build);
+                var assessment = HostTargets.Assess(host);
+                Check(host.Kind == match.GetProperty("hostKind").GetString() && host.TwinCatFamily == family, id + " derives the matching identity");
+                Check(assessment.AlphaTarget && assessment.TargetId == id, id + " verifies TwinCAT " + build);
+                Check(HostTargets.Assess(Host(name, processArchitecture, shellVersion, baseMajor + 1, build)).Classification == "unknown", id + " refuses a mismatched shell major");
+                Check(HostTargets.Assess(Host(name, processArchitecture, baseMajor + ".0.1.0", baseMajor, build)).Classification == "unknown", id + " refuses a mismatched executable version");
+                var otherArch = processArchitecture == "x86" ? "amd64" : "x86";
+                Check(HostTargets.Assess(Host(name, otherArch, shellVersion, baseMajor, build)).Classification == "unknown", id + " refuses a mismatched architecture");
+            }
+            var unverifiedBuild = family == "4026" ? "3.1.4026.17" : "3.1.4024.62";
+            var unverified = HostTargets.Assess(Host(name, processArchitecture, shellVersion, baseMajor, unverifiedBuild));
+            Check(!unverified.AlphaTarget && unverified.TargetId == id && unverified.Classification == twinCat.GetProperty("otherBuildsInFamily").GetString(),
+                id + " leaves TwinCAT " + unverifiedBuild + " unverified");
+        }
+
+        Check(HostTargets.Assess(Host("TcXaeShell.exe", "amd64", "17.0.0.0", 17, "3.1.4024.78")).Classification == "unknown", "Shell64 refuses the 4024 family");
+        Check(HostTargets.Assess(Host("TcXaeShell64.exe", "amd64", "17.0.0.0", 17, "3.1.4026.29")).Classification == "unknown", "Shell64 requires the exact executable name");
+        Check(HostTargets.Assess(Host("TcXaeShell.exe", "x86", "15.0.0.0", 15, null)).Classification == "unknown", "unknown TwinCAT build fails closed");
         Check(HostTargets.Assess(new HostIdentity()).Classification == "unknown", "empty identity is unknown");
-        Check(HostTargets.Describe(Host()) == "TcXaeShell x86 · TwinCAT 3.1.4024.78", "compact description");
+        Check(HostTargets.Describe(Host("TcXaeShell.exe", "amd64", "17.0.0.0", 17, "3.1.4026.29")) == "TcXaeShell64 amd64 · TwinCAT 3.1.4026.29", "compact Shell64 description");
         return count;
     }
+
+    private static HostIdentity Host(string executable, string architecture, string version, int baseMajor, string twinCat) =>
+        new HostIdentity {
+            ExecutableName = executable, ExecutableVersion = version, ProcessArchitecture = architecture,
+            ShellBaseVersion = baseMajor + ".0.0.0", TwinCatVersion = twinCat
+        };
 }

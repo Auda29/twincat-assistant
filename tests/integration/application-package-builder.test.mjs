@@ -8,7 +8,7 @@ import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/prom
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { EMBEDDED_PYTHON } from '../../src/knowledge-command.mjs';
-import { createManifest, PROJECT_DOCS_PACKAGE_FILES, verifyManifest } from '../../scripts/application-manifest.mjs';
+import { createManifest, PROJECT_DOCS_PACKAGE_FILES, verifyIdeHostPayloads, verifyManifest } from '../../scripts/application-manifest.mjs';
 import { optimizeKnowledgeValidation, lfOriginalSha256, lfPatchedSha256 } from '../../scripts/knowledge-validation-overlay.mjs';
 import { verifyEngineeringModule } from '../../scripts/build-application-package.mjs';
 const run = promisify(execFile);
@@ -82,10 +82,13 @@ test('builder stages a bounded synthetic source build and verifies its output', 
     await write(join(root, 'artifacts/source-runtime/runtime.json'), JSON.stringify({ version: 1, sourceContract: 1, platform: process.platform, arch: process.arch, opencode: { path: codeRelative, ...lock.opencode }, openchamber: { path: cliRelative, ...lock.openchamber }, hashes, inputs: inputHashes }));
     const helperTarget = join(root, 'native/WindowsHost/bin/Release/net8.0-windows'); await mkdir(helperTarget, { recursive: true });
     for (const name of ['WindowsHost.exe','WindowsHost.dll','WindowsHost.deps.json','WindowsHost.runtimeconfig.json']) await cp(join(helper, name), join(helperTarget, name));
-    const host = join(root, 'native/IdeHost/X86/bin/Release/net472');
-    for (const name of ['extension.vsixmanifest','TwinCatAssistant.IdeHost.dll','TwinCatAssistant.IdeHost.pkgdef','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.Wpf.dll','Microsoft.Web.WebView2.WinForms.dll']) await write(join(host, name), name === 'TwinCatAssistant.IdeHost.dll' ? 'NativeInstallationSelection fixture' : 'fixture');
-    await write(join(host, 'runtimes/win-x86/fixture.dll'), 'fixture');
-    await write(join(host, 'en/TwinCatAssistant.IdeHost.resources.dll'), 'synthetic English resources');
+    for (const [project, runtime] of [['X86', 'win-x86'], ['Amd64', 'win-x64']]) {
+      const host = join(root, 'native/IdeHost', project, 'bin/Release/net472');
+      for (const name of ['extension.vsixmanifest','TwinCatAssistant.IdeHost.dll','TwinCatAssistant.IdeHost.pkgdef','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.Wpf.dll','Microsoft.Web.WebView2.WinForms.dll'])
+        await write(join(host, name), name === 'TwinCatAssistant.IdeHost.dll' ? 'NativeInstallationSelection ' + project : 'fixture');
+      await write(join(host, 'runtimes', runtime, 'native/WebView2Loader.dll'), runtime);
+      await write(join(host, 'en/TwinCatAssistant.IdeHost.resources.dll'), 'English ' + project);
+    }
     const knowledge = join(root, 'artifacts/application-inputs/knowledge'); await mkdir(knowledge, { recursive: true });
     const knowledgeSource = join(parent, 'knowledge.cs'); await writeFile(knowledgeSource, `class Program { static int Main(string[] args) { if (string.Join("|", args) != "-I|-B|-m|twincat_knowledge|--version") return 2; System.Console.WriteLine("twincat-knowledge ${knowledgeLock.version}"); return 0; } }`);
     await mkdir(join(knowledge, 'python'));
@@ -129,20 +132,30 @@ test('builder stages a bounded synthetic source build and verifies its output', 
     const output = join(parent, 'output');
     await run('powershell.exe', ['-NoProfile','-File',join(root, 'scripts/Build-ApplicationPackage.ps1'),'-OutputDirectory',output], { cwd: parent, env: safeEnv, timeout: 120000, maxBuffer: 1024 * 1024 });
     const result = await verifyManifest(output);
+    verifyIdeHostPayloads(result);
     assert.equal(result.version, '0.1.0-fixture');
     assert.ok(result.files.some(file => file.path === 'runtime/opencode/opencode.exe'));
     assert.ok(result.files.some(file => file.path === 'runtime/node/node.exe'));
     for (const path of PROJECT_DOCS_PACKAGE_FILES)
       assert.equal(result.files.find(file => file.path === path)?.sha256, digest(await readFile(join(repo, path))));
-    assert.ok(result.files.some(file => file.path === 'host/x86/TwinCatAssistant.IdeHost.dll'));
-    assert.equal(digest(await readFile(join(output, 'host/x86/TwinCatMcp.Engineering.Host.dll'))), digest(await readFile(provider)));
-    assert.ok(result.files.some(file => file.path === 'host/x86/en/TwinCatAssistant.IdeHost.resources.dll'));
+    for (const [directory, project, runtime] of [['host/x86', 'X86', 'win-x86'], ['host/amd64', 'Amd64', 'win-x64']]) {
+      assert.equal(await readFile(join(output, directory, 'TwinCatAssistant.IdeHost.dll'), 'utf8'), 'NativeInstallationSelection ' + project);
+      assert.equal(await readFile(join(output, directory, 'en/TwinCatAssistant.IdeHost.resources.dll'), 'utf8'), 'English ' + project);
+      assert.equal(await readFile(join(output, directory, 'runtimes', runtime, 'native/WebView2Loader.dll'), 'utf8'), runtime);
+      assert.deepEqual(await readFile(join(output, directory, 'TwinCatMcp.Engineering.Host.dll')), providerBytes);
+    }
     assert.ok(result.files.some(file => file.path === EMBEDDED_PYTHON));
     assert.ok(result.files.some(file => file.path === 'upstream/node_modules/@openchamber/web/dist/index.html'));
     assert.equal(await readFile(join(output, 'upstream/node_modules/@openchamber/web/dist/index.html'), 'utf8'), 'synthetic UI');
     assert.equal(await readFile(join(output, 'upstream/node_modules/@openchamber/web/server/index.js'), 'utf8'), '// reviewed fixture server\n');
-    await writeFile(join(root, htmlRelative), 'changed after receipt');
     const refused = join(parent, 'refused');
+    const amd64Loader = join(root, 'native/IdeHost/Amd64/bin/Release/net472/runtimes/win-x64/native/WebView2Loader.dll');
+    await rm(amd64Loader);
+    await assert.rejects(run('powershell.exe', ['-NoProfile','-File',join(root, 'scripts/Build-ApplicationPackage.ps1'),'-OutputDirectory',refused],
+      { cwd: parent, env: safeEnv }), /Amd64.*win-x64.*WebView2Loader\.dll/);
+    await assert.rejects(lstat(refused), { code: 'ENOENT' });
+    await write(amd64Loader, 'win-x64');
+    await writeFile(join(root, htmlRelative), 'changed after receipt');
     await assert.rejects(run('powershell.exe', ['-NoProfile','-File',join(root, 'scripts/Build-ApplicationPackage.ps1'),'-OutputDirectory',refused], { cwd: parent, env: safeEnv }));
     await assert.rejects(lstat(refused), { code: 'ENOENT' });
   } finally { await rm(parent, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }); }

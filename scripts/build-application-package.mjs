@@ -4,7 +4,8 @@ import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } f
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runtimePaths } from '../src/runtime-paths.mjs';
-import { createManifest, PROJECT_DOCS_PACKAGE_FILES, verifyManifest } from './application-manifest.mjs';
+import { createManifest, ENGINEERING_HOST_MODULE, IDE_HOST_FILES, IDE_HOST_PAYLOADS, PROJECT_DOCS_PACKAGE_FILES,
+  verifyIdeHostPayloads, verifyManifest } from './application-manifest.mjs';
 import { runVersion } from '../src/launcher.mjs';
 import { applySourceOverlay } from './source-overlay.mjs';
 import { trimChatPackage } from './trim-chat-package.mjs';
@@ -81,7 +82,7 @@ export async function reduceDeliveryFiles(stage) {
 // this separate receipt binds the module to the reviewed source revision.
 export async function verifyEngineeringModule(input, lock) {
   if (![1, 2].includes(lock?.schemaVersion) || !/^[a-f0-9]{40}$/.test(lock.revision ?? '') || lock.moduleVersion !== '1.0.0.0') throw new Error('Invalid reviewed Engineering lock');
-  const module = join(input, 'native/host/TwinCatMcp.Engineering.Host.dll');
+  const module = join(input, 'native/host', ENGINEERING_HOST_MODULE);
   const receiptPath = join(input, 'native/host/receipt.json');
   await regular(module); await regular(receiptPath);
   const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
@@ -90,9 +91,9 @@ export async function verifyEngineeringModule(input, lock) {
       || !/^[a-f0-9]{64}$/.test(receipt.sha256 ?? '')
       || createHash('sha256').update(await readFile(module)).digest('hex') !== receipt.sha256) throw new Error('Engineering provider receipt mismatch');
   const identity = execFileSync('powershell.exe', ['-NoProfile','-NonInteractive','-Command',
-    '$a=[Reflection.AssemblyName]::GetAssemblyName($env:TC_ENGINEERING_MODULE); $a.Name + "|" + $a.Version.ToString()'],
+    '$a=[Reflection.AssemblyName]::GetAssemblyName($env:TC_ENGINEERING_MODULE); $a.Name + "|" + $a.Version.ToString() + "|" + $a.ProcessorArchitecture'],
     { env: {...process.env, TC_ENGINEERING_MODULE:module}, encoding:'utf8', windowsHide:true, timeout:10000 }).trim();
-  if (identity !== 'TwinCatMcp.Engineering.Host|' + lock.moduleVersion) throw new Error('Engineering provider module identity mismatch');
+  if (identity !== 'TwinCatMcp.Engineering.Host|' + lock.moduleVersion + '|MSIL') throw new Error('Engineering provider module identity mismatch');
   return module;
 }
 
@@ -115,7 +116,9 @@ export async function buildApplicationPackage(output, inputs) {
   if (!isAbsolute(inputRoot) || resolve(inputRoot) !== inputRoot) throw new Error('Input directory must be absolute and normalized');
   const knowledgeInput = join(inputRoot, 'knowledge');
   const engineeringInput = join(inputRoot, 'engineering');
-  const hostInput = join(root, 'native/IdeHost/X86/bin/Release/net472');
+  const hostInputs = IDE_HOST_PAYLOADS.map(host => ({
+    ...host, input: join(root, 'native/IdeHost', host.project, 'bin/Release/net472'),
+  }));
   const nodeLicense = join(inputRoot, 'node/LICENSE');
   const knowledgeManifest = await verifyManifest(knowledgeInput);
   const knowledgeFiles = knowledgeManifest.files.map(file => ({ ...file, path: 'runtime/mcp/knowledge/' + file.path }));
@@ -133,9 +136,12 @@ export async function buildApplicationPackage(output, inputs) {
       || knowledgeManifest.architecture !== process.arch || engineeringManifest.architecture !== process.arch) throw new Error('MCP input version or backend architecture mismatch');
   const engineeringModule = await verifyEngineeringModule(engineeringInput, engineeringLock);
   for (const item of [join(engineeringInput, 'packages/mcp/dist/index.js'), join(engineeringInput, 'LICENSE'), nodeLicense,
-    join(inputRoot, 'webview2/LICENSE.txt'), join(inputRoot, 'webview2/NOTICE.txt'),
-    join(hostInput, 'extension.vsixmanifest'), join(hostInput, 'TwinCatAssistant.IdeHost.dll'), join(hostInput, 'TwinCatAssistant.IdeHost.pkgdef')]) await regular(item);
-  if (!(await readFile(join(hostInput, 'TwinCatAssistant.IdeHost.dll'))).includes(Buffer.from('NativeInstallationSelection'))) throw new Error('Build the host with the installation selector');
+    join(inputRoot, 'webview2/LICENSE.txt'), join(inputRoot, 'webview2/NOTICE.txt')]) await regular(item);
+  for (const { input, project, runtime } of hostInputs) {
+    for (const file of [...IDE_HOST_FILES, runtime + '/native/WebView2Loader.dll']) await regular(join(input, file));
+    if (!(await readFile(join(input, 'TwinCatAssistant.IdeHost.dll'))).includes(Buffer.from('NativeInstallationSelection')))
+      throw new Error('Build the ' + project + ' host with the installation selector');
+  }
   if ((await lstat(nodeLicense)).size === 0) throw new Error('Node license is empty');
   const sourceWebRoot = join(root, 'local-data/upstream/openchamber');
   const web = join(sourceWebRoot, 'packages/web');
@@ -201,11 +207,11 @@ export async function buildApplicationPackage(output, inputs) {
     await copyTree(knowledgeInput, join(stage, 'runtime/mcp/knowledge'));
     await copyTree(engineeringInput, join(stage, 'runtime/mcp/engineering'));
     await writeFile(join(stage, 'runtime/mcp/default-settings.json'), '{"knowledge":{},"engineering":{}}\n');
-    for (const file of ['extension.vsixmanifest', 'TwinCatAssistant.IdeHost.dll', 'TwinCatAssistant.IdeHost.pkgdef', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.Wpf.dll', 'Microsoft.Web.WebView2.WinForms.dll'])
-      await copyFile(join(hostInput, file), join(stage, 'host/x86', file));
-    await copyFile(engineeringModule, join(stage, 'host/x86/TwinCatMcp.Engineering.Host.dll'));
-    await copyTree(join(hostInput, 'runtimes/win-x86'), join(stage, 'host/x86/runtimes/win-x86'));
-    await copyFile(join(hostInput, 'en/TwinCatAssistant.IdeHost.resources.dll'), join(stage, 'host/x86/en/TwinCatAssistant.IdeHost.resources.dll'));
+    for (const { input, directory, runtime } of hostInputs) {
+      for (const file of IDE_HOST_FILES) await copyFile(join(input, file), join(stage, directory, file));
+      await copyTree(join(input, runtime), join(stage, directory, runtime));
+      await copyFile(engineeringModule, join(stage, directory, ENGINEERING_HOST_MODULE));
+    }
     for (const name of ['WindowsHost.exe', 'WindowsHost.dll', 'WindowsHost.deps.json', 'WindowsHost.runtimeconfig.json']) await copyFile(join(root, 'native/WindowsHost/bin/Release/net8.0-windows', name), join(stage, 'native/WindowsHost/bin/Release/net8.0-windows', name));
     for (const name of ['opencode', 'openchamber']) {
       const checkout = join(root, 'local-data/upstream', name);
@@ -226,6 +232,7 @@ export async function buildApplicationPackage(output, inputs) {
     const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
     await createManifest(stage, { version: pkg.version, architecture: process.arch });
     const manifest = await verifyManifest(stage);
+    verifyIdeHostPayloads(manifest);
     if (manifest.files.some(file => file.path.toLowerCase().endsWith('.vsix') || file.path.split('/').at(-1).toLowerCase() === 'tcatsysmanagerlib.dll'))
       throw new Error('Package must not contain VSIX archives or TwinCAT interop');
     await rename(stage, output); // both directories share a parent/volume

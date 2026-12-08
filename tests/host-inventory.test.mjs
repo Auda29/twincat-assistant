@@ -48,30 +48,68 @@ function shell(overrides = {}) {
     shellBase: { msenvVersion: '15.0.35826.140 built by: D15.9', major: 15, minor: 0 },
     dte: { progId: 'TcXaeShell.DTE.15.0', registered: true, matchesExecutable: true },
     twinCatIntegration: { present: true, xaeBase: true, xaePlc: true, supportedVisualStudioVersion: '15.0' },
+    configurationChangedMarker: { present: true },
     assistantPayloads: [{ identity: 'TwinCatAssistant.Native.X86', version: '0.1.9', productArchitecture: 'x86',
       installationTargetId: 'Microsoft.VisualStudio.IntegratedShell', installationTargetVersion: '[15.0,17.0)' }],
     running: [],
     ...overrides,
   };
 }
-function facts({ version = '3.1.4024.78', mechanism = 'classic-setup', hosts = [shell()], netfx = 533509, webView2 = [{ version: '156.0.4314.58' }] } = {}) {
+function shell64(overrides = {}) {
+  return shell({
+    id: 'tcxaeshell:TcXaeShell\\17.0', kind: 'TcXaeShell64', productVersion: '9.0.2.0',
+    executable: { name: 'TcXaeShell.exe', fileVersion: '17.0.0.0', architecture: 'amd64' },
+    shellBase: { msenvVersion: '17.0.37328.7 built by: d17.12', major: 17, minor: 0 },
+    dte: { progId: 'TcXaeShell.DTE.17.0', registered: true, matchesExecutable: true },
+    assistantPayloads: [],
+    ...overrides,
+  });
+}
+const classicInterop = {
+  path: 'C:\\TwinCAT\\3.1\\Components\\TcBlockDiagram\\Common\\TCatSysManagerLib.dll', source: 'twincat-install-dir',
+};
+const gacInterop = {
+  path: 'C:\\Windows\\Microsoft.NET\\assembly\\GAC_MSIL\\TCatSysManagerLib\\v4.0_3.4.0.0__180016cd49e5e8c3\\TCatSysManagerLib.dll', source: 'dotnet-gac',
+};
+
+function facts({ version = '3.1.4024.78', mechanism = 'classic-setup', hosts = [shell()],
+  netfx = 533509, webView2 = [{ version: '156.0.4314.58' }], automationInterop = classicInterop } = {}) {
   const family = /^3\.1\.(\d{4})/.exec(version ?? '')?.[1] ?? null;
   return {
     windows: { productName: 'Windows 11 Enterprise', displayVersion: '25H2', build: '26200', architecture: 'amd64' },
-    twinCat: { version, family, installationMechanism: mechanism },
+    twinCat: { version, family, installationMechanism: mechanism, automationInterop },
     prerequisites: { netFrameworkRelease: netfx, webView2 },
     hosts,
   };
 }
+function dualShellFacts(overrides = {}) {
+  return facts({
+    version: '3.1.4026.29', mechanism: 'package-manager', automationInterop: gacInterop,
+    hosts: [shell({ productVersion: '1.23.0.0', assistantPayloads: [] }), shell64()],
+    ...overrides,
+  });
+}
 const only = document => { assert.equal(document.evaluation.hosts.length, 1); return document.evaluation.hosts[0]; };
 
-test('target description keeps exactly one installer-eligible alpha target', () => {
+test('target description lists the three alpha target configurations', () => {
   assert.equal(targets.schemaVersion, 1);
   assert.deepEqual(targets.policy.installerEligibleClassifications, ['alpha-target']);
   const alpha = targets.targets.filter(target => target.status === 'alpha-target');
-  assert.deepEqual(alpha.map(target => target.id), ['tcxaeshell-x86-tc4024']);
-  assert.deepEqual(alpha[0].twinCat.verifiedBuilds, ['3.1.4024.78']);
-  assert.equal(alpha[0].match.processArchitecture, 'x86');
+  assert.deepEqual(alpha.map(target => [target.id, target.payload.packageDirectory, target.twinCat.verifiedBuilds]), [
+    ['tcxaeshell-x86-tc4024', 'host/x86', ['3.1.4024.78']],
+    ['tcxaeshell-x86-tc4026', 'host/x86', ['3.1.4026.29']],
+    ['tcxaeshell64-amd64-tc4026', 'host/amd64', ['3.1.4026.29']],
+  ]);
+  for (const { match, twinCat } of alpha) {
+    const shellMajor = match.processArchitecture === 'amd64' ? 17 : 15;
+    assert.equal(match.twinCatFamily, twinCat.family);
+    assert.equal(match.shellBaseMajor, shellMajor);
+    assert.equal(match.dteProgId, `TcXaeShell.DTE.${shellMajor}.0`);
+    assert.deepEqual(match.registryKey, {
+      view: shellMajor === 17 ? 'Registry64' : 'Registry32',
+      path: `SOFTWARE\\Beckhoff\\TcXaeShell\\${shellMajor}.0`, installDirValue: 'InstallDir',
+    });
+  }
   for (const claim of ['TcXaeShell64', 'TwinCAT 3.1.4026', 'full Visual Studio']) assert.ok(targets.policy.noGlobalSupportClaims.includes(claim));
   const ids = new Set(targets.targets.map(target => target.id));
   assert.equal(ids.size, targets.targets.length);
@@ -99,7 +137,7 @@ test('payload installation targets match the source VSIX manifests', async () =>
     return { identity: text.match(/<Identity\s+Id="([^"]+)"/)[1], id, versionRange, productArchitecture: text.match(/<ProductArchitecture>([^<]+)</)[1] };
   };
   const byId = id => targets.targets.find(target => target.id === id);
-  for (const [architecture, targetId] of [['X86', 'tcxaeshell-x86-tc4024'], ['Amd64', 'tcxaeshell64-amd64-tc4026']]) {
+  for (const [architecture, targetId] of [['X86', 'tcxaeshell-x86-tc4024'], ['X86', 'tcxaeshell-x86-tc4026'], ['Amd64', 'tcxaeshell64-amd64-tc4026']]) {
     const { identity, ...installationTarget } = await manifest(architecture);
     assert.equal(byId(targetId).payload.identity, identity);
     assert.deepEqual(byId(targetId).payload.vsixInstallationTarget, installationTarget);
@@ -143,11 +181,25 @@ test('another 4024 sub-build is only an unverified candidate and is refused', { 
   assert.match(host.reasons.join(' '), /3\.1\.4024\.62.*not a verified build/);
 });
 
-test('4026, Shell64 and full Visual Studio variants are not released by the alpha target', { skip: skipShell }, async () => {
+test('verified 4026 with GAC interop lists both shell registrations as eligible', { skip: skipShell }, async () => {
+  const { status, document, stderr } = await evaluate(dualShellFacts(), ['-RequireAlphaTarget']);
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(document.evaluation.eligibleHosts, ['tcxaeshell:TcXaeShell\\15.0', 'tcxaeshell:TcXaeShell\\17.0']);
+  assert.deepEqual(document.evaluation.hosts.map(host => host.targetId), ['tcxaeshell-x86-tc4026', 'tcxaeshell64-amd64-tc4026']);
+  assert.equal(document.facts.twinCat.automationInterop.source, 'dotnet-gac');
+  assert.equal(document.evaluation.liveAcceptance, false);
+  for (const host of document.evaluation.hosts) {
+    assert.equal(host.classification, 'alpha-target');
+    assert.equal(host.installerDecision, 'eligible');
+    assert.deepEqual(host.warnings, []);
+    assert.deepEqual(host.openGates, targets.gates.map(gate => gate.id));
+  }
+});
+
+test('unverified 4026 builds and full Visual Studio variants are refused', { skip: skipShell }, async () => {
   const cases = [
-    [facts({ version: '3.1.4026.17', mechanism: 'package-manager' }), 'tcxaeshell-x86-tc4026', 'unaccepted'],
-    [facts({ version: '3.1.4026.17', mechanism: 'package-manager', hosts: [shell({ id: 'shell64', kind: 'TcXaeShell64', executable: { name: 'TcXaeShell64.exe', fileVersion: '17.0.0.0', architecture: 'amd64' },
-      shellBase: { major: 17 }, assistantPayloads: [] })] }), 'tcxaeshell64-amd64-tc4026', 'blocked'],
+    [dualShellFacts({ version: '3.1.4026.17', hosts: [shell()] }), 'tcxaeshell-x86-tc4026', 'alpha-target-unverified-build'],
+    [dualShellFacts({ version: '3.1.4026.17', hosts: [shell64()] }), 'tcxaeshell64-amd64-tc4026', 'alpha-target-unverified-build'],
     [facts({ hosts: [shell({ id: 'vs:2019', kind: 'VisualStudio', executable: { name: 'devenv.exe', fileVersion: '16.11.37827.8', architecture: 'x86' }, shellBase: { major: 16 }, assistantPayloads: [] })] }),
       'visualstudio-2017-2019-x86', 'unaccepted'],
     [facts({ version: '3.1.4026.17', hosts: [shell({ id: 'vs:2022', kind: 'VisualStudio', executable: { name: 'devenv.exe', fileVersion: '17.14.0', architecture: 'amd64' }, shellBase: { major: 17 }, assistantPayloads: [] })] }),
@@ -161,17 +213,23 @@ test('4026, Shell64 and full Visual Studio variants are not released by the alph
     assert.equal(host.classification, classification);
     assert.equal(host.installerDecision, 'refuse');
     assert.ok(host.reasons.length > 0);
-    assert.ok(Object.values(host.gates).every(gate => gate === (classification === 'blocked' ? 'blocked' : 'open')), targetId);
+    assert.ok(Object.values(host.gates).every(gate => gate === 'open'), targetId);
   }
 });
 
-test('missing integration, prerequisites or TwinCAT identity fail closed', { skip: skipShell }, async () => {
+test('mismatched shell identity or missing preflight requirements fail closed', { skip: skipShell }, async () => {
   const cases = [
     [facts({ hosts: [shell({ twinCatIntegration: { present: false, xaeBase: false, xaePlc: false } })] }), 'not-usable', /XAE Base\/Plc integration/],
     [facts({ netfx: 461308 }), 'prerequisite-missing', /\.NET Framework/],
     [facts({ webView2: [] }), 'prerequisite-missing', /WebView2/],
     [facts({ version: null }), 'unknown', /not identified/],
     [facts({ hosts: [shell({ executable: { name: 'TcXaeShell.exe', fileVersion: '15.0.1.0', architecture: 'x86' } })] }), 'unknown', /executable version/],
+    [dualShellFacts({ hosts: [shell64({ executable: { ...shell64().executable, architecture: 'x86' } })] }), 'unknown', /kind\/architecture/],
+    [dualShellFacts({ hosts: [shell64({ executable: { ...shell64().executable, fileVersion: '17.0.1.0' } })] }), 'unknown', /executable version/],
+    [dualShellFacts({ hosts: [shell64({ dte: { ...shell64().dte, matchesExecutable: false } })] }), 'not-usable', /TcXaeShell\.DTE\.17\.0/],
+    [dualShellFacts({ hosts: [shell64({ dte: shell().dte })] }), 'not-usable', /TcXaeShell\.DTE\.17\.0/],
+    [dualShellFacts({ hosts: [shell64({ configurationChangedMarker: { present: false } })] }), 'not-usable', /configuration change marker/],
+    [dualShellFacts({ hosts: [shell64()], automationInterop: null }), 'not-usable', /Automation Interface assembly/],
   ];
   for (const [input, classification, reason] of cases) {
     const host = only((await evaluate(input)).document);
@@ -183,14 +241,13 @@ test('missing integration, prerequisites or TwinCAT identity fail closed', { ski
 
 test('installation-state anomalies are reported as warnings', { skip: skipShell }, async () => {
   const amd64Payload = { identity: 'TwinCatAssistant.Native.Amd64', version: '0.1.9', productArchitecture: 'amd64' };
-  const input = facts({ mechanism: 'unknown', hosts: [shell({ dte: { registered: false }, assistantPayloads: [...shell().assistantPayloads, amd64Payload] })] });
+  const input = facts({ mechanism: 'unknown', hosts: [shell({ assistantPayloads: [...shell().assistantPayloads, amd64Payload] })] });
   const host = only((await evaluate(input)).document);
   assert.equal(host.classification, 'alpha-target');
   const warnings = host.warnings.join('\n');
   assert.match(warnings, /2 Assistant payloads are discoverable/);
   assert.match(warnings, /declares amd64 but the host runs x86/);
   assert.match(warnings, /not the payload for tcxaeshell-x86-tc4024/);
-  assert.match(warnings, /TcXaeShell\.DTE\.15\.0 is not registered/);
   assert.match(warnings, /Installation mechanism 'unknown'/);
 });
 
@@ -227,11 +284,10 @@ test('live collection is read-only and keeps user paths out of the record', { sk
 
 test('in-process host classification mirrors the alpha target description', async () => {
   const source = await readFile(join(root, 'native', 'Shared', 'HostIdentity.cs'), 'utf8');
-  const alpha = targets.targets.find(target => target.status === 'alpha-target');
-  assert.equal(source.match(/AlphaTargetId = "([^"]+)"/)[1], alpha.id);
-  assert.equal(source.match(/AlphaExecutableVersion = "([^"]+)"/)[1], alpha.match.executableFileVersion);
-  const builds = [...source.match(/AlphaVerifiedTwinCatBuilds = \{([^}]*)\}/)[1].matchAll(/"([^"]+)"/g)].map(match => match[1]);
-  assert.deepEqual(builds, alpha.twinCat.verifiedBuilds);
+  const shellTargets = [...source.matchAll(/new ShellTarget\(([^\n]+)\)/g)].map(([, args]) => JSON.parse('[' + args + ']'));
+  assert.deepEqual(shellTargets, targets.targets.filter(target => target.status === 'alpha-target').map(({ id, match, twinCat, payload }) =>
+    [id, match.hostKind, match.processArchitecture, match.executableName, match.executableFileVersion, match.shellBaseMajor,
+      match.twinCatFamily, payload.packageDirectory, ...twinCat.verifiedBuilds]));
   for (const target of targets.targets.filter(target => target.status !== 'alpha-target')) {
     assert.ok(source.includes(`"${target.id}", "${target.status}"`), `${target.id} must classify as ${target.status} in process`);
   }

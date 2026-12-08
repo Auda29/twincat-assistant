@@ -35,8 +35,16 @@ namespace TCatSysManagerLib {
 namespace TwinCatAssistant.Native {
     internal sealed class HostIdentity { public string Kind, ProcessArchitecture, TwinCatVersion, ExecutableVersion; public int ShellBaseMajor; }
     internal sealed class HostAssessment { public string TargetId; public bool AlphaTarget; }
-    internal static class HostTargets { public static HostAssessment Assess(HostIdentity h) { throw new Exception("No host access"); } }
-    internal static class NativeInstallationSelection { public static string SelectRoot(string p) { throw new Exception("No installed state access"); } }
+    internal static class HostTargets
+    {
+        public static HostAssessment Assess(HostIdentity h) { throw new Exception("No host access"); }
+        public static bool HasPayload(string targetId, string packageDirectory) { throw new Exception("No host access"); }
+    }
+    internal static class NativeInstallationSelection
+    {
+        public const string PackageDirectory = "host/x86";
+        public static string SelectRoot(string p) { throw new Exception("No installed state access"); }
+    }
 }
 namespace TwinCatMcp.Engineering.Host {
     public sealed class HostContext {

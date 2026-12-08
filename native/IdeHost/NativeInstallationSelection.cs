@@ -12,7 +12,12 @@ namespace TwinCatAssistant.Native
     // so the extension snapshot and its package selection roll back together.
     internal static class NativeInstallationSelection
     {
-        internal const string TargetId = "tcxaeshell-x86-tc4024";
+#if HOST_AMD64
+        internal const string PackageDirectory = "host/amd64";
+#else
+        internal const string PackageDirectory = "host/x86";
+#endif
+
         internal static string SelectRoot(string selectorPath)
         {
             if (!File.Exists(selectorPath)) {
@@ -26,7 +31,7 @@ namespace TwinCatAssistant.Native
             if (selector.Count != 4 || !selector.ContainsKey("schemaVersion") || !selector.ContainsKey("targetId")
                 || !selector.ContainsKey("version") || !selector.ContainsKey("applicationRoot")
                 || !(selector["schemaVersion"] is int) || (int)selector["schemaVersion"] != 1
-                || !(selector["targetId"] is string) || (string)selector["targetId"] != TargetId
+                || !HostTargets.HasPayload(selector["targetId"] as string, PackageDirectory)
                 || !(selector["version"] is string) || string.IsNullOrWhiteSpace((string)selector["version"])
                 || !(selector["applicationRoot"] is string)) throw new InvalidOperationException("Invalid installation selection.");
             var root = (string)selector["applicationRoot"];

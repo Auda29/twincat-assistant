@@ -19,7 +19,7 @@ namespace TwinCatAssistant.Native
     {
         // Change only in a development build; no runtime setting can enable source access.
         internal static readonly bool DevelopmentSourceAccess = false;
-        internal const string ProviderEntry = "host/x86/TwinCatMcp.Engineering.Host.dll";
+        internal const string ProviderEntry = NativeInstallationSelection.PackageDirectory + "/TwinCatMcp.Engineering.Host.dll";
         private readonly EngineeringAuthorization authorization = new EngineeringAuthorization();
         private readonly object provider;
         private readonly MethodInfo dispatch;
@@ -32,10 +32,9 @@ namespace TwinCatAssistant.Native
 
         internal static bool SupportedHost(HostIdentity host)
         {
-            return host != null && host.Kind == "TcXaeShell" && host.ProcessArchitecture == "x86"
-                && host.ExecutableVersion == "15.0.0.0" && host.ShellBaseMajor == 15
-                && host.TwinCatVersion == "3.1.4024.78"
-                && HostTargets.Assess(host).TargetId == "tcxaeshell-x86-tc4024" && HostTargets.Assess(host).AlphaTarget;
+            if (host == null) return false;
+            var assessment = HostTargets.Assess(host);
+            return assessment.AlphaTarget && HostTargets.HasPayload(assessment.TargetId, NativeInstallationSelection.PackageDirectory);
         }
 
         internal static Assembly LoadVerifiedAssembly(string selectedRoot)

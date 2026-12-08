@@ -31,7 +31,6 @@ namespace TwinCatAssistant.Native
             CaptureFamily(types, typeof(TCatSysManagerLib.ITcSysManager).Assembly,
                 "TCatSysManagerLib.", TwinCatNames);
 
-#if HOST_X86
             Type configuration;
             if (types.TryGetValue("EnvDTE.SolutionConfiguration", out configuration))
             {
@@ -40,7 +39,6 @@ namespace TwinCatAssistant.Native
                     CaptureFamily(types, platform.Assembly, "EnvDTE80.",
                         new[] { "SolutionConfiguration2", "DTE2", "ToolWindows", "ErrorList", "ErrorItems", "ErrorItem" });
             }
-#endif
 
             return name =>
             {
@@ -71,7 +69,6 @@ namespace TwinCatAssistant.Native
                 && string.Equals(type.FullName, fullName, StringComparison.Ordinal);
         }
 
-#if HOST_X86
         private static Type PlatformInterface(Type configuration)
         {
             try
@@ -94,6 +91,5 @@ namespace TwinCatAssistant.Native
         {
             return typeof(EnvDTE80.SolutionConfiguration2);
         }
-#endif
     }
 }

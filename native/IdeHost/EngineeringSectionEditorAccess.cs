@@ -304,6 +304,7 @@ namespace TwinCatAssistant.Native
             internal static Types TryGet()
             {
                 var assemblies = AppDomain.CurrentDomain.GetAssemblies();
+                // This private editor adapter was reviewed against the 4024 assembly contract.
                 var tc = assemblies.SingleOrDefault(a => a.GetName().Name == "TwinCATPlcControl" && a.GetName().Version == new Version(3, 1, 4024, 0));
                 var core = assemblies.SingleOrDefault(a => a.GetName().Name == "Core");
                 var pou = assemblies.SingleOrDefault(a => a.GetName().Name == "POUEditor");

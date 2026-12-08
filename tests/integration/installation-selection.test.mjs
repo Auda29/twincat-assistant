@@ -9,8 +9,12 @@ import { dirname, join, resolve } from 'node:path';
 import { EMBEDDED_PYTHON, KNOWLEDGE_MODULE, LEGACY_KNOWLEDGE } from '../../src/knowledge-command.mjs';
 import { createManifest } from '../../scripts/application-manifest.mjs';
 const run = promisify(execFile);
+const hostAssembly = architecture => resolve('native/IdeHost', architecture, 'bin/Release/net472/TwinCatAssistant.IdeHost.dll');
 const files = ['runtime/node/node.exe','runtime/mcp/default-settings.json','runtime/mcp/engineering/packages/mcp/dist/index.js','src/native-chat.mjs','src/native-mcp.mjs','src/native-knowledge.mjs','src/native-chat-model.mjs','src/package-runtime.json','src/package-integrity.mjs','scripts/application-manifest.mjs','native/WindowsHost/bin/Release/net8.0-windows/WindowsHost.exe'];
-test('host selector validates the installer record, manifest and runtime entries and follows rollback', { skip: process.platform !== 'win32', timeout: 60000 }, async () => {
+test('host selector validates the installer record, manifest and runtime entries and follows rollback', {
+  skip: process.platform !== 'win32' || !['X86', 'Amd64'].every(architecture => existsSync(hostAssembly(architecture))),
+  timeout: 60000,
+}, async () => {
   const parent = await mkdtemp(join(tmpdir(), 'tc-selector-'));
   try {
     const roots = [join(parent, 'v1'), join(parent, 'v2')];
@@ -20,13 +24,23 @@ test('host selector validates the installer record, manifest and runtime entries
       await createManifest(root, { version: '1.0.' + index, architecture: 'x64' });
     }
     const script = join(parent, 'check.ps1');
-    await writeFile(script, `param($Source,$Inventory,$Selector)\n$ErrorActionPreference='Stop'\nAdd-Type -Path @($Source,$Inventory) -ReferencedAssemblies 'System.Web.Extensions','System.Core' -WarningAction SilentlyContinue\n$t=[AppDomain]::CurrentDomain.GetAssemblies() | ForEach-Object { $_.GetType('TwinCatAssistant.Native.NativeInstallationSelection', $false) } | Where-Object { $_ } | Select-Object -First 1\n$m=$t.GetMethod('SelectRoot',[Reflection.BindingFlags]'Static,NonPublic')\ntry { $v=$m.Invoke($null,@($Selector)); if ($null -ne $v) { [Console]::Out.Write($v) } } catch { [Console]::Error.Write('selection rejected'); exit 1 }\n`);
+    await writeFile(script, `param($Dll,$Selector)
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Web.Extensions
+$t=[Reflection.Assembly]::LoadFrom($Dll).GetType('TwinCatAssistant.Native.NativeInstallationSelection',$true)
+$m=$t.GetMethod('SelectRoot',[Reflection.BindingFlags]'Static,NonPublic')
+try { $v=$m.Invoke($null,@($Selector)); if ($null -ne $v) { [Console]::Out.Write($v) } } catch { [Console]::Error.Write('selection rejected'); exit 1 }
+`);
     const selection = join(parent, 'assistant-installation.json');
-    const invoke = () => run('powershell.exe', ['-NoProfile','-File',script, resolve('native/IdeHost/NativeInstallationSelection.cs'), resolve('native/IdeHost/NativeKnowledgeInventory.cs'), selection], { windowsHide: true });
+    const invoke = (architecture = 'X86') => run('powershell.exe', ['-NoProfile','-File',script, hostAssembly(architecture), selection], { windowsHide: true });
     assert.equal((await invoke()).stdout, '');
-    const select = async (root, version) => writeFile(selection, JSON.stringify({ schemaVersion: 1, targetId: 'tcxaeshell-x86-tc4024', version, applicationRoot: root }));
+    const select = async (root, version, targetId = 'tcxaeshell-x86-tc4024') => writeFile(selection, JSON.stringify({ schemaVersion: 1, targetId, version, applicationRoot: root }));
     await select(roots[0], '1.0.0'); assert.equal((await invoke()).stdout, roots[0]);
     await select(roots[1], '1.0.1'); assert.equal((await invoke()).stdout, roots[1]);
+    await select(roots[1], '1.0.1', 'tcxaeshell-x86-tc4026'); assert.equal((await invoke()).stdout, roots[1]);
+    await assert.rejects(invoke('Amd64'), /selection rejected/);
+    await select(roots[1], '1.0.1', 'tcxaeshell64-amd64-tc4026'); assert.equal((await invoke('Amd64')).stdout, roots[1]);
+    await assert.rejects(invoke(), /selection rejected/);
     await select(roots[0], '1.0.0'); assert.equal((await invoke()).stdout, roots[0]);
     await select(roots[0], 'wrong'); await assert.rejects(invoke());
     await select(roots[0], '1.0.0'); await writeFile(join(roots[0], 'runtime/node/node.exe'), 'tampered'); await assert.rejects(invoke());

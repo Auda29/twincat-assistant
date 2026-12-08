@@ -14,6 +14,31 @@ export const PROJECT_DOCS_PACKAGE_FILES = Object.freeze([
   'src/project-docs-store.mjs',
 ]);
 
+export const IDE_HOST_PAYLOADS = [
+  { directory: 'host/x86', project: 'X86', runtime: 'runtimes/win-x86' },
+  { directory: 'host/amd64', project: 'Amd64', runtime: 'runtimes/win-x64' },
+];
+export const IDE_HOST_FILES = [
+  'extension.vsixmanifest', 'TwinCatAssistant.IdeHost.dll', 'TwinCatAssistant.IdeHost.pkgdef',
+  'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.Wpf.dll', 'Microsoft.Web.WebView2.WinForms.dll',
+  'en/TwinCatAssistant.IdeHost.resources.dll',
+];
+export const ENGINEERING_HOST_MODULE = 'TwinCatMcp.Engineering.Host.dll';
+
+export function verifyIdeHostPayloads(manifest) {
+  const hashes = new Map(manifest.files.map(file => [file.path, file.sha256]));
+  const provider = hashes.get('runtime/mcp/engineering/native/host/' + ENGINEERING_HOST_MODULE);
+  if (!provider) throw new Error('Missing packaged Engineering provider input');
+  for (const { directory, runtime } of IDE_HOST_PAYLOADS) {
+    for (const name of [...IDE_HOST_FILES, runtime + '/native/WebView2Loader.dll', ENGINEERING_HOST_MODULE]) {
+      const path = directory + '/' + name;
+      if (!hashes.has(path)) throw new Error('Missing packaged IDE host asset: ' + path);
+    }
+    if (hashes.get(directory + '/' + ENGINEERING_HOST_MODULE) !== provider)
+      throw new Error('Packaged Engineering provider differs from the reviewed input: ' + directory);
+  }
+}
+
 function validPathSegment(name) {
   return name !== '' && name !== '.' && name !== '..' && !/[\\:<>"|?*\x00-\x1f]/.test(name)
     && !/[. ]$/.test(name) && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name);
