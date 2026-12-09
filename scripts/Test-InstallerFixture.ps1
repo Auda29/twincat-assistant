@@ -338,7 +338,29 @@ $interop = [IO.Path]::Combine([IO.Path]::GetDirectoryName($HostDll), $ReferenceN
 
   Invoke-TestUninstall 'Injected failure' 'after-swap'
   if (Test-Path -LiteralPath $pending) { throw 'Recovered uninstall left a pending journal.' }
+
+  $transactionSource = Get-Content -LiteralPath "$PSScriptRoot/installer/HostTransaction.ps1" -Raw
+  if ($transactionSource -match '\bDirectory\s*\.\s*EnumerateFileSystemEntries\s*\(') {
+   throw 'Uninstall must enumerate volume GUID paths without Directory.EnumerateFileSystemEntries.'
+  }
+  $nestedRelative = 'enumeration\first\second\third'
+  foreach ($tree in @($install, $payload)) {
+   $nested = Join-Path $tree $nestedRelative
+   [IO.Directory]::CreateDirectory((Join-Path $nested 'empty')) | Out-Null
+   [IO.File]::WriteAllText((Join-Path $nested 'payload.txt'), 'nested uninstall payload')
+  }
+  $pin = [TwinCatAssistant.Installer.UninstallRoot]::Pin($install)
+  try {
+   if (-not $pin.VolumePath.StartsWith('\\?\Volume{', [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Expected a volume GUID path, got '$($pin.VolumePath)'."
+   }
+   $pin.CaptureTree()
+   if ($pin.RequireDirectory("$nestedRelative\empty") -cne ($pin.VolumePath + "\$nestedRelative\empty")) {
+    throw 'Win32 enumeration did not capture the nested empty directory.'
+   }
+  } finally { $pin.Dispose() }
   Invoke-TestUninstall
+  Write-Host 'PASS: Win32 enumeration captured nested volume GUID entries and full uninstall removed both trees.'
 
   Invoke-HostTransaction @args -Action Install -Package $p1 -MachineWide | Out-Null
   $freshState = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json

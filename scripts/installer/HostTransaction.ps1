@@ -107,7 +107,7 @@ namespace TwinCatAssistant.Installer
         private const uint VolumeNameGuid = 1, FileRenameInfo = 3, FileDispositionInfo = 4;
         private const uint Synchronize = 0x100000, SynchronousIo = 0x20, OpenForBackupIntent = 0x4000;
         private const uint FileOpen = 1, FileCreate = 2;
-        private const int FileNotFound = 2, PathNotFound = 3, AccessDenied = 5;
+        private const int FileNotFound = 2, PathNotFound = 3, AccessDenied = 5, NoMoreFiles = 18;
         private const StringComparison PathComparison = StringComparison.OrdinalIgnoreCase;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -162,6 +162,8 @@ namespace TwinCatAssistant.Installer
             uint creation, uint flags, IntPtr template);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
         private static extern IntPtr FindFirstFileW(string path, out FindData data);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+        private static extern bool FindNextFileW(IntPtr search, out FindData data);
         [DllImport("kernel32.dll")]
         private static extern bool FindClose(IntPtr search);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
@@ -224,17 +226,43 @@ namespace TwinCatAssistant.Installer
             return error == FileNotFound || error == PathNotFound;
         }
 
+        private static IEnumerable<string> EnumerateEntryNames(string directoryVolumePath)
+        {
+            // .NET Framework path validation rejects volume GUID paths on some Windows versions.
+            FindData data;
+            IntPtr search = FindFirstFileW(directoryVolumePath + @"\*", out data);
+            if (search == new IntPtr(-1))
+            {
+                int error = Marshal.GetLastWin32Error();
+                if (error == FileNotFound) yield break;
+                throw FileError(directoryVolumePath, error);
+            }
+            try
+            {
+                do
+                {
+                    if (data.FileName != "." && data.FileName != "..") yield return data.FileName;
+                } while (FindNextFileW(search, out data));
+                int error = Marshal.GetLastWin32Error();
+                if (error != NoMoreFiles) throw FileError(directoryVolumePath, error);
+            }
+            finally { FindClose(search); }
+        }
+
         private static string InspectProtectedBoundary(string parent, string name)
         {
             string path = parent + "\\" + name;
             FindData data;
             IntPtr search = FindFirstFileW(path, out data);
             if (search == new IntPtr(-1)) throw FileError(path, Marshal.GetLastWin32Error());
-            FindClose(search);
-            if ((data.Attributes & ReparseAttribute) != 0) throw new IOException("Reparse point refused: " + path);
-            if ((data.Attributes & DirectoryAttribute) == 0) throw new IOException("Protected path boundary is not a directory: " + path);
-            // Use the entry's long name even if the caller supplied a short name.
-            return parent + "\\" + data.FileName;
+            try
+            {
+                if ((data.Attributes & ReparseAttribute) != 0) throw new IOException("Reparse point refused: " + path);
+                if ((data.Attributes & DirectoryAttribute) == 0) throw new IOException("Protected path boundary is not a directory: " + path);
+                // Use the entry's long name even if the caller supplied a short name.
+                return parent + "\\" + data.FileName;
+            }
+            finally { FindClose(search); }
         }
 
         private static string ResolveVolumePath(string path, bool allowProtectedBoundary, out string boundary)
@@ -507,8 +535,9 @@ namespace TwinCatAssistant.Installer
             while (pending.Count != 0)
             {
                 Entry directory = pending.Pop();
-                foreach (string path in Directory.EnumerateFileSystemEntries(directory.VolumePath))
+                foreach (string name in EnumerateEntryNames(directory.VolumePath))
                 {
+                    string path = directory.VolumePath + "\\" + name;
                     string relative = path.Substring(VolumePath.Length + 1);
                     if (!extension && relative.Equals("transaction.pending", PathComparison))
                         throw new IOException("Interrupted transaction requires manual recovery; see transaction.pending.");
@@ -517,7 +546,6 @@ namespace TwinCatAssistant.Installer
                         if (!entries.ContainsKey(".lock")) throw new IOException("Install lock appeared during preflight.");
                         continue;
                     }
-                    string name = Path.GetFileName(path);
                     bool recoveryMetadata = !extension && IsRecoveryMetadata(relative);
                     bool selectionMetadata = name.Equals(".assistant-owner", PathComparison) ||
                         name.Equals("assistant-installation.json", PathComparison);
@@ -623,13 +651,12 @@ namespace TwinCatAssistant.Installer
         {
             root.Verify();
             for (int i = cleanup.Count - 1; i >= 0; i--) cleanup[i].Remove();
-            foreach (string path in Directory.EnumerateFileSystemEntries(VolumePath))
+            foreach (string name in EnumerateEntryNames(VolumePath))
             {
-                string name = path.Substring(VolumePath.Length + 1);
                 if (!name.Equals("transaction.pending", PathComparison) &&
                     !(name.Equals(".lock", PathComparison) && entries.ContainsKey(".lock")) &&
                     !name.Equals(".assistant-install-root", PathComparison) && !name.Equals("state.json", PathComparison))
-                    throw new IOException("Install root changed during uninstall: " + path);
+                    throw new IOException("Install root changed during uninstall: " + VolumePath + "\\" + name);
             }
             Entry installLock;
             if (entries.TryGetValue(".lock", out installLock)) installLock.Remove();
