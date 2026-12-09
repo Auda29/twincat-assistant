@@ -450,7 +450,7 @@ namespace TwinCatAssistant.Native
                 }
                 finally { Array.Clear(input, 0, input.Length); }
                 var response = ReadReadyAsync(_process.StandardOutput);
-                if (await Task.WhenAny(response, Task.Delay(80000)) != response)
+                if (await Task.WhenAny(response, Task.Delay(240000)) != response)
                     throw new IOException("Local chat startup timed out.");
                 var value = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(await response);
                 if (!value.ContainsKey("status") || (string)value["status"] != "ready"

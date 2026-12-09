@@ -52,8 +52,9 @@ export function validateAllowMissing({ allowMissing = [] } = {}) {
   return paths;
 }
 
-async function digest(path) {
+async function digest(path, size) {
   const hash = createHash('sha256');
+  if (size <= 262144) return hash.update(await readFile(path)).digest('hex');
   for await (const chunk of createReadStream(path)) hash.update(chunk);
   return hash.digest('hex');
 }
@@ -65,26 +66,31 @@ async function inventory(root) {
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new Error('Invalid package root');
   const files = [];
   const names = new Set();
-  // Overlap small-file stream/antivirus latency, with at most four reads. Start
+  // Overlap file reads and antivirus scanning, with at most sixteen reads. Start
   // each digest immediately after its existing no-link metadata check rather
   // than collecting paths and reopening the entire tree much later.
   const pending = new Set();
   let failed;
   async function hashFile(path, file) {
-    const task = digest(path).then(value => { file.sha256 = value; }, error => { failed ??= error; })
+    const task = digest(path, file.size).then(value => { file.sha256 = value; }, error => { failed ??= error; })
       .finally(() => pending.delete(task));
     pending.add(task);
-    if (pending.size >= 4) await Promise.race(pending);
+    if (pending.size >= 16) await Promise.race(pending);
     if (failed) throw failed;
   }
   async function walk(dir, prefix = '') {
-    for (const name of (await readdir(dir)).sort()) {
+    const entries = await readdir(dir, { withFileTypes: true });
+    entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    for (const entry of entries) {
+      const { name } = entry;
       const relative = prefix ? `${prefix}/${name}` : name;
       if (!validPathSegment(name)) throw new Error('Invalid package path');
       const folded = relative.toLowerCase();
       if (names.has(folded)) throw new Error('Ambiguous package path');
       names.add(folded);
+      if (entry.isSymbolicLink()) throw new Error(`Package links are not permitted: ${relative}`);
       const path = join(dir, name);
+      // Check the path even when readdir reports a regular entry.
       const stat = await lstat(path);
       if (stat.isSymbolicLink()) throw new Error(`Package links are not permitted: ${relative}`);
       if (stat.isDirectory()) await walk(path, relative);

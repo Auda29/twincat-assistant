@@ -15,7 +15,7 @@ namespace TwinCatAssistant.Native
         private readonly Grid _splash = new Grid();
         private readonly TranslateTransform _splashRun = new TranslateTransform(50, 0);
         private readonly DispatcherTimer _chatReadyTimeout = new DispatcherTimer(DispatcherPriority.Background)
-            { Interval = TimeSpan.FromSeconds(60) };
+            { Interval = TimeSpan.FromSeconds(90) };
         private bool _splashRunning, _chatPresented;
 
         private UIElement BuildSplash()
@@ -69,7 +69,7 @@ namespace TwinCatAssistant.Native
             _browser.IsHitTestVisible = !failed && !loading;
             _browser.Focusable = !failed && !loading;
             if (!loading) _chatReadyTimeout.Stop();
-            var animate = loading && SystemParameters.ClientAreaAnimation;
+            var animate = loading;
             if (animate != _splashRunning)
             {
                 _splashRunning = animate;

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile, symlink, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -5,6 +6,30 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createManifest, verifyManifest } from '../scripts/application-manifest.mjs';
 import { LEGACY_KNOWLEDGE } from '../src/knowledge-command.mjs';
+
+test('manifest bytes preserve code-unit traversal order for buffered and streamed files', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'assistant-manifest-order-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'a'));
+  const orderedFiles = [
+    ['Z.bin', Buffer.alloc(262145, 1)],
+    ['a/B.bin', Buffer.alloc(262144, 2)],
+    ['a/z.txt', Buffer.from('small')],
+    ['a-.txt', Buffer.alloc(262146, 3)],
+    ['é.txt', Buffer.alloc(0)],
+  ];
+  for (const [path, bytes] of orderedFiles.slice().reverse()) await writeFile(join(root, path), bytes);
+
+  const expected = {
+    schemaVersion: 1, version: '1', platform: 'win32', architecture: 'x64',
+    files: orderedFiles.map(([path, bytes]) => ({
+      path, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'),
+    })),
+  };
+  assert.deepEqual(await createManifest(root, { version: '1', architecture: 'x64' }), expected);
+  assert.equal(await readFile(join(root, 'application-manifest.json'), 'utf8'), JSON.stringify(expected, null, 2) + '\n');
+  assert.deepEqual(await verifyManifest(root), expected);
+});
 
 test('manifest detects changed, extra and missing files after relocation', async () => {
   const parent = await mkdtemp(join(tmpdir(), 'assistant-manifest-'));
