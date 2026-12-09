@@ -9,15 +9,19 @@ then [Roadmap](ROADMAP.md) for remaining work and exit gates. [MVP](MVP.md)
 defines the full product requirements. Dated prototype and planning documents
 retain their historical scope; they do not override the current profile guide.
 
-## 0.2.1
+## 0.2.2
 
-[0.2.1](releases/native-v0.2.1.md) adds
-[project documentation and context folders](PROJECT_DOCS.md), preserves the
-selected model and reasoning effort across profiles in one chat, and filters
-the embedded slash-command list. It targets TwinCAT 3.1.4024.78 / TcXaeShell
-15 x86. Installer assets are pending the `Build-Release.ps1` build and
-publication. The previous [0.2.0 release](releases/native-v0.2.0.md) records
-live operator acceptance completed with Beta 17.
+[0.2.2](releases/native-v0.2.2.md) adds TwinCAT 3.1.4026.29 with
+TcXaeShell 17.0 (64-bit / Shell64) or TcXaeShell 15.0 (32-bit), alongside
+TwinCAT 3.1.4024.78 with TcXaeShell 15.0 (32-bit). See the
+[host acceptance matrix](HOST_ACCEPTANCE_MATRIX.md) for the live 4026
+installation and launch evidence. Installer assets are pending the
+`Build-Release.ps1` build and publication.
+
+[0.2.1](releases/native-v0.2.1.md) introduced
+[project documentation and context folders](PROJECT_DOCS.md), preserved the
+selected model and reasoning effort across profiles in one chat, and filtered
+the embedded slash-command list.
 
 ## Beta 17
 
@@ -64,7 +68,7 @@ acceptance and real-corpus quality/performance checks remain open.
 ## Start here
 
 - [Installation and development setup](INSTALLATION.md)
-- [0.2.1 release notes and verification](releases/native-v0.2.1.md)
+- [0.2.2 release notes and verification](releases/native-v0.2.2.md)
 - [Project documentation and context folders](PROJECT_DOCS.md)
 - [Profiles and native approvals](EDITOR_PROFILE.md)
 - [Project chats and attachments](CHAT_INTEGRATION.md)
@@ -73,7 +77,7 @@ acceptance and real-corpus quality/performance checks remain open.
 - [Windows release code signing](CODE_SIGNING.md)
 - [Current status](STATUS.md) and [remaining work](ROADMAP.md)
 
-The 0.2.1 MCP inputs are Engineering 0.8.0 and Knowledge 0.1.3. The
+The 0.2.2 MCP inputs are Engineering 0.8.0 and Knowledge 0.1.3. The
 [MCP-first integration record](MCP_P1_INTEGRATION_20261112.md) retains earlier
 private-development evidence.
 

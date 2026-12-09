@@ -10,7 +10,7 @@ import { EMBEDDED_PYTHON, KNOWLEDGE_MODULE, LEGACY_KNOWLEDGE } from '../../src/k
 
 const exec = promisify(execFile);
 const cleanup = { recursive: true, force: true, maxRetries: 12, retryDelay: 200 };
-const candidateVersion = '0.2.1';
+const candidateVersion = '0.2.2';
 const released021 = '9bf728aeb6ce378a1a0ca37b380bf2b93645476d';
 const helper = 'native/WindowsHost/bin/Release/net8.0-windows';
 const releases = [

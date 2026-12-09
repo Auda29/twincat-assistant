@@ -8,7 +8,7 @@ Explain Structured Text, explore PLC project code and find relevant Beckhoff
 documentation in a docked chat window. TwinCAT Assistant connects the active
 project and POU to a conversation that you can return to later.
 
-**0.2.1 · Analysis, Editor and Debug · Installer publication pending**
+**0.2.2 · Analysis, Editor and Debug · Installer publication pending**
 
 [Get started](#getting-started) · [Documentation](docs/README.md) · [Releases](https://github.com/Auda29/twincat-assistant/releases)
 
@@ -39,20 +39,20 @@ Host and chat support German and English with a shared, saved language choice.
 The chat includes model selection, streamed responses, tool activity, code
 blocks and attachments. Model requests go to the provider you configure.
 
-## TwinCAT Assistant 0.2.1
+## TwinCAT Assistant 0.2.2
 
-The release targets TwinCAT 3.1.4024.78 / TcXaeShell 15 x86. It includes
-Project Documentation & Context Folders Stages 1–3, keeps model and reasoning
-effort across profile switches in the same chat and narrows the embedded
-slash-command list to TwinCAT workflows and supported chat commands.
+The release supports TwinCAT 3.1.4026.29 with TcXaeShell 17.0 (64-bit /
+Shell64) or TcXaeShell 15.0 (32-bit), and TwinCAT 3.1.4024.78 with
+TcXaeShell 15.0 (32-bit). On dual-shell 4026 systems the installer defaults
+to Shell64. Both 4026 shells passed live MSI install, launch, clean shutdown
+and uninstall on Windows 10 IoT Enterprise LTSC 2021 (19044.4046). Shell64
+also passed MSI repair. Live provider sign-in and PLC online and edit
+workflows on 4026 remain open.
 
-The 0.2.1 installers, checksums and build provenance are pending the
-`Build-Release.ps1` build and publication. Live acceptance on the supported
-host was completed in the 0.2.0 release line with Beta 17. Acceptance for
-0.2.1 follows the release build and installation.
-TwinCAT 4026 / TcXaeShell64 remains disabled and is the first priority for
-the next release. [0.2.1 release notes](docs/releases/native-v0.2.1.md) ·
-[Roadmap](docs/ROADMAP.md)
+The 0.2.2 installers, checksums and build provenance are pending the
+`Build-Release.ps1` build and publication.
+[0.2.2 release notes](docs/releases/native-v0.2.2.md) ·
+[Host acceptance](docs/HOST_ACCEPTANCE_MATRIX.md) · [Roadmap](docs/ROADMAP.md)
 
 ## New in Beta 14
 
@@ -97,11 +97,11 @@ workflow acceptance remains open.
 
 ## Getting started
 
-Install on Windows x64 with TwinCAT 3.1.4024.78 / TcXaeShell 15 x86, the
-.NET 8 runtime, WebView2 and access to a supported model provider. For the
-previous release's installers, see [0.2.0](docs/releases/native-v0.2.0.md).
-Check the [0.2.1 release notes](docs/releases/native-v0.2.1.md) for publication
-status.
+Install on Windows x64 with one of the supported TwinCAT and TcXaeShell
+combinations above, the .NET 8 Desktop Runtime, .NET Framework and WebView2.
+Chat requires access to a supported model provider.
+[0.2.2 publication status](docs/releases/native-v0.2.2.md) ·
+[0.2.1 installers](https://github.com/Auda29/twincat-assistant/releases/tag/native-v0.2.1)
 
 1. Close TcXaeShell, verify the installer checksum and run the MSI or Setup EXE.
    For an EXE installation, confirm UAC with your normal Windows account.
@@ -173,6 +173,7 @@ indexes and user project files are not bundled with the application.
 
 ## Documentation
 
+- [0.2.2 — TwinCAT 4026 and Shell64 support](docs/releases/native-v0.2.2.md)
 - [0.2.1 — Project documentation, model selection and embedded slash commands](docs/releases/native-v0.2.1.md)
 - [0.2.0 — Release notes and verification](docs/releases/native-v0.2.0.md)
 - [0.2.0 Beta 17 — Staged Editor change-sets, active-object focus and Knowledge startup](docs/releases/native-v0.2.0-beta.17.md)

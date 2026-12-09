@@ -1,15 +1,16 @@
 # Assistant host targets, compatibility matrix and host acceptance
 
 The host matrix builds on the [installation variants](HOST_COMPATIBILITY.md)
-research. Static preflight recognizes the original 4024 shell and two 4026
-shells. The installer transaction currently supports `tcxaeshell-x86-tc4024`.
-The 4026 targets have open live Assistant acceptance gates.
+research. TwinCAT Assistant 0.2.2 supports the original 4024 shell and both
+4026 shells. Static preflight and installer transactions cover all three
+targets. Live acceptance is recorded below by host and workflow.
 
 Machine-readable sources:
 
 - [`native/host-targets.json`](../native/host-targets.json): targets, match
   criteria, payload/installation details, verified environment and per-gate
-  acceptance state. This is the target description for static preflight.
+  acceptance state for static preflight. The 4026 live acceptance below
+  records the scope verified for 0.2.2.
 - [`scripts/Get-AssistantHostInventory.ps1`](../scripts/Get-AssistantHostInventory.ps1):
   read-only host inventory plus classification against that file.
 - `native/Shared/HostIdentity.cs` applies the matching identity criteria in the
@@ -70,19 +71,20 @@ Only `alpha-target` passes static preflight. Other classifications are
 | 3.1.4024.x, other | TcXaeShell / VS 15 | x86 | none | X86 | alpha-target-unverified-build | none | Own acceptance record per build |
 | 3.1.4024.78 classic | Visual Studio Community 2019 16.11.62 | x86 | present here, not launched | none | unaccepted | Integration files only | VSIX target for VS Community/Professional/Enterprise `[16.0,17.0)`, per-user vs. all-users route, full acceptance |
 | 3.1.4024 | Visual Studio 2017 | x86 | none | none | unaccepted | none | Same as VS2019 with `[15.0,16.0)` |
-| 3.1.4026.29 Package Manager | TcXaeShell 1.23.0.0 (VS 15) | x86 | Win 10 IoT Enterprise LTSC 2021 | X86 | **alpha-target** | Read-only reference machine facts | Installer transaction and live acceptance |
-| 3.1.4026.29 Package Manager | TcXaeShell64 9.0.2.0 (VS 2022 based) | amd64 | Win 10 IoT Enterprise LTSC 2021 | Amd64 | **alpha-target** | Read-only reference machine facts | Installer transaction and live acceptance |
+| 3.1.4026.29 Package Manager | TcXaeShell 1.23.0.0 (VS 15) | x86 | Win 10 IoT Enterprise LTSC 2021 | X86 | **alpha-target** | Live MSI install, launch, shutdown and uninstall | Provider login, project/editor and live PLC workflows |
+| 3.1.4026.29 Package Manager | TcXaeShell64 9.0.2.0 (VS 2022 based) | amd64 | Win 10 IoT Enterprise LTSC 2021 | Amd64 | **alpha-target** | Live MSI install, launch, shutdown, repair and uninstall | Provider login, project/editor and live PLC workflows |
 | 3.1.4026.x, other | TcXaeShell or TcXaeShell64 | x86 or amd64 | none | Matching architecture | alpha-target-unverified-build | none | Verification per build |
 | 3.1.4026.x | Visual Studio 2022 | amd64 | none | Amd64 | unaccepted | none | Edition-specific targets, full acceptance |
 | 3.1.4026.x (build open) | Visual Studio 2026 | amd64 | none | none | out-of-scope | none | Payload for version 18 |
 
 ### TwinCAT 4026 reference machine
 
-The Windows 10 IoT Enterprise LTSC 2021 x64 reference machine had both shells
-installed alongside TwinCAT 3.1.4026.29 with TcPkg 2.6.37. Both use the executable
-name `TcXaeShell.exe`.
+Live host verification for the 0.2.2 release used Windows 10 IoT Enterprise LTSC 2021
+`21H2` build `19044.4046` x64, .NET 8.0.20 Desktop Runtime and WebView2 Runtime
+`105.0.1343.27`. Both shells were installed alongside TwinCAT 3.1.4026.29
+with TcPkg 2.6.37. Both use the executable name `TcXaeShell.exe`.
 
-| Target | Executable | Shell base | DTE ProgID | Registry |
+| Target | Executable | Shell base (`msenv.dll`) | DTE ProgID | Registry |
 | --- | --- | --- | --- | --- |
 | `tcxaeshell-x86-tc4026` | 15.0.0.0, x86 | `15.0.35826.140 built by: D15.9` | `TcXaeShell.DTE.15.0` | Registry32, `SOFTWARE\Beckhoff\TcXaeShell\15.0` |
 | `tcxaeshell64-amd64-tc4026` | 17.0.0.0, amd64 | `17.0.37328.7 built by: d17.12` | `TcXaeShell.DTE.17.0` | Registry64, `SOFTWARE\Beckhoff\TcXaeShell\17.0` |
@@ -93,18 +95,53 @@ Shell64 extensions use `Microsoft.VisualStudio.Community` with
 `[17.0, 18.0)` and `ProductArchitecture` set to `amd64`.
 
 The 4026.29 Automation Interface assembly was registered in the .NET Framework
-GAC as `TCatSysManagerLib, Version=3.4.0.0, Culture=neutral, PublicKeyToken=180016cd49e5e8c3`.
+4.x GAC as `TCatSysManagerLib, Version=3.4.0.0, Culture=neutral, PublicKeyToken=180016cd49e5e8c3`.
+The SHA-256 of `TCatSysManagerLib.dll` was
+`ea61aa92e7359761c0dd211c34634b30d17230c173f423888838631be949625c`.
 Inventory checks the TwinCAT install directory first and uses the exact GAC
-path as a fallback. It records `twincat-install-dir` or `dotnet-gac` in
-`automationInterop.source`. The built application includes both architecture
-payloads and uses the same reviewed MSIL Engineering provider in each.
+path as a 4026-only fallback, verifying CLR identity and rejecting reparse
+points. It records `twincat-install-dir` or `dotnet-gac` in
+`automationInterop.source`. Both architecture payloads share the same reviewed
+MSIL Engineering provider.
+
+#### `tcxaeshell64-amd64-tc4026` · TcXaeShell 17.0 (64-bit)
+
+- Silent default per-machine MSI install exited `0` and selected
+  `tcxaeshell64-amd64-tc4026`. It staged `TwinCatAssistant.Native.Amd64` with
+  the Amd64 `TwinCatAssistant.IdeHost.dll` referencing
+  `Microsoft.VisualStudio.Threading 17.12.0.0`, the MSIL
+  `TwinCatMcp.Engineering.Host.dll`, `runtimes/win-x64/native/WebView2Loader.dll`
+  version `1.0.4258.31` and the GAC interop DLL with the matching SHA-256.
+  The TcXaeShell 15.0 installation was unchanged.
+- TcXaeShell 17.0 loaded and enabled `TwinCatAssistant.Native.Amd64` and
+  `AssistantPackage` with zero errors and opened the tool window. The host
+  loaded the 64-bit `WebView2Loader.dll` and started `msedgewebview2.exe`,
+  `WindowsHost.exe`, `node.exe`, `opencode.exe` and the embedded `python.exe`
+  Knowledge broker. `DTE.Quit()` reaped all owned child processes (0 orphans).
+- MSI repair (`/fa`) and uninstall (`/x`) each exited `0`. Uninstall left
+  zero files in `C:\Program Files\TwinCatAssistant` or
+  `TwinCatAssistant.Native.Amd64`.
+
+#### `tcxaeshell-x86-tc4026` · TcXaeShell 15.0 (32-bit)
+
+- Explicit per-machine MSI install with `HOSTID=tcxaeshell:TcXaeShell\15.0`
+  exited `0` and recorded `tcxaeshell-x86-tc4026`. It staged
+  `TwinCatAssistant.Native.X86` with `runtimes/win-x86/native/WebView2Loader.dll`
+  and the GAC interop DLL with the matching SHA-256. The TcXaeShell 17.0
+  installation was unchanged.
+- TcXaeShell 15.0 loaded and enabled `TwinCatAssistant.Native.X86`. The Assistant
+  command ran cleanly and started `WindowsHost.exe`, `node.exe`, `opencode.exe`,
+  the embedded `python.exe` and `msedgewebview2.exe`. `DTE.Quit()` reaped all
+  owned child processes (0 orphans).
+- MSI uninstall (`/x`) exited `0` and left zero files from the installation.
 
 ### Remaining acceptance by variant
 
-- **TwinCAT 4026:** verify Assistant package load, extension cache refresh,
-  Automation Interface calls and PLC editor behavior for each shell. The
-  optional attached ST section reader still uses the private adapter contract
-  documented for [TwinCAT 4024](NORMAL_ST_TRANSACTIONS.md).
+- **TwinCAT 4026:** live provider login, live PLC online and edit execution,
+  and private ST section-editor buffer reads remain unverified. The private
+  reader remains gated to `TwinCATPlcControl 3.1.4024.0`. Saved-file ST reading
+  and editing use Engineering MCP. See the
+  [ST transaction guide](NORMAL_ST_TRANSACTIONS.md).
 - **Full Visual Studio:** the x86 payload's `IntegratedShell` target does not
   match Community/Professional/Enterprise. Version 16 is inside the version
   range but not the product id. Per-user extensions live under
@@ -233,10 +270,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File Get-AssistantHostInvento
 
 ## Open
 
-- Open 4024 acceptance gates and all live Assistant acceptance gates for both
-  4026 targets.
-- Installer transactions for both 4026 targets and full Visual Studio
-  2022/2026 compatibility.
+- Open 4024 acceptance gates and further 4026 verification of provider login,
+  project and editor context, and live PLC workflows.
+- Full Visual Studio 2022/2026 compatibility.
 - TwinCAT inside the installed VS2019 Community: not launched. Whether it loads
   TwinCAT and the Assistant would need a new payload target and an operator
   decision.

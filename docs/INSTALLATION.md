@@ -1,29 +1,42 @@
 # Local development and operator setup
 
-The 0.2.1 MSI, Setup EXE, SHA-256 checksums and build provenance are pending
+The 0.2.2 MSI, Setup EXE, SHA-256 checksums and build provenance are pending
 the `Build-Release.ps1` build and publication. See the
-[0.2.1 release instructions](releases/native-v0.2.1.md#installation-and-pinned-inputs)
-for asset names and the [0.2.0 release notes](releases/native-v0.2.0.md) for the
-previous release's installers.
+[0.2.2 release instructions](releases/native-v0.2.2.md#installation-and-pinned-inputs)
+for asset names. The previous release's installers are available on GitHub.
+[0.2.1 GitHub Release](https://github.com/Auda29/twincat-assistant/releases/tag/native-v0.2.1)
 The development commands below apply to source checkouts.
 
 Run the development commands at the repository root. Windows operator commands
 require the built native helper for safe JSON reads and Job Object ownership.
 Build it before running `init`, `doctor`, tests or `start` on Windows.
-The 0.2.1 packaged installation target is TcXaeShell 15 x86 / TwinCAT
-3.1.4024.78 on Windows x64. Live operator acceptance for the 0.2.0 release
-line was completed with Beta 17. Acceptance for 0.2.1 follows installation.
-TwinCAT 4026 / TcXaeShell64 and Visual Studio 2022 remain disabled. Shell64
-support is the first priority for the next release.
 
-Both 0.2.1 installer formats are planned to ship unsigned pending Authenticode
+TwinCAT Assistant 0.2.2 supports these installation targets on Windows x64:
+
+| TwinCAT XAE | TcXaeShell | Host target |
+| --- | --- | --- |
+| 3.1.4024.78 | 15.0 (32-bit) | `tcxaeshell-x86-tc4024` |
+| 3.1.4026.29 | 15.0 (32-bit) | `tcxaeshell-x86-tc4026` |
+| 3.1.4026.29 | 17.0 (64-bit / Shell64) | `tcxaeshell64-amd64-tc4026` |
+
+Both 4026 targets passed live MSI install, launch, clean shutdown and
+uninstall on Windows 10 IoT Enterprise LTSC 2021 (19044.4046). Shell64
+also passed MSI repair. Full Visual Studio remains outside the supported
+installation targets. [Host acceptance and prerequisites](HOST_ACCEPTANCE_MATRIX.md)
+
+The Setup EXE wizard lists eligible hosts. For fresh installs on dual-shell
+4026 systems it defaults to Shell64 17.0. For managed upgrades, keep the existing location
+and host selection unless you intend to relocate the installation through the
+Setup EXE.
+
+Both 0.2.2 installer formats are planned to ship unsigned pending Authenticode
 signing provider onboarding.
 After installation, open the tool window from **TwinCAT → TwinCAT Assistant** or
 **View → Other Windows → TwinCAT Assistant**.
 
 Local Windows fixtures cover managed upgrades and rollbacks from C0, Beta
-6–17 and 0.2.0. Rollback requires a complete verified retained payload and
-preserves each project's `project-docs.json` selection.
+6–17, 0.2.0 and legacy 0.2.1. Rollback requires a complete verified retained
+payload and preserves each project's `project-docs.json` selection.
 [Project documentation guide](PROJECT_DOCS.md)
 
 Close TcXaeShell before using **Deinstallieren** (**Uninstall**) in the setup wizard or running
@@ -43,14 +56,17 @@ without a Mark of the Web. Group Policy takes precedence. A policy such as
 `AllSigned` requires trusted script signatures.
 
 For unattended installation, run `msiexec` from an elevated prompt and use the
-actual release filename. Omit `HOSTID` if exactly one supported host is present.
+actual release filename. On a fresh install, omit `HOSTID` to choose the
+default eligible host. This selects Shell64 17.0 when both 4026 shells are
+eligible. Set `HOSTID` to `tcxaeshell:TcXaeShell\15.0` for the 32-bit shell
+or `tcxaeshell:TcXaeShell\17.0` for Shell64.
 
 ~~~powershell
 msiexec.exe /i "TwinCAT-Assistant-<version>-x64.msi" /qn /norestart INSTALLROOT="D:\Applications\TwinCatAssistant" HOSTID="tcxaeshell:TcXaeShell\15.0" /l*v "C:\Logs\assistant-msi.log"
 ~~~
 
-For subsequent MSI upgrades, the installer reuses the saved root and host
-unless you supply an explicit selection. An MSI upgrade over an operator-owned
+MSI repair and upgrade reuse the saved host and reject a conflicting
+`HOSTID`. An MSI upgrade over an operator-owned
 EXE installation keeps the original operator's policy rollback binding. The
 operator can still use the EXE rollback with the same Windows account and
 state root. A fresh MSI installation creates no per-user binding, so the EXE's

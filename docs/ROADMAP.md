@@ -1,6 +1,6 @@
 # Implementation Roadmap
 
-Release and source status reconciled on **2026-12-07**.
+Release and source status reconciled on **2026-12-09**.
 [Status](STATUS.md) records evidence. [MVP](MVP.md) describes the eventual product.
 This roadmap defines work order and exit gates.
 
@@ -10,11 +10,12 @@ The cause of the observed toolbox wait remains unknown.
 
 ## Current release and remaining work
 
-[0.2.1 (`native-v0.2.1`)](releases/native-v0.2.1.md) targets TwinCAT
-3.1.4024.78 with TcXaeShell 15 x86. It includes Project Documentation &
-Context Folders Stages 1–3. The installer build and publication are pending.
-Operator live acceptance for the [0.2.0 release line](releases/native-v0.2.0.md)
-was completed with Beta 17. Acceptance for 0.2.1 follows installation.
+[0.2.2 (`native-v0.2.2`)](releases/native-v0.2.2.md) adds installation
+support for TwinCAT 3.1.4026.29 with TcXaeShell 17.0 (64-bit / Shell64) and
+TcXaeShell 15.0 (32-bit). TwinCAT 3.1.4024.78 with TcXaeShell 15.0 (32-bit)
+remains supported. Both 4026 shells passed live MSI install, launch, clean
+shutdown and uninstall. Shell64 also passed repair. The 0.2.2 installer
+build and publication are pending. [Host acceptance](HOST_ACCEPTANCE_MATRIX.md)
 
 [Beta 17](releases/native-v0.2.0-beta.17.md) introduced staged Editor
 change-sets with Engineering MCP 0.8.0, active-object focus metadata and
@@ -31,19 +32,19 @@ transient TwinCAT XAE events. [Beta 13](releases/native-v0.2.0-beta.13.md) added
 saved hardware topology, I/O links and PLC tasks, plus live IDE snapshots and
 monitor-aware dialogs.
 
-### First priority for the next release
+### Remaining TwinCAT 4026 acceptance
 
-**TwinCAT 4026 / TcXaeShell64** is the first priority for the next release.
-The installation target remains disabled in 0.2.1. Enable it once extension
-loading, editor/context behavior, chat, MCP tools and engineering operations
-pass on the exact real host. Full Visual Studio 2022 integration follows
-Shell64.
+Verify provider sign-in, project and editor context, and live PLC online and
+edit workflows on both 4026 shells. The private ST section-editor reader
+remains gated to `TwinCATPlcControl 3.1.4024.0`. Saved-file ST reading and
+editing use Engineering MCP. Full Visual Studio 2022 integration requires
+its own acceptance.
 
 ### Other remaining work
 
 - **Authenticode signing:** complete provider onboarding and verify signed
   release artifacts end to end. SignPath Foundation prequalification remains
-  open. Both 0.2.1 installer formats are planned to ship unsigned.
+  open. Both 0.2.2 installer formats are planned to ship unsigned.
 - **Knowledge acceptance:** verify typed extraction quality, citations and
   cold startup with parallel queries on a real operator corpus. Beta 16 hit
   the 30 s tool-call timeout before warm queries succeeded. Beta 17 extends
@@ -82,8 +83,7 @@ creations for one review when refactoring several objects or rewriting a POU.
 
 ### Project documentation and context folders
 
-Stages 1–3 are implemented and included in 0.2.1, with installer publication
-pending.
+Stages 1–3 were introduced in 0.2.1 and are included in 0.2.2.
 
 1. **Read-only document tools.** Pick local folders per project and optionally
    exclude files or subfolders. Analysis, Editor and Debug can list, search
@@ -288,7 +288,7 @@ a joint next step. Native installation and engineering milestones stay separate.
 | Active-editor-first UX | Implemented in 0.1.2; core x86 flow verified | User/screenshot evidence for same-name PLC_A/PLC_B following and unsaved status; 7 live reader lifecycle/isolation checks; extended host acceptance remains open |
 | Native chat and model context | Installed 0.1.5; scoped x86 chat goal accepted | User-confirmed project refusal/return, explicit POU reference, provider consent/model selection and correct real response; MCP and extended acceptance remain open |
 | Native project MCPs | Preview 0.1.8 installed in x86 | All 13 payload hashes and the 0.1.7 rollback copy verified; both MCP paths configured and tested with synthetic data. Actual corpus and installed startup/project acceptance remain open |
-| amd64 shell acceptance | Blocked | No installed TcXaeShell64 is available for live validation |
+| amd64 shell acceptance | Partial | 4026.29 MSI install, launch, shutdown, repair and uninstall verified. Provider login and live PLC workflows remain open |
 | Live source writes / compiler | Outside the current milestone | Future M3/M4 work; no authorization to implement or invoke these now; runtime control remains excluded |
 
 PR #2 merged the native foundation. Native MVP/release acceptance remains open.
@@ -362,7 +362,7 @@ gates. No diagnostic fixture is a live TwinCAT engineering backend.
 
 - [x] Prepare a private repository and add the MVP and architecture plans.
 - [x] Record the x86 TcXaeShell/XAE and local SDK/WebView2 baseline.
-- [ ] Record a real TcXaeShell64/amd64 baseline and its prerequisites.
+- [x] Record a real TcXaeShell64/amd64 baseline and its prerequisites. [Host acceptance](HOST_ACCEPTANCE_MATRIX.md)
 - [x] Record upstream version pins, MCP revisions and protocol configuration.
 - [ ] Supply and validate an authorized real documentation corpus.
 - [ ] Define a suitable synthetic ST test project and manual test cases.
@@ -401,8 +401,9 @@ with actual embedded chat and reliable evidence boundaries on both architectures
   the real OpenChamber login page in the installed 0.1.3 window. Authenticated
   conversation and the wider focus/lifecycle matrix remain open.
 - [ ] Complete the x86 synthetic-editor, lifecycle and identity acceptance record.
-- [ ] Validate amd64 installation targets and repeat the host/editor/WebView2
-  acceptance separately in a real TcXaeShell64.
+- [x] Verify amd64 installation and tool-window launch in TcXaeShell64.
+  [Host acceptance](HOST_ACCEPTANCE_MATRIX.md)
+- [ ] Complete editor and authenticated WebView2 acceptance in TcXaeShell64.
 
 No write, rollback or compiler test belongs to this milestone. Such tests move to
 M3/M4 and need separate scope/approval. There is no production runtime connection.
