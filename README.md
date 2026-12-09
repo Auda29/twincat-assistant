@@ -8,7 +8,7 @@ Explain Structured Text, explore PLC project code and find relevant Beckhoff
 documentation in a docked chat window. TwinCAT Assistant connects the active
 project and POU to a conversation that you can return to later.
 
-**0.2.3 · Analysis, Editor and Debug · Installer publication pending**
+**0.2.4 · Analysis, Editor and Debug · Windows x64 MSI & Setup EXE**
 
 [Get started](#getting-started) · [Documentation](docs/README.md) · [Releases](https://github.com/Auda29/twincat-assistant/releases)
 
@@ -39,7 +39,11 @@ Host and chat support German and English with a shared, saved language choice.
 The chat includes model selection, streamed responses, tool activity, code
 blocks and attachments. Model requests go to the provider you configure.
 
-## TwinCAT Assistant 0.2.3
+## TwinCAT Assistant 0.2.4
+
+Package verification is faster on slower disks. Longer startup waits give
+local chat more time to start on industrial PCs, and the loading indicator
+animates in Remote Desktop sessions.
 
 After a clean reinstall into the same managed installation directory, the
 Assistant reconnects retained settings and project workspaces to the current
@@ -54,9 +58,9 @@ launch, clean shutdown and uninstall on Windows 10 IoT Enterprise LTSC 2021
 (19044.4046). Shell64 also passed MSI repair. Live provider sign-in and PLC
 online and edit workflows on 4026 remain open.
 
-The 0.2.3 installers, checksums and build provenance are pending the
-`Build-Release.ps1` build and publication.
-[0.2.3 release notes](docs/releases/native-v0.2.3.md) ·
+The 0.2.4 MSI, Setup EXE, SHA-256 checksums and build provenance are published
+on the [0.2.4 GitHub Release](https://github.com/Auda29/twincat-assistant/releases/tag/native-v0.2.4).
+[0.2.4 release notes](docs/releases/native-v0.2.4.md) ·
 [Host acceptance](docs/HOST_ACCEPTANCE_MATRIX.md) · [Roadmap](docs/ROADMAP.md)
 
 ## New in Beta 14
@@ -105,8 +109,8 @@ workflow acceptance remains open.
 Install on Windows x64 with one of the supported TwinCAT and TcXaeShell
 combinations above, the .NET 8 Desktop Runtime, .NET Framework and WebView2.
 Chat requires access to a supported model provider.
-[0.2.3 publication status](docs/releases/native-v0.2.3.md) ·
-[0.2.2 installers](https://github.com/Auda29/twincat-assistant/releases/tag/native-v0.2.2)
+[0.2.4 installers](https://github.com/Auda29/twincat-assistant/releases/tag/native-v0.2.4) ·
+[0.2.4 release notes](docs/releases/native-v0.2.4.md)
 
 1. Close TcXaeShell, verify the installer checksum and run the MSI or Setup EXE.
    For an EXE installation, confirm UAC with your normal Windows account.
@@ -178,6 +182,7 @@ indexes and user project files are not bundled with the application.
 
 ## Documentation
 
+- [0.2.4 — Faster package verification and more time for chat startup](docs/releases/native-v0.2.4.md)
 - [0.2.3 — Managed profile and project recovery after reinstall](docs/releases/native-v0.2.3.md)
 - [0.2.2 — TwinCAT 4026 and Shell64 support](docs/releases/native-v0.2.2.md)
 - [0.2.1 — Project documentation, model selection and embedded slash commands](docs/releases/native-v0.2.1.md)

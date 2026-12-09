@@ -1,17 +1,16 @@
 # Local development and operator setup
 
-The 0.2.3 MSI, Setup EXE, SHA-256 checksums and build provenance are pending
-the `Build-Release.ps1` build and publication. See the
-[0.2.3 release instructions](releases/native-v0.2.3.md#installation-and-pinned-inputs)
-for asset names. The previous release's installers are available on GitHub.
-[0.2.2 GitHub Release](https://github.com/Auda29/twincat-assistant/releases/tag/native-v0.2.2)
+The 0.2.4 MSI, Setup EXE, SHA-256 checksums and build provenance are published
+on GitHub.
+[0.2.4 GitHub Release](https://github.com/Auda29/twincat-assistant/releases/tag/native-v0.2.4) ·
+[0.2.4 release notes](releases/native-v0.2.4.md#installation-and-pinned-inputs)
 The development commands below apply to source checkouts.
 
 Run the development commands at the repository root. Windows operator commands
 require the built native helper for safe JSON reads and Job Object ownership.
 Build it before running `init`, `doctor`, tests or `start` on Windows.
 
-TwinCAT Assistant 0.2.3 supports these installation targets on Windows x64:
+TwinCAT Assistant 0.2.4 supports these installation targets on Windows x64:
 
 | TwinCAT XAE | TcXaeShell | Host target |
 | --- | --- | --- |
@@ -30,7 +29,7 @@ The Setup EXE wizard lists eligible hosts. For fresh installs on dual-shell
 and host selection unless you intend to relocate the installation through the
 Setup EXE.
 
-Both 0.2.3 installer formats are planned to ship unsigned pending Authenticode
+Both 0.2.4 installer formats ship unsigned pending Authenticode
 signing provider onboarding.
 After installation, open the tool window from **TwinCAT → TwinCAT Assistant** or
 **View → Other Windows → TwinCAT Assistant**.
@@ -46,7 +45,7 @@ Setup removes the managed installation and its IDE extension and preserves
 data under `%LOCALAPPDATA%\TwinCatAssistant`. See the
 [uninstall policy](CODE_SIGNING.md#system-changes-and-uninstall-instructions).
 
-On a clean reinstall into the same managed installation directory, 0.2.3
+On a clean reinstall into the same managed installation directory, 0.2.4
 updates retained global and project configuration to use the current package
 and recovers pending project configuration updates. This also applies when
 switching from an x86 host to Shell64. Chats, provider settings and Knowledge
