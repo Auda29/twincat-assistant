@@ -44,7 +44,7 @@ const imports = `
 const prepare = `
   const { prepareNativeProject } = await source('native-mcp');
   console.log(JSON.stringify(await prepareNativeProject({
-    state, mcpConfig: join(app,'runtime/mcp/default-settings.json'), solution: args[0], project: args[1],
+    state, mcpConfig: args[3] ?? join(app,'runtime/mcp/default-settings.json'), solution: args[0], project: args[1],
     ...(args[2] ? { twincatProject: args[2] } : {})
   })));
 `;
@@ -317,6 +317,20 @@ test('clean 0.2.2 reinstall relocates a 0.2.1 profile and project across host ta
     const consent = { provider: 'openai', model: 'openai/fixture-model', sourceCodeDisclosureAccepted: true };
     await launch(old, state, initialize, JSON.stringify(consent));
     const before = await launch(old, state, prepare, ...projectArgs);
+    const receiptPath = join(before.workspace, 'project.json');
+    const projectPolicyPath = join(before.workspace, 'opencode.json');
+    const journalPath = join(before.workspace, '.configuration.json');
+    const beforeReceipt = JSON.parse(await readFile(receiptPath, 'utf8'));
+    const customMcp = join(installation, 'mcp-settings.json');
+    await json(customMcp, { knowledge: { config: userKnowledge }, engineering: {} });
+    await launch(old, state, prepare, ...projectArgs, customMcp);
+    const afterReceipt = JSON.parse(await readFile(receiptPath, 'utf8'));
+    assert.notDeepEqual(beforeReceipt.settings, afterReceipt.settings);
+    const oldProjectPolicy = await readFile(projectPolicyPath);
+    // Leave the new policy and the old receipt, as if 0.2.1 stopped between writes.
+    await json(receiptPath, beforeReceipt);
+    await json(journalPath, { version: 1, solution: beforeReceipt.solution, project: beforeReceipt.project,
+      before: beforeReceipt.settings, after: afterReceipt.settings });
     await launch(old, directState, initialize, JSON.stringify({
       knowledge: { executable: join(old, EMBEDDED_PYTHON), config: userKnowledge },
       engineering: { entrypoint: join(old, engineeringEntry), config: userEngineering },
@@ -358,13 +372,15 @@ test('clean 0.2.2 reinstall relocates a 0.2.1 profile and project across host ta
     assert.deepEqual(direct.engineering, { entrypoint: join(current, engineeringEntry), config: userEngineering });
     assert.equal(await launch(current, state, upgrade), true);
 
-    const projectPolicyPath = join(before.workspace, 'opencode.json');
-    const oldProjectPolicy = await readFile(projectPolicyPath);
     const tampered = JSON.parse(oldProjectPolicy);
     tampered.mcp.servers.engineering.timeout.execution += 1;
     await json(projectPolicyPath, tampered);
-    await assert.rejects(launch(current, state, prepare, ...projectArgs), /Native MCP workspace modified/);
+    await assert.rejects(launch(current, state, prepare, ...projectArgs), /Project configuration modified/);
     await write(projectPolicyPath, oldProjectPolicy);
+    await rm(receiptPath);
+    await assert.rejects(launch(current, state, prepare, ...projectArgs), /Project configuration modified/);
+    await assert.rejects(lstat(receiptPath), { code: 'ENOENT' });
+    await json(receiptPath, beforeReceipt);
     // Exercise the native entry point when it is first to see the old global profile.
     for (const [index, path] of oldProfileFiles.entries()) await write(path, oldProfileBytes[index]);
     const after = await launch(current, state, prepare, ...projectArgs);
@@ -374,7 +390,8 @@ test('clean 0.2.2 reinstall relocates a 0.2.1 profile and project across host ta
     });
     const profileSettings = JSON.parse(await readFile(oldProfileFiles[0], 'utf8'));
     for (const [key, value] of Object.entries(consent)) assert.equal(profileSettings[key], value);
-    const receipt = JSON.parse(await readFile(join(after.workspace, 'project.json'), 'utf8'));
+    await assert.rejects(lstat(journalPath), { code: 'ENOENT' });
+    const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
     assert.equal(receipt.settings.knowledge.executable, join(current, EMBEDDED_PYTHON));
     assert.equal(receipt.settings.engineering.entrypoint, join(current, engineeringEntry));
     for (const policy of [oldProfileFiles[1], projectPolicyPath, join(directState, 'config', 'opencode.json')]) {

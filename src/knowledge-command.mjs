@@ -13,8 +13,13 @@ export function samePath(a, b) {
   return normalize(a) === normalize(b);
 }
 
+export function hasDotPathSegment(value) {
+  const separator = process.platform === 'win32' ? /[\\/]/ : '/';
+  return typeof value === 'string' && value.split(separator).some(segment => segment === '.' || segment === '..');
+}
+
 export function managedKnowledgeRoot(executable) {
-  if (typeof executable !== 'string' || !isAbsolute(executable)) return null;
+  if (typeof executable !== 'string' || !isAbsolute(executable) || hasDotPathSegment(executable)) return null;
   for (const entry of [EMBEDDED_PYTHON, LEGACY_KNOWLEDGE]) {
     const root = resolve(executable, ...entry.split('/').map(() => '..'));
     if (samePath(executable, join(root, entry))) return root;

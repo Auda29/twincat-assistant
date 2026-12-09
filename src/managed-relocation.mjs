@@ -2,7 +2,7 @@ import { lstat, readFile, realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { applicationRoot, requirePackage, verifyPackageIfPresent } from './package-integrity.mjs';
 import { verifyOperationManifest } from './package-verification-scope.mjs';
-import { EMBEDDED_PYTHON, LEGACY_KNOWLEDGE, inventoriedKnowledgeEntry, managedKnowledgeRoot, samePath } from './knowledge-command.mjs';
+import { EMBEDDED_PYTHON, LEGACY_KNOWLEDGE, hasDotPathSegment, inventoriedKnowledgeEntry, managedKnowledgeRoot, samePath } from './knowledge-command.mjs';
 
 const SUPPORTED_TARGETS = new Set([
   'tcxaeshell-x86-tc4024',
@@ -10,6 +10,7 @@ const SUPPORTED_TARGETS = new Set([
   'tcxaeshell64-amd64-tc4026',
 ]);
 const ENGINEERING_ENTRY = 'runtime/mcp/engineering/packages/mcp/dist/index.js';
+const WINDOWS_DEVICE_NAME = /^(?:con|prn|aux|nul|com[1-9\u00B9\u00B2\u00B3]|lpt[1-9\u00B9\u00B2\u00B3])(?:\.|$)/i;
 
 export function currentPackageSettings(settings) {
   if (!requirePackage) return true;
@@ -46,6 +47,7 @@ export async function previousPackageRuntime(actual, settings) {
   const knowledgeRoot = managedKnowledgeRoot(settings.knowledge?.executable);
   if (nodes.length > 1 || (nodes.length === 0 && !knowledgeRoot)) return null;
   const node = nodes.length ? nodes[0] : join(knowledgeRoot, 'runtime/node/node.exe');
+  if ([node, settings.knowledge?.executable, settings.engineering?.entrypoint].some(hasDotPathSegment)) return null;
   if (typeof node !== 'string' || samePath(node, process.execPath)) return null;
   const oldRoot = dirname(dirname(dirname(node)));
   const current = resolve(applicationRoot);
@@ -55,11 +57,13 @@ export async function previousPackageRuntime(actual, settings) {
       || samePath(dirname(current), versions) || samePath(dirname(oldRoot), versions)
       || !samePath(current, join(dirname(current), 'application')) || !samePath(oldRoot, join(dirname(oldRoot), 'application'))
       || !samePath(versions, join(dirname(versions), 'versions'))) return null;
+  const oldVersionDir = dirname(oldRoot);
+  const oldVersion = oldVersionDir.slice(versions.length + 1);
+  if (process.platform === 'win32' && WINDOWS_DEVICE_NAME.test(oldVersion)) throw new Error('Invalid uninstalled package version');
   const installation = dirname(versions);
   for (const dir of [installation, versions, dirname(current), current]) {
     await verifyDirectory(dir, await lstat(dir));
   }
-  const oldVersionDir = dirname(oldRoot);
   const oldVersionStat = await lstat(oldVersionDir).catch(error => {
     if (error.code === 'ENOENT') return null;
     throw error;
@@ -78,7 +82,6 @@ export async function previousPackageRuntime(actual, settings) {
   const currentManifest = JSON.parse(await readFile(join(current, 'application-manifest.json'), 'utf8'));
   if (currentManifest.version !== selection.current) throw new Error('Current package identity mismatch');
   const directPython = inventoriedKnowledgeEntry(currentManifest) === EMBEDDED_PYTHON;
-  const oldVersion = oldVersionDir.slice(versions.length + 1);
   const required = ['runtime/node/node.exe', 'src/knowledge-client.mjs',
     ...(servers?.project_docs ? ['src/project-docs-mcp.mjs'] : []),
     ...(settings.engineering ? [ENGINEERING_ENTRY] : [])];

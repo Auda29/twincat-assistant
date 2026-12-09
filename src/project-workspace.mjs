@@ -74,7 +74,9 @@ export async function updateProjectConfiguration(workspace, initial, settings, c
   const configFile = join(workspace, 'opencode.json');
   const journalFile = join(workspace, '.configuration.json');
   let receipt = await optionalJson(receiptFile);
+  const journal = await optionalJson(journalFile);
   if (!receipt) {
+    if (journal) throw new Error('Project configuration modified');
     // A new project has no conversations yet. Persist identity before config so
     // a retry after an interrupted first setup still targets the same directory.
     receipt = { version: 2, solution: initial.solution, project: initial.project, settings };
@@ -83,20 +85,28 @@ export async function updateProjectConfiguration(workspace, initial, settings, c
   if (![1, 2].includes(receipt.version) || receipt.solution !== initial.solution || receipt.project !== initial.project)
     throw new Error('Project workspace modified');
   let actual = await optionalJson(configFile);
-  const journal = await optionalJson(journalFile);
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const managed = async (value, selected) => (currentSettingsAllowed(selected) && same(value, configuration(selected))) || (await previous(selected, value)).some(item => same(value, item));
   if (journal) {
     if (journal.version !== 1 || journal.solution !== initial.solution || journal.project !== initial.project)
       throw new Error('Project configuration journal modified');
-    const after = configuration(journal.after);
-    if ((!same(receipt.settings, journal.before) && !same(receipt.settings, journal.after))
-      || (!(await managed(actual, journal.before)) && !(await managed(actual, journal.after)))) throw new Error('Project configuration modified');
-    await atomicJson(configFile, after);
-    receipt = { ...receipt, version: 2, settings: journal.after };
+    if (!same(receipt.settings, journal.before) && !same(receipt.settings, journal.after))
+      throw new Error('Project configuration modified');
+    const matchesAfter = await managed(actual, journal.after);
+    if (!matchesAfter && !(await managed(actual, journal.before)))
+      throw new Error('Project configuration modified');
+
+    let recoveredSettings = matchesAfter ? journal.after : journal.before;
+    if (currentSettingsAllowed(journal.after)) {
+      actual = configuration(journal.after);
+      await atomicJson(configFile, actual);
+      recoveredSettings = journal.after;
+    }
+    // For historical settings, reconcile the receipt with the policy already
+    // on disk. A fresh journal then covers the transition to the active package.
+    receipt = { ...receipt, version: 2, settings: recoveredSettings };
     await atomicJson(receiptFile, receipt);
     await unlink(journalFile);
-    actual = after;
   } else if (actual !== null && !(await managed(actual, receipt.settings))) throw new Error('Native MCP workspace modified');
   const next = configuration(settings);
   if (same(actual, next) && same(receipt.settings, settings)) {

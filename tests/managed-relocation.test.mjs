@@ -183,11 +183,27 @@ test('relocation accepts only managed sibling versions and exact packaged entry 
       await select('unknown-target');
       await assert.rejects(check(), /Installation selection mismatch/);
       await select('tcxaeshell64-amd64-tc4026');
-      for (const version of ['1.0.0.', '1.0.0_weird']) {
+      for (const version of ['1.0.0.', '1.0.0_weird', 'AUX.1', 'lPt².1']) {
         const root = join(versions, version, 'application');
         const oldConfig = { mcp: { servers: { knowledge: { command: [join(root, 'runtime/node/node.exe')] } } } };
         await assert.rejects(check(oldConfig, { knowledge: { ...settings.knowledge, executable: join(root, LEGACY_KNOWLEDGE) } }),
           /Invalid uninstalled package version/);
+      }
+      for (const segments of [['2.0.0', '..'], ['.']]) {
+        const rawPath = path => [versions, ...segments, path.slice(versions.length + 1)].join('\\');
+        const traversingNode = structuredClone(config);
+        traversingNode.mcp.servers.knowledge.command[0] = rawPath(priorNode);
+        assert.equal(await check(traversingNode), null);
+        const traversingKnowledge = { executable: rawPath(join(old, EMBEDDED_PYTHON)) };
+        assert.equal(await check(direct, { knowledge: traversingKnowledge }), null);
+        assert.equal(await check(config, { knowledge: { ...settings.knowledge, ...traversingKnowledge } }), null);
+        await assert.rejects(evaluatePolicy(`
+          const { knowledgeCommand } = await source('knowledge-command');
+          knowledgeCommand(JSON.parse(args[0]), ['serve'], old);
+        `, JSON.stringify(traversingKnowledge)), /Python is only supported for packaged Knowledge/);
+        assert.equal(await check(withEngineering, {
+          ...settings, engineering: { ...engineeringSettings, entrypoint: rawPath(engineeringSettings.entrypoint) },
+        }), null);
       }
       assert.equal(await check(config, { knowledge: { ...settings.knowledge, executable: join(old, 'evil.exe') } }), null);
       assert.equal(await check(withEngineering, { ...settings, engineering: { ...engineeringSettings, entrypoint: join(old, 'evil.js') } }), null);

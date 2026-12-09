@@ -3,12 +3,22 @@
 Installed applications use `versions/<version>/application` beneath the same
 installer-owned root. On a version change, the global profile and project
 configuration may still contain the previous package's absolute Node,
-Knowledge client and MCP paths. Before accepting such a configuration, the
-current runtime validates both complete package manifests, package markers,
-the installer root marker and the current selection. It only accepts exact
-sibling version layouts with the fixed packaged entrypoints and no redirected
-version directories. It never launches code from the previous package. An
-inventory is an integrity check, not a signature or proof of publisher identity.
+Knowledge client and MCP paths. The current runtime verifies the installer root
+marker and current selection and accepts only exact sibling layouts with fixed
+packaged entrypoints. It never launches code from the previous package.
+
+- For an in-place upgrade with a retained sibling, the runtime verifies both
+  package manifests and runtime markers and checks that the version directories
+  are real directories without symlinks or redirection.
+- After a clean uninstall and reinstall into the same installer-owned root, the
+  runtime verifies the current installation and package strictly. It reconstructs
+  the exact historical policy for the recorded managed sibling paths and requires
+  a byte-for-byte match in the serialized policy comparison. The profile's
+  referenced user-owned configuration files must still exist. The absent old
+  directory cannot itself be verified against a manifest.
+
+An inventory checks file integrity. Publisher identity requires independent
+verification.
 
 The existing profile consent lock and project lock/journal serialize the
 respective updates. The prior configuration must exactly match a current or
@@ -27,8 +37,8 @@ Ordinary rollback requires that both installed versions contain this relocation 
 and recognize the precise prompts they encounter. An older binary cannot be
 made to understand a newer prompt or this migration after it has been shipped;
 those incompatible rollbacks must fail closed rather than accept unreviewed
-policy. Earlier unpackaged prototypes without an installer-owned selector and
-retained manifest-checked version are not adopted by this migration.
+policy. This migration requires an installer-owned selector, which earlier
+unpackaged prototypes lack.
 
 The global profile now writes a bounded, validated before/after journal before
 changing either file. Inspection completes an interrupted recorded update only
