@@ -166,6 +166,25 @@ $interop = [IO.Path]::Combine([IO.Path]::GetDirectoryName($HostDll), $ReferenceN
    throw "Expected retained selector with an extra key to be refused before swap, got '$failure'."
   }
  } finally { [IO.File]::WriteAllText($retainedSelector, $retainedSelectorText) }
+ $paddedSelector = $retainedSelectorText.TrimEnd() + (' ' * (65537 - [Text.Encoding]::UTF8.GetByteCount($retainedSelectorText.TrimEnd())))
+ [IO.File]::WriteAllText($retainedSelector, $paddedSelector, [Text.UTF8Encoding]::new($false))
+ try {
+  $failure = $null
+  try { Invoke-HostTransaction @args -Action Rollback -PolicyStateRoot $policy | Out-Null } catch { $failure = $_.Exception.Message }
+  if ($failure -cne 'Invalid application selection.' -or (Test-Path -LiteralPath (Join-Path $install 'transaction.pending')) -or
+      [IO.File]::ReadAllText((Join-Path $install 'state.json')) -cne $stateBefore -or (Get-TreeDigest $payload) -cne $liveBefore) {
+   throw "Expected oversized retained selector to be refused before swap, got '$failure'."
+  }
+ } finally { [IO.File]::WriteAllText($retainedSelector, $retainedSelectorText) }
+ $departingInterop = Join-Path $install 'versions/1.1.0/extension/TCatSysManagerLib.dll'
+ $liveInterop = Join-Path $payload 'TCatSysManagerLib.dll'
+ $savedDepartingInterop = Join-Path $root 'saved-departing-interop.dll'
+ Copy-Item -LiteralPath $departingInterop -Destination $savedDepartingInterop -Force
+ $priorInterop = Join-Path $root 'prior-interop.dll'
+ '[assembly:System.Reflection.AssemblyVersion("3.4.0.0")] public class PriorInteropStub {}' | Set-Content $src
+ & $csc /nologo /target:library "/out:$priorInterop" $src
+ Copy-Item -LiteralPath $priorInterop -Destination $departingInterop -Force
+ Copy-Item -LiteralPath $priorInterop -Destination $liveInterop -Force
  $state = & {
   param($transactionArguments)
   function Start-PolicyRollback([string]$CurrentApplication,[string]$TargetApplication,[string]$StateRoot,[string]$InstallRoot,[string]$TargetId) {
@@ -178,7 +197,8 @@ $interop = [IO.Path]::Combine([IO.Path]::GetDirectoryName($HostDll), $ReferenceN
   }
   Invoke-HostTransaction @transactionArguments -Action Rollback -PolicyStateRoot $policy
  } $args
- if ($state.current -ne '1.0.0' -or (Get-Content (Join-Path $payload 'payload.txt')).Trim() -ne '1.0.0') { throw 'Rollback failed.' }
+ if ($state.current -ne '1.0.0' -or (Get-Content (Join-Path $payload 'payload.txt')).Trim() -ne '1.0.0') { throw 'Rollback failed when departing interop differed from restored host interop.' }
+ Copy-Item -LiteralPath $savedDepartingInterop -Destination $departingInterop -Force
  if ((Get-Content (Join-Path $install 'operator-data/chat')).Trim() -ne 'preserved' -or (Get-Content $marker).Trim() -ne 'keep') { throw 'Operator data or marker content changed.' }
  foreach($name in $dataHashes.Keys){if((Get-FileHash (Join-Path $install ('operator-data/'+$name))).Hash -cne $dataHashes[$name]){throw 'Rollback changed chat/login/binding bytes'}}
  $restored=[Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes((Join-Path $install 'operator-data/login.bin')),$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)

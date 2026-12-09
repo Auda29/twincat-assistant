@@ -55,7 +55,7 @@ function Get-TreeDigest([string]$path) {
     return ($entries -join "`n")
 }
 function Read-ExtensionSelection([string]$selector, [string]$targetId, [string]$version) {
-    if (-not $selector.TrimStart().StartsWith('{')) { throw 'Invalid application selection.' }
+    if ([Text.Encoding]::UTF8.GetByteCount($selector) -gt 65536 -or -not $selector.TrimStart().StartsWith('{')) { throw 'Invalid application selection.' }
     $selection = $selector | ConvertFrom-Json
     if ((@($selection.PSObject.Properties.Name | Sort-Object -CaseSensitive) -join ',') -cne 'applicationRoot,schemaVersion,targetId,version' -or
         ($selection.schemaVersion -isnot [int] -and $selection.schemaVersion -isnot [long]) -or $selection.schemaVersion -ne 1 -or
@@ -64,7 +64,7 @@ function Read-ExtensionSelection([string]$selector, [string]$targetId, [string]$
         $selection.applicationRoot -isnot [string]) { throw 'Invalid application selection.' }
     return $selection
 }
-function Assert-ExtensionSnapshot([string]$versionDir, [string]$interop, $Target, [string]$version) {
+function Assert-ExtensionSnapshot([string]$versionDir, [string]$interop, $Target, [string]$version, [bool]$CheckInterop = $true) {
     $source = Join-Path (Join-Path $versionDir 'application') $Target.payload.packageDirectory
     $targetId = $Target.id
     $snapshot = Join-Path $versionDir 'extension'
@@ -78,8 +78,12 @@ function Assert-ExtensionSnapshot([string]$versionDir, [string]$interop, $Target
         if (-not (Test-Path -LiteralPath $copy -PathType Leaf) -or (Get-FileHash -LiteralPath $copy).Hash -cne (Get-FileHash -LiteralPath $f.FullName).Hash) { throw 'Extension snapshot modified.' }
     }
     if ((Get-Content (Join-Path $snapshot '.assistant-owner') -Raw) -cne "$targetId`n$version`n") { throw 'Extension ownership marker mismatch.' }
-    if ((Get-FileHash -LiteralPath (Join-Path $snapshot 'TCatSysManagerLib.dll')).Hash -cne (Get-FileHash -LiteralPath $interop).Hash) { throw 'Installed interop changed; review required.' }
-    $selection = Read-ExtensionSelection ([IO.File]::ReadAllText((Join-Path $snapshot 'assistant-installation.json'))) $targetId $version
+    $snapshotInterop = Join-Path $snapshot 'TCatSysManagerLib.dll'
+    if (-not (Test-Path -LiteralPath $snapshotInterop -PathType Leaf)) { throw 'Extension snapshot interop missing.' }
+    if ($CheckInterop -and (Get-FileHash -LiteralPath $snapshotInterop).Hash -cne (Get-FileHash -LiteralPath $interop).Hash) { throw 'Installed interop changed; review required.' }
+    $selectorPath = Join-Path $snapshot 'assistant-installation.json'
+    if (-not (Test-Path -LiteralPath $selectorPath -PathType Leaf) -or (Get-Item -LiteralPath $selectorPath -Force).Length -gt 65536) { throw 'Invalid application selection.' }
+    $selection = Read-ExtensionSelection ([IO.File]::ReadAllText($selectorPath)) $targetId $version
     if ($selection.applicationRoot -cne (Join-Path $versionDir 'application')) { throw 'Invalid application selection.' }
     $null = Get-TreeDigest $snapshot
 }
@@ -971,7 +975,7 @@ function Invoke-HostTransaction {
         } else {
             if (-not $state -or -not $state.previous -or $state.previous -cnotmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*$' -or $state.previous.EndsWith('.')) { throw 'No previous version.' }
             $currentVersionDir = Join-Path $versions $state.current
-            Assert-ExtensionSnapshot $currentVersionDir $Interop $Target $state.current
+            Assert-ExtensionSnapshot $currentVersionDir $Interop $Target $state.current -CheckInterop:$false
             $version = [string]$state.previous
             $versionDir = Join-Path $versions $version
             $null = Test-ApplicationPackage (Join-Path $versionDir 'application')
