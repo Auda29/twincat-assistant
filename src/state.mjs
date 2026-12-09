@@ -4,7 +4,7 @@ import { resolve, join, dirname, basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createOpenCodeConfig, previousOpenCodeConfigs, validateSettings } from './config.mjs';
 import { readWindowsJson, secureWindowsDirectory } from './windows-native.mjs';
-import { currentPackageSettings, previousPackageRuntime } from './managed-relocation.mjs';
+import { currentPackageSettings, previousPackagePolicyRuntime, previousPackageRuntime } from './managed-relocation.mjs';
 import { LEGACY_KNOWLEDGE, samePath } from './knowledge-command.mjs';
 import { installTwinCatCommands } from './commands.mjs';
 import { installTwinCatThemes, migrateTwinCatThemePreferences, withTwinCatThemes } from './themes.mjs';
@@ -75,14 +75,15 @@ async function inspectProfileConfiguration(actualConfig, settings) {
   let runtime;
   if (!configurationCurrent && !managed) {
     runtime = await previousPackageRuntime(actualConfig, settings);
-    if (runtime) managed = [createOpenCodeConfig(settings, runtime), ...previousOpenCodeConfigs(settings, runtime)].some(config => JSON.stringify(config) === actual);
+    if (runtime) {
+      const policyRuntime = previousPackagePolicyRuntime(runtime);
+      managed = [createOpenCodeConfig(settings, policyRuntime), ...previousOpenCodeConfigs(settings, policyRuntime)].some(config => JSON.stringify(config) === actual);
+    }
   }
   if (!configurationCurrent && !managed) {
     throw new Error('TwinCAT Assistant Core configuration modified: policy mismatch; restore or migrate the managed configuration');
   }
-  // The retained inventory already checked this launcher if it existed.
-  const legacyLauncherVerified = runtime && samePath(settings.knowledge?.executable, join(runtime.knowledgePackageRoot, LEGACY_KNOWLEDGE));
-  return { configurationCurrent, legacyLauncherVerified };
+  return { configurationCurrent, runtime };
 }
 
 export async function verifyProfileConfiguration(actualConfig, settings) {
@@ -92,14 +93,18 @@ export async function verifyProfileConfiguration(actualConfig, settings) {
 // Each journal endpoint must pass both policy and reference checks before any write.
 export async function verifyProfilePair(actualConfig, settings) {
   settings = validateSettings(settings);
-  const { configurationCurrent, legacyLauncherVerified } = await inspectProfileConfiguration(actualConfig, settings);
-  return { configurationCurrent, files: await verifyProfileReferences(settings, legacyLauncherVerified) };
+  const { configurationCurrent, runtime } = await inspectProfileConfiguration(actualConfig, settings);
+  return { configurationCurrent, files: await verifyProfileReferences(settings, runtime) };
 }
 
-async function verifyProfileReferences(settings, legacyLauncherVerified) {
+async function verifyProfileReferences(settings, runtime) {
   const files = [];
-  const executable = legacyLauncherVerified ? undefined : settings.knowledge?.executable;
-  for (const path of [executable, settings.knowledge?.config, settings.engineering?.entrypoint, settings.engineering?.config].filter(Boolean)) {
+  const uninstalled = runtime?.uninstalledPreviousPackage === true;
+  // The retained inventory already checked this launcher if it existed.
+  const legacyLauncherVerified = runtime && samePath(settings.knowledge?.executable, join(runtime.knowledgePackageRoot, LEGACY_KNOWLEDGE));
+  const executable = uninstalled || legacyLauncherVerified ? undefined : settings.knowledge?.executable;
+  const entrypoint = uninstalled ? undefined : settings.engineering?.entrypoint;
+  for (const path of [executable, settings.knowledge?.config, entrypoint, settings.engineering?.config].filter(Boolean)) {
     const metadata = await lstat(path);
     if (!metadata.isFile()) throw new Error('Configured MCP path is not a regular file');
     files.push({ path, exists: true });

@@ -57,5 +57,14 @@ export function knowledgeCommand(knowledge, args, packageRoot = requirePackage ?
 }
 
 export function knowledgeServerCommand(knowledge, packageRoot) {
-  return knowledgeCommand(knowledge, ['serve', '--transport', 'stdio', ...(knowledge.config ? ['--config', knowledge.config] : [])], packageRoot);
+  const args = ['serve', '--transport', 'stdio', ...(knowledge.config ? ['--config', knowledge.config] : [])];
+  // Policy comparison for an uninstalled package uses historical command
+  // arguments without probing its files. The ordinary command path still
+  // verifies the embedded files before returning arguments for execution.
+  const policyRoot = packageRoot?.uninstalledPolicyRoot;
+  if (policyRoot && samePath(knowledge.executable, join(policyRoot, EMBEDDED_PYTHON))) {
+    validateKnowledgeExecutable(knowledge.executable);
+    return [join(policyRoot, EMBEDDED_PYTHON), ...KNOWLEDGE_PYTHON_ARGS, ...args];
+  }
+  return knowledgeCommand(knowledge, args, packageRoot);
 }

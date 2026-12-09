@@ -11,7 +11,7 @@ import { C2_ANALYSIS_PROMPTS } from './analysis-prompts-c2.mjs';
 import { atomicJson, updateProfile } from './profile-update.mjs';
 import { effectiveKnowledge } from './knowledge-paths.mjs';
 import { findProjectWorkspace, projectKey, updateProjectConfiguration, withProjectDocsSettings, withProjectLock } from './project-workspace.mjs';
-import { currentPackageSettings, previousPackageRuntime } from './managed-relocation.mjs';
+import { currentPackageSettings, previousPackagePolicyRuntime, previousPackageRuntime } from './managed-relocation.mjs';
 import { applicationRoot, requirePackage, verifyPackageIfPresent } from './package-integrity.mjs';
 import { EMBEDDED_PYTHON, KNOWLEDGE_MODULE } from './knowledge-command.mjs';
 
@@ -167,7 +167,10 @@ async function prepareNativeProjectOperation(input) {
     const previous = async (selected, actual) => {
       const known = currentPackageSettings(selected) ? previousProjectPolicies(configSettings(selected), {}) : [];
       const runtime = await previousPackageRuntime(actual, selected);
-      if (runtime) known.push(configuration(selected, runtime), ...previousProjectPolicies(configSettings(selected), runtime));
+      if (runtime) {
+        const policyRuntime = previousPackagePolicyRuntime(runtime);
+        known.push(configuration(selected, policyRuntime), ...previousProjectPolicies(configSettings(selected), policyRuntime));
+      }
       return known;
     };
     // Adopt the 0.1.9 directory before updating its managed MCP configuration.

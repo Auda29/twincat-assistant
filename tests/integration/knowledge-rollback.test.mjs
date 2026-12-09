@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
 import { createManifest } from '../../scripts/application-manifest.mjs';
@@ -269,6 +270,122 @@ $null = Invoke-HostTransaction -Action Rollback -InstallRoot $Root -HostRoot $Ho
       ], { windowsHide: true, timeout: 60000 });
       assert.deepEqual(JSON.parse(stdout), { configurationCurrent: true, executable: join(to, EMBEDDED_PYTHON) });
     });
+  } finally { await rm(installation, cleanup); }
+});
+
+test('clean 0.2.2 reinstall relocates a 0.2.1 profile and project across host targets', {
+  skip: process.platform !== 'win32', timeout: 120000,
+}, async () => {
+  const installation = await mkdtemp(join(tmpdir(), 'tc-reinstall-'));
+  try {
+    await cp(resolve('node_modules'), join(installation, 'node_modules'), {
+      recursive: true, filter: path => !path.split(/[\\/]/).includes('.bin'),
+    });
+    const old = join(installation, 'versions', '0.2.1', 'application');
+    const current = join(installation, 'versions', candidateVersion, 'application');
+    const oldTarget = 'tcxaeshell-x86-tc4026';
+    const currentTarget = 'tcxaeshell64-amd64-tc4026';
+    const state = join(installation, 'operator-state');
+    const directState = join(installation, 'direct-profile');
+    const solution = join(installation, 'Synthetic.sln');
+    const project = join(installation, 'Synthetic.plcproj');
+    const owningProject = join(installation, 'Synthetic.tsproj');
+    const userKnowledge = join(installation, 'corpus.toml');
+    const userEngineering = join(installation, 'saved-files.json');
+    const engineeringEntry = 'runtime/mcp/engineering/packages/mcp/dist/index.js';
+    const select = (current, targetId) => json(join(installation, 'state.json'), { current, previous: null, targetId });
+    const launch = async (app, profile, body, ...args) => JSON.parse((await exec(join(app, 'runtime/node/node.exe'), [
+      '--input-type=module', '-e', imports + body, app, profile, ...args,
+    ], { windowsHide: true, timeout: 60000 })).stdout);
+    const initialize = `
+      const { initializeState } = await source('state');
+      await initializeState(state, JSON.parse(args[0]));
+      console.log('{}');
+    `;
+    const upgrade = `
+      const { upgradeProfileConfiguration } = await source('profile-update');
+      console.log(JSON.stringify(await upgradeProfileConfiguration(state)));
+    `;
+    const projectArgs = [solution, project, owningProject];
+    for (const path of projectArgs) await write(path, 'synthetic');
+    await write(userKnowledge, '# Operator-owned corpus configuration\n');
+    await json(userEngineering, { engineering: { enabled: true, backend: 'configuredProjectFiles' }, readOnly: true });
+    await write(join(installation, '.assistant-install-root'), 'TwinCatAssistant installation v1');
+    await packaged(old, '0.2.1', [EMBEDDED_PYTHON, KNOWLEDGE_MODULE], released021);
+    await writeExtensionSelector(old, '0.2.1', oldTarget);
+    await select('0.2.1', oldTarget);
+    const consent = { provider: 'openai', model: 'openai/fixture-model', sourceCodeDisclosureAccepted: true };
+    await launch(old, state, initialize, JSON.stringify(consent));
+    const before = await launch(old, state, prepare, ...projectArgs);
+    await launch(old, directState, initialize, JSON.stringify({
+      knowledge: { executable: join(old, EMBEDDED_PYTHON), config: userKnowledge },
+      engineering: { entrypoint: join(old, engineeringEntry), config: userEngineering },
+    }));
+
+    const historyPath = join(state, 'data', 'opencode', 'opencode.db');
+    await mkdir(dirname(historyPath), { recursive: true });
+    const history = new DatabaseSync(historyPath);
+    try {
+      history.exec(`
+        CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT);
+        CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, data TEXT);
+      `);
+      history.prepare('INSERT INTO session_v2 VALUES (?, ?)').run('ses_reinstall', before.workspace);
+      history.prepare('INSERT INTO session_message VALUES (?, ?, ?)').run('msg_reinstall', 'ses_reinstall', 'Existing project chat');
+    } finally { history.close(); }
+    const workspaceDocs = join(before.workspace, 'project-docs.json');
+    await json(workspaceDocs, { version: 1, folders: [installation], exclusions: ['*.bak'] });
+    const retainedFiles = [historyPath, workspaceDocs, join(before.workspace, 'engineering.json'),
+      join(state, 'knowledge', 'knowledge.toml'), userKnowledge, userEngineering];
+    const retainedBytes = await Promise.all(retainedFiles.map(path => readFile(path)));
+    const oldProfileFiles = [join(state, 'settings.json'), join(state, 'config', 'opencode.json')];
+    const oldProfileBytes = await Promise.all(oldProfileFiles.map(path => readFile(path)));
+
+    await rm(dirname(old), cleanup);
+    await assert.rejects(lstat(dirname(old)), { code: 'ENOENT' });
+    await packaged(current, candidateVersion, [EMBEDDED_PYTHON, KNOWLEDGE_MODULE]);
+    await writeExtensionSelector(current, candidateVersion, currentTarget);
+    await select(candidateVersion, currentTarget);
+
+    for (const config of [userKnowledge, userEngineering]) {
+      await rename(config, config + '.saved');
+      try { await assert.rejects(launch(current, directState, upgrade), /ENOENT/); }
+      finally { await rename(config + '.saved', config); }
+    }
+    assert.equal(await launch(current, directState, upgrade), true);
+    const direct = JSON.parse(await readFile(join(directState, 'settings.json'), 'utf8'));
+    assert.deepEqual(direct.knowledge, { executable: join(current, EMBEDDED_PYTHON), config: userKnowledge });
+    assert.deepEqual(direct.engineering, { entrypoint: join(current, engineeringEntry), config: userEngineering });
+    assert.equal(await launch(current, state, upgrade), true);
+
+    const projectPolicyPath = join(before.workspace, 'opencode.json');
+    const oldProjectPolicy = await readFile(projectPolicyPath);
+    const tampered = JSON.parse(oldProjectPolicy);
+    tampered.mcp.servers.engineering.timeout.execution += 1;
+    await json(projectPolicyPath, tampered);
+    await assert.rejects(launch(current, state, prepare, ...projectArgs), /Native MCP workspace modified/);
+    await write(projectPolicyPath, oldProjectPolicy);
+    // Exercise the native entry point when it is first to see the old global profile.
+    for (const [index, path] of oldProfileFiles.entries()) await write(path, oldProfileBytes[index]);
+    const after = await launch(current, state, prepare, ...projectArgs);
+    assert.equal(after.workspace, before.workspace);
+    assert.deepEqual(await launch(current, state, inspect), {
+      configurationCurrent: true, executable: join(current, EMBEDDED_PYTHON),
+    });
+    const profileSettings = JSON.parse(await readFile(oldProfileFiles[0], 'utf8'));
+    for (const [key, value] of Object.entries(consent)) assert.equal(profileSettings[key], value);
+    const receipt = JSON.parse(await readFile(join(after.workspace, 'project.json'), 'utf8'));
+    assert.equal(receipt.settings.knowledge.executable, join(current, EMBEDDED_PYTHON));
+    assert.equal(receipt.settings.engineering.entrypoint, join(current, engineeringEntry));
+    for (const policy of [oldProfileFiles[1], projectPolicyPath, join(directState, 'config', 'opencode.json')]) {
+      const contents = await readFile(policy, 'utf8');
+      assert.equal(contents.includes(JSON.stringify(old).slice(1, -1)), false);
+      const { mcp: { servers } } = JSON.parse(contents);
+      for (const { command } of Object.values(servers)) assert.ok(command[0].startsWith(current + '\\'));
+    }
+    assert.deepEqual(await Promise.all(retainedFiles.map(path => readFile(path))), retainedBytes);
+    assert.equal(await launch(current, state, upgrade), false);
+    assert.equal((await launch(current, state, prepare, ...projectArgs)).workspace, before.workspace);
   } finally { await rm(installation, cleanup); }
 });
 
