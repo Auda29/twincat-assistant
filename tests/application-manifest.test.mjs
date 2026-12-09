@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createManifest, verifyManifest } from '../scripts/application-manifest.mjs';
+import { createManifest, digestFile, verifyManifest } from '../scripts/application-manifest.mjs';
 import { LEGACY_KNOWLEDGE } from '../src/knowledge-command.mjs';
 
 test('manifest bytes preserve code-unit traversal order for buffered and streamed files', async t => {
@@ -29,6 +29,28 @@ test('manifest bytes preserve code-unit traversal order for buffered and streame
   assert.deepEqual(await createManifest(root, { version: '1', architecture: 'x64' }), expected);
   assert.equal(await readFile(join(root, 'application-manifest.json'), 'utf8'), JSON.stringify(expected, null, 2) + '\n');
   assert.deepEqual(await verifyManifest(root), expected);
+});
+
+test('digestFile bounds buffered reads and rejects size changes on both hashing paths', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'assistant-manifest-size-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const smallPath = join(root, 'small.bin');
+  const smallBytes = Buffer.alloc(1024, 7);
+  await writeFile(smallPath, smallBytes);
+  assert.equal(await digestFile(smallPath, smallBytes.length), createHash('sha256').update(smallBytes).digest('hex'));
+  await assert.rejects(() => digestFile(smallPath, smallBytes.length - 1), /changed while hashing/);
+  await assert.rejects(() => digestFile(smallPath, smallBytes.length + 1), /changed while hashing/);
+
+  const grownPath = join(root, 'grown.bin');
+  await writeFile(grownPath, Buffer.alloc(262145 + 64, 9));
+  await assert.rejects(() => digestFile(grownPath, 262144), /changed while hashing/);
+
+  const largePath = join(root, 'large.bin');
+  const largeBytes = Buffer.alloc(262145 + 128, 5);
+  await writeFile(largePath, largeBytes);
+  assert.equal(await digestFile(largePath, largeBytes.length), createHash('sha256').update(largeBytes).digest('hex'));
+  await assert.rejects(() => digestFile(largePath, largeBytes.length - 1), /changed while hashing/);
+  await assert.rejects(() => digestFile(largePath, largeBytes.length + 1), /changed while hashing/);
 });
 
 test('manifest detects changed, extra and missing files after relocation', async () => {

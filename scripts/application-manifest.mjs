@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat, readdir, readFile, writeFile } from 'node:fs/promises';
+import { lstat, open, readdir, readFile, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { createReadStream } from 'node:fs';
 
@@ -52,10 +52,29 @@ export function validateAllowMissing({ allowMissing = [] } = {}) {
   return paths;
 }
 
-async function digest(path, size) {
+export async function digestFile(path, size) {
   const hash = createHash('sha256');
-  if (size <= 262144) return hash.update(await readFile(path)).digest('hex');
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  if (size <= 262144) {
+    const handle = await open(path, 'r');
+    try {
+      const buffer = Buffer.allocUnsafe(size + 1);
+      let total = 0;
+      while (total < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, total, buffer.length - total, null);
+        if (bytesRead === 0) break;
+        total += bytesRead;
+      }
+      if (total !== size) throw new Error('Package file changed while hashing');
+      return hash.update(buffer.subarray(0, size)).digest('hex');
+    } finally { await handle.close(); }
+  }
+  let total = 0;
+  for await (const chunk of createReadStream(path)) {
+    total += chunk.length;
+    if (total > size) throw new Error('Package file changed while hashing');
+    hash.update(chunk);
+  }
+  if (total !== size) throw new Error('Package file changed while hashing');
   return hash.digest('hex');
 }
 
@@ -72,7 +91,7 @@ async function inventory(root) {
   const pending = new Set();
   let failed;
   async function hashFile(path, file) {
-    const task = digest(path, file.size).then(value => { file.sha256 = value; }, error => { failed ??= error; })
+    const task = digestFile(path, file.size).then(value => { file.sha256 = value; }, error => { failed ??= error; })
       .finally(() => pending.delete(task));
     pending.add(task);
     if (pending.size >= 16) await Promise.race(pending);
