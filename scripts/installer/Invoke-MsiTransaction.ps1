@@ -1,8 +1,8 @@
 [CmdletBinding(DefaultParameterSetName='Explicit')]
 param(
-    [Parameter(Mandatory)][ValidateSet('Install','StageUninstall','Uninstall','CleanupUninstallStage')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Install','ValidateHostSelection','StageUninstall','Uninstall','CleanupUninstallStage')][string]$Action,
     [Parameter(ParameterSetName='Explicit')][string]$InstallRoot,
-    [Parameter(ParameterSetName='Explicit')][string]$HostId,
+    [string]$HostId,
     [Parameter(Mandatory, ParameterSetName='Msi')][switch]$ReadMsiSelection,
     [ValidatePattern('^\{[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}\z')][string]$UninstallStageKey,
     [Parameter(ParameterSetName='Explicit')][string]$FixtureStageBase
@@ -18,10 +18,14 @@ try {
     $userSid = $identity.User.Value
 } finally { $identity.Dispose() }
 
-if ($Action -ne 'Install' -and !$UninstallStageKey) { throw 'UninstallStageKey is required.' }
-if ($Action -eq 'Install' -and $UninstallStageKey) { throw 'Install does not use uninstall staging.' }
-if ($ReadMsiSelection -and $Action -notin @('Install', 'StageUninstall')) {
-    throw 'Only Install and StageUninstall can read the MSI selection.'
+$usesUninstallStage = $Action -in @('StageUninstall', 'Uninstall', 'CleanupUninstallStage')
+if ($usesUninstallStage -and !$UninstallStageKey) { throw 'UninstallStageKey is required.' }
+if (!$usesUninstallStage -and $UninstallStageKey) { throw 'This action does not use uninstall staging.' }
+if ($ReadMsiSelection -and $Action -notin @('Install', 'ValidateHostSelection', 'StageUninstall')) {
+    throw 'This action cannot read the MSI selection.'
+}
+if ($ReadMsiSelection -and $HostId -and $Action -ne 'ValidateHostSelection') {
+    throw 'Only ValidateHostSelection can take a HostId with ReadMsiSelection.'
 }
 if ($Action -eq 'StageUninstall' -and !$ReadMsiSelection -and !$FixtureStageBase) {
     throw 'StageUninstall requires the MSI selection.'
@@ -103,7 +107,8 @@ function Get-ValidatedMsiSelection {
                 $InstallRoot = $key.GetValue('InstallRoot', $null, 'DoNotExpandEnvironmentNames')
                 # The registry stores the optional install request. During removal,
                 # the retained transaction state records the host actually installed.
-                $HostId = if ($Action -eq 'Install') { $key.GetValue('HostId', '', 'DoNotExpandEnvironmentNames') } else { '' }
+                if ($Action -eq 'Install') { $HostId = $key.GetValue('HostId', '', 'DoNotExpandEnvironmentNames') }
+                if ($Action -eq 'StageUninstall') { $HostId = '' }
             } finally { $key.Dispose() }
         } finally { $machine.Dispose() }
     } elseif ($Action -eq 'Uninstall') {
@@ -133,6 +138,29 @@ function Get-ValidatedMsiSelection {
         throw 'HostId contains an invalid host identifier.'
     }
     @{ installRoot=$root; hostId=$HostId }
+}
+
+if ($Action -eq 'ValidateHostSelection') {
+    $selection = Get-ValidatedMsiSelection
+    Assert-MsiDirectoryAncestors $selection.installRoot
+    $statePath = Join-Path $selection.installRoot 'state.json'
+    $stateFile = Get-Item -LiteralPath $statePath -Force
+    if ($stateFile -isnot [IO.FileInfo] -or ($stateFile.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Invalid installed host state.'
+    }
+    $state = [IO.File]::ReadAllText($statePath) | ConvertFrom-Json
+    $installedHostId = if ($state.PSObject.Properties['hostId']) {
+        $state.hostId
+    } else {
+        # Older installers recorded only the target ID. Resolve it through the packaged target inventory.
+        $targets = ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'host-targets.json')) | ConvertFrom-Json).targets
+        $target = @($targets | Where-Object { $_.id -ceq $state.targetId })
+        if ($target.Count -eq 1) { 'tcxaeshell:' + $target[0].match.registryKey.path.Substring('SOFTWARE\Beckhoff\'.Length) }
+    }
+    if (!$selection.hostId -or $installedHostId -isnot [string] -or $selection.hostId -cne $installedHostId) {
+        throw 'Repair and upgrade cannot change HOSTID. Use the existing host selection.'
+    }
+    exit 0
 }
 
 if ($Action -eq 'StageUninstall') {

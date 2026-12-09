@@ -151,10 +151,26 @@ $interop = [IO.Path]::Combine([IO.Path]::GetDirectoryName($HostDll), $ReferenceN
  try { $failed=$false; try { Invoke-HostTransaction @args -Action Rollback | Out-Null } catch { $failed=$true }; if (-not $failed) { throw 'Concurrent update accepted.' } } finally { $lock.Dispose() }
  $hostLock=[IO.File]::Open((Join-Path $hostRoot '.twincat-assistant-deployment.lock'),[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
  try { $failed=$false; try { Invoke-HostTransaction @args -Action Rollback | Out-Null } catch { $failed=$true }; if (-not $failed) { throw 'Concurrent host update accepted.' } } finally { $hostLock.Dispose() }
+ $retainedSelector = Join-Path $install 'versions/1.0.0/extension/assistant-installation.json'
+ $retainedSelectorText = [IO.File]::ReadAllText($retainedSelector)
+ $invalidSelection = $retainedSelectorText | ConvertFrom-Json
+ $invalidSelection | Add-Member -NotePropertyName unexpected -NotePropertyValue $true
+ [IO.File]::WriteAllText($retainedSelector, ($invalidSelection | ConvertTo-Json))
+ $stateBefore = [IO.File]::ReadAllText((Join-Path $install 'state.json'))
+ $liveBefore = Get-TreeDigest $payload
+ try {
+  $failure = $null
+  try { Invoke-HostTransaction @args -Action Rollback -PolicyStateRoot $policy | Out-Null } catch { $failure = $_.Exception.Message }
+  if ($failure -cne 'Invalid application selection.' -or (Test-Path -LiteralPath (Join-Path $install 'transaction.pending')) -or
+      [IO.File]::ReadAllText((Join-Path $install 'state.json')) -cne $stateBefore -or (Get-TreeDigest $payload) -cne $liveBefore) {
+   throw "Expected retained selector with an extra key to be refused before swap, got '$failure'."
+  }
+ } finally { [IO.File]::WriteAllText($retainedSelector, $retainedSelectorText) }
  $state = & {
   param($transactionArguments)
-  function Start-PolicyRollback([string]$CurrentApplication,[string]$TargetApplication,[string]$StateRoot,[string]$InstallRoot) {
+  function Start-PolicyRollback([string]$CurrentApplication,[string]$TargetApplication,[string]$StateRoot,[string]$InstallRoot,[string]$TargetId) {
    if ($StateRoot -cne $policy -or $InstallRoot -cne $install -or
+       $TargetId -cne $target.id -or
        $CurrentApplication -cne (Join-Path $install 'versions/1.1.0/application') -or
        $TargetApplication -cne (Join-Path $install 'versions/1.0.0/application')) {
     throw 'Unexpected policy rollback fixture input.'

@@ -11,6 +11,7 @@ import { EMBEDDED_PYTHON, KNOWLEDGE_MODULE, LEGACY_KNOWLEDGE } from '../../src/k
 const exec = promisify(execFile);
 const cleanup = { recursive: true, force: true, maxRetries: 12, retryDelay: 200 };
 const candidateVersion = '0.2.1';
+const released021 = '9bf728aeb6ce378a1a0ca37b380bf2b93645476d';
 const helper = 'native/WindowsHost/bin/Release/net8.0-windows';
 const releases = [
   '7dc06ea636c201f42583de9b6a91e80f107ed61a',
@@ -58,7 +59,7 @@ async function write(path, value) {
 }
 const json = (path, value) => write(path, JSON.stringify(value));
 
-async function packaged(application, version, entries, revision) {
+async function packaged(application, version, entries, revision, hostPayload) {
   await mkdir(application, { recursive: true });
   if (revision) {
     const archive = join(dirname(application), 'source.tar');
@@ -81,6 +82,7 @@ async function packaged(application, version, entries, revision) {
     await mkdir(join(application,helper), { recursive: true });
     await cp(resolve(helper,file), join(application,helper,file));
   }
+  if (hostPayload) await cp(hostPayload, join(application, 'host/x86'), { recursive: true });
   await createManifest(application, { version, architecture: process.arch });
 }
 
@@ -103,7 +105,26 @@ test('0.2.1 policy rollback and managed relocation accept each supported host ta
     const entries = [EMBEDDED_PYTHON, KNOWLEDGE_MODULE];
     await write(join(installation, '.assistant-install-root'), 'TwinCatAssistant installation v1');
     await packaged(current, currentVersion, entries);
-    await packaged(target, previousVersion, entries, '9bf728aeb6ce378a1a0ca37b380bf2b93645476d');
+    await packaged(target, previousVersion, entries, released021);
+    const policyRunner = join(installation, 'rollback.ps1');
+    await write(policyRunner, `
+param([string]$PolicyScript, [string]$PackageScript, [string]$Current, [string]$Target,
+      [string]$Profile, [string]$Installation, [string]$TargetId)
+$ErrorActionPreference = 'Stop'
+$env:PSModulePath = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell/v1.0/Modules'
+. $PackageScript
+. $PolicyScript
+$process = Start-PolicyRollback $Current $Target $Profile $Installation $TargetId
+if (!$process) { throw 'Expected a running policy helper.' }
+Stop-PolicyRollback $process $true
+`);
+    const runPolicy = (from, to, profile, root, targetId) => exec('powershell.exe', [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', policyRunner,
+      '-PolicyScript', resolve('scripts/installer/PolicyRollback.ps1'),
+      '-PackageScript', resolve('scripts/installer/PackageContract.ps1'),
+      '-Current', from, '-Target', to, '-Profile', profile, '-Installation', root,
+      ...(targetId ? ['-TargetId', targetId] : []),
+    ], { windowsHide: true, timeout: 60000 });
     const select = async targetId => {
       await json(join(installation, 'state.json'), { targetId, current: currentVersion, previous: previousVersion });
       await writeExtensionSelector(current, currentVersion, targetId);
@@ -142,7 +163,9 @@ test('0.2.1 policy rollback and managed relocation accept each supported host ta
         ], { windowsHide: true, timeout: 60000 })).stdout);
         assert.equal(relocated.configurationCurrent, true);
         assert.equal(relocated.executable, join(current, EMBEDDED_PYTHON));
-        assert.equal((await rollback(profile, id)).stdout.trim(), 'ready');
+        // The current CLI supports both envelopes. The installer uses the extended one
+        // when it has a bound target ID and the installed helper supports it.
+        await runPolicy(current, target, profile, installation, id === 'tcxaeshell-x86-tc4024' ? undefined : id);
       });
     }
     await t.test('refuses a supported-to-supported target mismatch between state and retained extension selector', async () => {
@@ -154,9 +177,97 @@ test('0.2.1 policy rollback and managed relocation accept each supported host ta
       await select('tcxaeshell64-amd64-tc4026');
       await assert.rejects(() => rollback(join(installation, 'profile-expected'), 'tcxaeshell-x86-tc4026'), /Rollback selection mismatch/);
     });
+    await t.test('refuses an extra key in the retained extension selector before policy changes', async () => {
+      const id = 'tcxaeshell64-amd64-tc4026';
+      await select(id);
+      const selector = join(dirname(target), 'extension', 'assistant-installation.json');
+      await json(selector, { ...JSON.parse(await readFile(selector, 'utf8')), unexpected: true });
+      await assert.rejects(() => rollback(join(installation, 'profile-extra-selector-key'), id), /Rollback selection mismatch/);
+    });
     await t.test('refuses an unrecognized host target', async () => {
       await select('visualstudio-2022-amd64');
       await assert.rejects(() => rollback(join(installation, 'profile-unknown')), /Rollback selection mismatch/);
+    });
+    await t.test('the installer rolls back the released 0.2.1 helper and swaps to 0.2.0', async () => {
+      const root = join(installation, 'released-rollback');
+      const from = join(root, 'versions', '0.2.1', 'application');
+      const to = join(root, 'versions', '0.2.0', 'application');
+      const profile = join(root, 'profile');
+      const hostRoot = join(root, 'fixture-host');
+      const extensions = join(hostRoot, 'Common7', 'IDE', 'Extensions');
+      const liveExtension = join(extensions, 'TwinCatAssistant.Native.X86');
+      const hostPayload = join(root, 'host-payload');
+      const interop = join(root, 'TCatSysManagerLib.dll');
+      const targetId = 'tcxaeshell-x86-tc4024';
+      const statePath = join(root, 'state.json');
+      const compiler = join(process.env.WINDIR, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe');
+      const interopSource = join(root, 'interop.cs');
+      const hostSource = join(root, 'host.cs');
+      await write(interopSource, 'public class InteropType {}');
+      await write(hostSource, 'public class HostType { public InteropType Value; }');
+      await exec(compiler, ['/nologo', '/target:library', '/out:' + interop, interopSource], { windowsHide: true });
+      await mkdir(hostPayload);
+      await exec(compiler, [
+        '/nologo', '/target:library', '/reference:' + interop,
+        '/out:' + join(hostPayload, 'TwinCatAssistant.IdeHost.dll'), hostSource,
+      ], { windowsHide: true });
+      await cp(resolve('native/IdeHost/X86/source.extension.vsixmanifest'), join(hostPayload, 'extension.vsixmanifest'));
+      for (const [app, version, revision] of [
+        [from, '0.2.1', released021],
+        [to, '0.2.0', '9a269eb9b8f8d2e7f00d177b244589edc6fe0e28'],
+      ]) {
+        await packaged(app, version, entries, revision, hostPayload);
+        const snapshot = join(dirname(app), 'extension');
+        await cp(hostPayload, snapshot, { recursive: true });
+        await cp(interop, join(snapshot, 'TCatSysManagerLib.dll'));
+        await write(join(snapshot, '.assistant-owner'), `${targetId}\n${version}\n`);
+        await writeExtensionSelector(app, version, targetId);
+      }
+      await write(join(extensions, 'extensions.configurationchanged'), 'fixture');
+      await cp(join(dirname(from), 'extension'), liveExtension, { recursive: true });
+      await write(join(root, '.assistant-install-root'), 'TwinCatAssistant installation v1');
+      await json(statePath, { targetId, hostRoot, current: '0.2.1', previous: '0.2.0', policyStateRoot: profile });
+      await exec(join(from, 'runtime/node/node.exe'), [
+        '--input-type=module', '-e', imports + `
+          const { initializeState } = await source('state');
+          await initializeState(state, { knowledge: { executable: join(app, args[0]) } });
+        `, from, profile, EMBEDDED_PYTHON,
+      ], { windowsHide: true, timeout: 60000 });
+      const transactionRunner = join(root, 'transaction.ps1');
+      await write(transactionRunner, `
+param([string]$TransactionScript, [string]$TargetsPath, [string]$Root, [string]$HostRoot,
+      [string]$Interop, [string]$Profile, [string]$TargetId)
+$ErrorActionPreference = 'Stop'
+$env:PSModulePath = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell/v1.0/Modules'
+. $TransactionScript
+function Assert-HostClosed([string]$executable) {
+    if ($executable -cne (Join-Path $HostRoot 'Common7/IDE/TcXaeShell.exe')) { throw 'Expected the synthetic host.' }
+}
+$target = (Get-Content -LiteralPath $TargetsPath -Raw | ConvertFrom-Json).targets | Where-Object id -CEQ $TargetId
+$statePath = Join-Path $Root 'state.json'
+$state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+try { $state | Add-Member -NotePropertyName policyUserSid -NotePropertyValue $identity.User.Value }
+finally { $identity.Dispose() }
+[IO.File]::WriteAllText($statePath, ($state | ConvertTo-Json))
+$null = Invoke-HostTransaction -Action Rollback -InstallRoot $Root -HostRoot $HostRoot -Interop $Interop -Target $target -PolicyStateRoot $Profile
+`);
+      await exec('powershell.exe', [
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', transactionRunner,
+        '-TransactionScript', resolve('scripts/installer/HostTransaction.ps1'),
+        '-TargetsPath', resolve('native/host-targets.json'),
+        '-Root', root, '-HostRoot', hostRoot, '-Interop', interop, '-Profile', profile, '-TargetId', targetId,
+      ], { windowsHide: true, timeout: 60000 });
+      const state = JSON.parse(await readFile(statePath, 'utf8'));
+      assert.equal(state.current, '0.2.0');
+      assert.equal(state.previous, '0.2.1');
+      assert.equal(state.targetId, targetId);
+      assert.equal(JSON.parse(await readFile(join(liveExtension, 'assistant-installation.json'), 'utf8')).applicationRoot, to);
+      await assert.rejects(readFile(join(root, 'transaction.pending')), { code: 'ENOENT' });
+      const { stdout } = await exec(join(to, 'runtime/node/node.exe'), [
+        '--input-type=module', '-e', imports + inspect, to, profile,
+      ], { windowsHide: true, timeout: 60000 });
+      assert.deepEqual(JSON.parse(stdout), { configurationCurrent: true, executable: join(to, EMBEDDED_PYTHON) });
     });
   } finally { await rm(installation, cleanup); }
 });

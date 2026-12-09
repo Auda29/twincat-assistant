@@ -14,6 +14,46 @@ function Assert-Refused([scriptblock]$Operation, [string]$Message) {
     throw "Expected refusal: $Message"
 }
 
+function Assert-MsiHostConditions([string]$Path) {
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    try {
+        # Open the package for condition evaluation only. No MSI action is executed.
+        $session = $installer.GetType().InvokeMember('OpenPackage', 'InvokeMethod', $null, $installer, @($Path, 1))
+        try {
+            $database = $session.GetType().InvokeMember('Database', 'GetProperty', $null, $session, @())
+            try {
+                $conditions = @{}
+                foreach ($name in @('RejectRepairHostId', 'ValidateRepairHostId')) {
+                    $query = "SELECT Condition FROM InstallExecuteSequence WHERE Action='$name'"
+                    $view = $database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $database, @($query))
+                    try {
+                        $null = $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, @())
+                        $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, @())
+                        try {
+                            $conditions[$name] = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, @(1))
+                        } finally { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($record) }
+                    } finally { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($view) }
+                }
+                $hostId = 'tcxaeshell:TcXaeShell\15.0'
+                foreach ($scenario in @('Installed', 'WIX_UPGRADE_DETECTED')) {
+                    foreach ($savedHostId in @('', $hostId, 'tcxaeshell:TcXaeShell\17.0')) {
+                        $properties = @{Installed=''; WIX_UPGRADE_DETECTED=''; HOSTID=$hostId; SAVEDHOSTID=$savedHostId; REMOVE=''}
+                        $properties[$scenario] = '1'
+                        foreach ($name in $properties.Keys) {
+                            $null = $session.GetType().InvokeMember('Property', 'SetProperty', $null, $session, @($name, $properties[$name]))
+                        }
+                        $reject = $session.GetType().InvokeMember('EvaluateCondition', 'InvokeMethod', $null, $session, @($conditions.RejectRepairHostId))
+                        $validate = $session.GetType().InvokeMember('EvaluateCondition', 'InvokeMethod', $null, $session, @($conditions.ValidateRepairHostId))
+                        if ($reject -ne [int]($savedHostId -and $savedHostId -cne $hostId) -or $validate -ne [int](!$savedHostId)) {
+                            throw "Unexpected MSI host validation for $scenario with SAVEDHOSTID '$savedHostId'."
+                        }
+                    }
+                }
+            } finally { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($database) }
+        } finally { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($session) }
+    } finally { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer) }
+}
+
 $priorSigning = $env:TWINCAT_ASSISTANT_SIGNING_CONFIG
 $priorLocalAppData = $env:LOCALAPPDATA
 $priorTmp = $env:TMP
@@ -65,6 +105,7 @@ try {
     $report = Join-Path $work 'signature-report.json'
     $manifestHash = (Get-FileHash -LiteralPath (Join-Path $package 'application-manifest.json')).Hash
     & "$PSScriptRoot/Test-WindowsMsiPayload.ps1" -InstallerPath $msi.FullName -SignatureReportPath $report -ExpectedManifestSha256 $manifestHash
+    Assert-MsiHostConditions $msi.FullName
     Assert-Refused { & "$PSScriptRoot/Test-WindowsMsiPayload.ps1" -InstallerPath $msi.FullName -ExpectedManifestSha256 ('0' * 64) } 'application manifest SHA-256 mismatch'
     if ((Get-Content -LiteralPath $report -Raw).Trim() -cne '[]') { throw 'Unsigned MSI produced signing evidence.' }
     Assert-Refused { & "$PSScriptRoot/Test-WindowsMsiPayload.ps1" -InstallerPath $msi.FullName -RequireSigned } 'Authenticode verification failed (NotSigned)'
@@ -95,7 +136,7 @@ try {
     foreach ($script in @('Invoke-MsiTransaction.ps1','MsiPayload.ps1')) {
         Copy-Item -LiteralPath (Join-Path "$PSScriptRoot/installer" $script) -Destination $fixture
     }
-    Set-Content -LiteralPath (Join-Path $fixture 'host-targets.json') '{}'
+    Copy-Item -LiteralPath "$PSScriptRoot/../native/host-targets.json" -Destination $fixture
     @'
 param([string]$Action, [string]$InstallRoot, [string]$HostId, [switch]$MachineWide)
 $ErrorActionPreference = 'Stop'
@@ -165,6 +206,24 @@ Export-ModuleMember -Function Join-Path
         $result = & $powershell @launch $wrapper -Action Install @flags | ConvertFrom-Json
         if ($LASTEXITCODE -ne 37 -or $result.hostId -cne $choice) { throw "Unexpected MSI host selection: $($result.hostId)" }
     }
+
+    # Model an automatically selected installation. The same validation action
+    # runs for both repair and major upgrade when there is no saved registry host.
+    $statePath = Join-Path $root 'state.json'
+    foreach ($state in @(@{ targetId='tcxaeshell-x86-tc4024'; hostId=$hostChoice }, @{ targetId='tcxaeshell-x86-tc4024' })) {
+        $stateText = $state | ConvertTo-Json -Compress
+        [IO.File]::WriteAllText($statePath, $stateText)
+        & $powershell @launch $wrapper -Action ValidateHostSelection -InstallRoot $root -HostId $hostChoice
+        if ($LASTEXITCODE -ne 0) { throw 'MSI rejected the explicit host recorded in state.json.' }
+        Assert-Refused {
+            & $wrapper -Action ValidateHostSelection -InstallRoot $root -HostId 'tcxaeshell:TcXaeShell\17.0'
+        } 'Repair and upgrade cannot change HOSTID'
+        if ([IO.File]::ReadAllText($statePath) -cne $stateText -or !(Test-Path -LiteralPath $sentinel)) {
+            throw 'MSI host validation changed the installation.'
+        }
+    }
+    Remove-Item -LiteralPath $statePath
+    Write-Host 'PASS MSI repair and upgrade host conditions, saved-host mismatch refusal and state-based host validation.'
 
     [IO.File]::WriteAllText($zip, 'This is deliberately not a ZIP file.')
     $stageBase = [IO.Directory]::CreateDirectory((Join-Path $work 'ProgramData fixture')).FullName

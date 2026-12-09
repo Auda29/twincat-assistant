@@ -131,6 +131,7 @@ try {
             $directories = @{}
             foreach ($row in Read-MsiRows $database 'SELECT * FROM Directory' 3) { $directories[$row[0]] = $row }
             $outsideSetup = @(Read-MsiRows $database 'SELECT Component FROM Component WHERE Directory_ <> ''SetupDirectory''' 1)
+            $hostSelection = @(Read-MsiRows $database 'SELECT Condition FROM Component WHERE Component = ''HostSelection''' 1)
             $folderAcl = @(Read-MsiRows $database 'SELECT `LockObject`, `Table`, `SDDLText` FROM `MsiLockPermissionsEx`' 3)
         } finally { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($database) }
     } finally { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($windowsInstaller) }
@@ -144,6 +145,10 @@ try {
     if ($folderAcl.Count -ne 1 -or $folderAcl[0][0] -cne 'SetupDirectory' -or $folderAcl[0][1] -cne 'CreateFolder' -or
         $folderAcl[0][2] -cne 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)') {
         throw "Unexpected MSI setup directory ACL: $($folderAcl | ConvertTo-Json -Compress)"
+    }
+    if ($hostSelection.Count -ne 1 -or
+        $hostSelection[0][0] -cne 'HOSTID AND (SAVEDHOSTID OR (NOT Installed AND NOT WIX_UPGRADE_DETECTED))') {
+        throw 'Unexpected MSI host selection component condition.'
     }
     $powerShell = '"[System64Folder]WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File'
     $setupScript = '"[#MsiTransactionScript]"'
@@ -170,10 +175,12 @@ try {
         RejectRepairInstallRoot = @(19, '', 'Repair and upgrade cannot change INSTALLROOT. Use the existing installation directory.')
         RejectRepairHostId = @(19, '', 'Repair and upgrade cannot change HOSTID. Use the existing host selection.')
         InstallHost = @(3073, $util, 'WixQuietExec')
+        ValidateRepairHostId = @(3073, $util, 'WixQuietExec')
         StageUninstallHost = @(3073, $util, 'WixQuietExec')
         UninstallHost = @(3073, $util, 'WixQuietExec')
         CleanupUninstallStageRollback = @(3393, $util, 'WixQuietExec')
         SetInstallHost = @(51, 'InstallHost', "$powerShell $setupScript -Action Install -ReadMsiSelection")
+        SetValidateRepairHostId = @(51, 'ValidateRepairHostId', "$powerShell $setupScript -Action ValidateHostSelection -ReadMsiSelection -HostId `"[HOSTID]`"")
         SetStageUninstallHost = @(51, 'StageUninstallHost', "$powerShell $setupScript -Action StageUninstall -ReadMsiSelection $stageKey")
         SetUninstallHost = @(51, 'UninstallHost', "$powerShell $privateScript -Action Uninstall $stageKey")
         SetCleanupUninstallStageRollback = @(51, 'CleanupUninstallStageRollback', "$powerShell $setupScript -Action CleanupUninstallStage $stageKey")
@@ -211,7 +218,7 @@ try {
     $repairConditions = @{
         SetRepairInstallRootWithSlash = '(Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE AND INSTALLROOT'
         RejectRepairInstallRoot = '(Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE AND INSTALLROOT AND (NOT SAVEDINSTALLROOT OR (INSTALLROOT ~<> SAVEDINSTALLROOT AND RepairInstallRootWithSlash ~<> SAVEDINSTALLROOT))'
-        RejectRepairHostId = '(Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE AND HOSTID AND (NOT SAVEDHOSTID OR HOSTID <> SAVEDHOSTID)'
+        RejectRepairHostId = '(Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE AND HOSTID AND ((SAVEDHOSTID AND HOSTID <> SAVEDHOSTID) OR (NOT SAVEDHOSTID AND HOSTID <> "tcxaeshell:TcXaeShell\15.0" AND HOSTID <> "tcxaeshell:TcXaeShell\17.0"))'
     }
     foreach ($action in $repairConditions.Keys) {
         if (!$execute[$action] -or $execute[$action][1] -cne $repairConditions[$action] -or $ui.ContainsKey($action)) {
@@ -223,8 +230,13 @@ try {
     Assert-MsiOrder @('FindRelatedProducts','AppSearch','RejectRepairHostId','SetHOSTID','CostFinalize','WriteRegistryValues')
     $installCondition = 'NOT Installed AND NOT REINSTALL AND NOT REMOVE'
     $uninstallCondition = 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
-    foreach ($name in @('InstallHost','StageUninstallHost','CleanupUninstallStageRollback','UninstallHost')) {
-        $condition = if ($name -eq 'InstallHost') { $installCondition } else { $uninstallCondition }
+    $hostValidationCondition = '(Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE AND NOT SAVEDHOSTID AND (HOSTID="tcxaeshell:TcXaeShell\15.0" OR HOSTID="tcxaeshell:TcXaeShell\17.0")'
+    foreach ($name in @('InstallHost','ValidateRepairHostId','StageUninstallHost','CleanupUninstallStageRollback','UninstallHost')) {
+        $condition = switch ($name) {
+            'InstallHost' { $installCondition }
+            'ValidateRepairHostId' { $hostValidationCondition }
+            default { $uninstallCondition }
+        }
         foreach ($action in @($name, "Set$name")) {
             if (!$execute[$action] -or $execute[$action][1] -cne $condition -or $ui.ContainsKey($action)) {
                 throw "Unexpected MSI transaction condition: $action"
@@ -232,7 +244,8 @@ try {
         }
         Assert-MsiOrder @("Set$name", $name)
     }
-    Assert-MsiOrder @('InstallFiles','WriteRegistryValues','RegisterProduct','PublishProduct','InstallHost','InstallFinalize')
+    Assert-MsiOrder @('InstallFiles','WriteRegistryValues','SetValidateRepairHostId','ValidateRepairHostId',
+        'RegisterProduct','PublishProduct','InstallHost','InstallFinalize')
     Assert-MsiOrder @('InstallInitialize','SetUninstallHost','CleanupUninstallStageRollback','StageUninstallHost',
         'RemoveRegistryValues','RemoveFiles','RemoveFolders','RegisterProduct','PublishProduct','UninstallHost','InstallFinalize')
     # Windows Installer unregisters full removals inside InstallFinalize.

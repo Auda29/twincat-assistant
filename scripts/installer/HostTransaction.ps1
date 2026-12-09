@@ -54,6 +54,16 @@ function Get-TreeDigest([string]$path) {
     foreach ($d in @(Get-ChildItem -LiteralPath $path -Force -Directory -Recurse)) { if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked payload rejected.' } }
     return ($entries -join "`n")
 }
+function Read-ExtensionSelection([string]$selector, [string]$targetId, [string]$version) {
+    if (-not $selector.TrimStart().StartsWith('{')) { throw 'Invalid application selection.' }
+    $selection = $selector | ConvertFrom-Json
+    if ((@($selection.PSObject.Properties.Name | Sort-Object -CaseSensitive) -join ',') -cne 'applicationRoot,schemaVersion,targetId,version' -or
+        ($selection.schemaVersion -isnot [int] -and $selection.schemaVersion -isnot [long]) -or $selection.schemaVersion -ne 1 -or
+        $selection.targetId -isnot [string] -or $selection.targetId -cne $targetId -or
+        $selection.version -isnot [string] -or $selection.version -cne $version -or
+        $selection.applicationRoot -isnot [string]) { throw 'Invalid application selection.' }
+    return $selection
+}
 function Assert-ExtensionSnapshot([string]$versionDir, [string]$interop, $Target, [string]$version) {
     $source = Join-Path (Join-Path $versionDir 'application') $Target.payload.packageDirectory
     $targetId = $Target.id
@@ -69,8 +79,8 @@ function Assert-ExtensionSnapshot([string]$versionDir, [string]$interop, $Target
     }
     if ((Get-Content (Join-Path $snapshot '.assistant-owner') -Raw) -cne "$targetId`n$version`n") { throw 'Extension ownership marker mismatch.' }
     if ((Get-FileHash -LiteralPath (Join-Path $snapshot 'TCatSysManagerLib.dll')).Hash -cne (Get-FileHash -LiteralPath $interop).Hash) { throw 'Installed interop changed; review required.' }
-    $selection = Get-Content (Join-Path $snapshot 'assistant-installation.json') -Raw | ConvertFrom-Json
-    if ($selection.schemaVersion -ne 1 -or $selection.targetId -cne $targetId -or $selection.version -cne $version -or $selection.applicationRoot -cne (Join-Path $versionDir 'application')) { throw 'Invalid application selection.' }
+    $selection = Read-ExtensionSelection ([IO.File]::ReadAllText((Join-Path $snapshot 'assistant-installation.json'))) $targetId $version
+    if ($selection.applicationRoot -cne (Join-Path $versionDir 'application')) { throw 'Invalid application selection.' }
     $null = Get-TreeDigest $snapshot
 }
 function Assert-HostClosed([string]$executable) {
@@ -734,12 +744,9 @@ function Assert-UninstallSelection([string]$owner, [string]$selector, [string]$t
                                    [string]$application, $root, [string]$relativeApplication) {
     if ($owner -cne "$targetId`n$version`n") { throw 'Extension ownership marker mismatch.' }
     if (-not $selector) { throw 'Missing application selection for this install root.' }
-    $selection = $selector | ConvertFrom-Json
+    $selection = Read-ExtensionSelection $selector $targetId $version
     $comparison = [StringComparison]::OrdinalIgnoreCase
-    if (($selection.schemaVersion -isnot [int] -and $selection.schemaVersion -isnot [long]) -or $selection.schemaVersion -ne 1 -or
-        $selection.targetId -isnot [string] -or $selection.targetId -cne $targetId -or
-        $selection.version -isnot [string] -or $selection.version -cne $version -or
-        $selection.applicationRoot -isnot [string] -or -not $application.Equals($selection.applicationRoot, $comparison) -or
+    if (-not $application.Equals($selection.applicationRoot, $comparison) -or
         -not $root.IsSelectedDirectory($relativeApplication, $selection.applicationRoot)) {
         throw 'Invalid application selection for this install root.'
     }
@@ -898,7 +905,10 @@ function Invoke-HostTransaction {
         $journal = Join-Path $installRoot 'transaction.pending'
         if (Test-Path $journal) { throw 'Interrupted transaction requires manual recovery; see transaction.pending.' }
         $statePath = Join-Path $installRoot 'state.json'
-        $state = if (Test-Path $statePath) { Get-Content $statePath -Raw | ConvertFrom-Json } else { $null }
+        $state = if (Test-Path -LiteralPath $statePath) {
+            Assert-NoLinks $statePath
+            Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+        }
         if ($state -and ($state.current -cnotmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*$' -or $state.current.EndsWith('.'))) { throw 'Invalid installed version.' }
         if ($state) { Assert-InstalledHost $state $Target.id $hostId $hostRoot $extension }
         if ($Action -eq 'Rollback' -and $PolicyStateRoot) {
@@ -959,7 +969,9 @@ function Invoke-HostTransaction {
             $selection = @{schemaVersion=1;targetId=$Target.id;applicationRoot=(Join-Path $versionDir 'application');version=$version}
             [IO.File]::WriteAllText((Join-Path $versionDir 'extension/assistant-installation.json'),($selection | ConvertTo-Json),[Text.UTF8Encoding]::new($false))
         } else {
-            if (-not $state -or -not $state.previous -or $state.previous -cnotmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*$') { throw 'No previous version.' }
+            if (-not $state -or -not $state.previous -or $state.previous -cnotmatch '^[0-9A-Za-z][0-9A-Za-z.+-]*$' -or $state.previous.EndsWith('.')) { throw 'No previous version.' }
+            $currentVersionDir = Join-Path $versions $state.current
+            Assert-ExtensionSnapshot $currentVersionDir $Interop $Target $state.current
             $version = [string]$state.previous
             $versionDir = Join-Path $versions $version
             $null = Test-ApplicationPackage (Join-Path $versionDir 'application')
@@ -980,7 +992,7 @@ function Invoke-HostTransaction {
         try {
             Assert-HostClosed $executable
             if ($Action -eq 'Rollback' -and $PolicyStateRoot) {
-                $currentApplication = Join-Path $versions "$($state.current)/application"
+                $currentApplication = Join-Path $currentVersionDir 'application'
                 $policySession = Start-PolicyRollback $currentApplication (Join-Path $versionDir 'application') $PolicyStateRoot $installRoot $Target.id
                 Assert-HostClosed $executable
                 if ($policySession -and $policySession.HasExited) { throw 'Policy helper exited before the swap.' }

@@ -59,7 +59,7 @@
         <RegistryValue Root="HKLM" Key="SOFTWARE\Auda29\TwinCAT Assistant"
                        Name="InstallRoot" Type="string" Value="[INSTALLROOT]" KeyPath="yes" />
       </Component>
-      <Component Id="HostSelection" Condition="HOSTID">
+      <Component Id="HostSelection" Condition="HOSTID AND (SAVEDHOSTID OR (NOT Installed AND NOT WIX_UPGRADE_DETECTED))">
         <RegistryValue Root="HKLM" Key="SOFTWARE\Auda29\TwinCAT Assistant"
                        Name="HostId" Type="string" Value="[HOSTID]" KeyPath="yes" />
       </Component>
@@ -76,11 +76,16 @@
 
     <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLROOT" />
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
-    <!-- WiX v5 uses WixQuietExec in the native 64-bit Util binary. The
-         selections travel through HKLM, so the command contains only MSI-owned paths. -->
+    <!-- WiX v5 uses WixQuietExec in the native 64-bit Util binary.
+         The installation directory travels through HKLM. -->
     <SetProperty Id="InstallHost" Sequence="execute" Before="InstallHost"
                  Condition='NOT Installed AND NOT REINSTALL AND NOT REMOVE'
                  Value='&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File &quot;[#MsiTransactionScript]&quot; -Action Install -ReadMsiSelection' />
+    <!-- A request for an automatically selected installation is validated against state.json.
+         Only literal supported host IDs can reach this command line. -->
+    <SetProperty Id="ValidateRepairHostId" Sequence="execute" Before="ValidateRepairHostId"
+                 Condition='(Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE AND NOT SAVEDHOSTID AND (HOSTID="tcxaeshell:TcXaeShell\15.0" OR HOSTID="tcxaeshell:TcXaeShell\17.0")'
+                 Value='&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File &quot;[#MsiTransactionScript]&quot; -Action ValidateHostSelection -ReadMsiSelection -HostId &quot;[HOSTID]&quot;' />
     <SetProperty Id="CleanupUninstallStageRollback" Sequence="execute" Before="CleanupUninstallStageRollback"
                  Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
                  Value='&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File &quot;[#MsiTransactionScript]&quot; -Action CleanupUninstallStage -UninstallStageKey &quot;[ProductCode]&quot;' />
@@ -92,6 +97,8 @@
                  Value='&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File &quot;[UninstallStageDirectory][ProductCode]\Invoke-MsiTransaction.ps1&quot; -Action Uninstall -UninstallStageKey &quot;[ProductCode]&quot;' />
     <CustomAction Id="InstallHost" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
                   Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="ValidateRepairHostId" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="no" Return="check" />
     <CustomAction Id="UninstallHost" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
                   Execute="deferred" Impersonate="no" Return="check" />
     <CustomAction Id="StageUninstallHost" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
@@ -102,7 +109,9 @@
       <Custom Action="RejectRepairInstallRoot" Before="SetINSTALLROOT"
               Condition="(Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE AND INSTALLROOT AND (NOT SAVEDINSTALLROOT OR (INSTALLROOT ~&lt;&gt; SAVEDINSTALLROOT AND RepairInstallRootWithSlash ~&lt;&gt; SAVEDINSTALLROOT))" />
       <Custom Action="RejectRepairHostId" Before="SetHOSTID"
-              Condition="(Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE AND HOSTID AND (NOT SAVEDHOSTID OR HOSTID &lt;&gt; SAVEDHOSTID)" />
+              Condition='(Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE AND HOSTID AND ((SAVEDHOSTID AND HOSTID &lt;&gt; SAVEDHOSTID) OR (NOT SAVEDHOSTID AND HOSTID &lt;&gt; "tcxaeshell:TcXaeShell\15.0" AND HOSTID &lt;&gt; "tcxaeshell:TcXaeShell\17.0"))' />
+      <Custom Action="ValidateRepairHostId" Before="RegisterProduct"
+              Condition='(Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE AND NOT SAVEDHOSTID AND (HOSTID="tcxaeshell:TcXaeShell\15.0" OR HOSTID="tcxaeshell:TcXaeShell\17.0")' />
       <Custom Action="InstallHost" Before="InstallFinalize" Condition='NOT Installed AND NOT REINSTALL AND NOT REMOVE' />
       <Custom Action="CleanupUninstallStageRollback" Before="StageUninstallHost" Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
       <Custom Action="StageUninstallHost" Before="RemoveRegistryValues" Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />

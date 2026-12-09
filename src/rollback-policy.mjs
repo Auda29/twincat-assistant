@@ -74,6 +74,7 @@ async function verifyExtensionSelector(appRoot, version, targetId) {
  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536) throw new Error('Invalid rollback extension selector');
  const selector = await readJsonFile(selectorPath);
  if (!selector || typeof selector !== 'object' || Array.isArray(selector)
+   || Object.keys(selector).sort().join(',') !== 'applicationRoot,schemaVersion,targetId,version'
    || selector.schemaVersion !== 1 || selector.targetId !== targetId
    || selector.version !== version || !equalPath(selector.applicationRoot, appRoot)) {
    throw new Error('Rollback selection mismatch');
@@ -252,10 +253,12 @@ async function main() {
  const iterator=lines[Symbol.asyncIterator]();
  const first=await iterator.next();
  if(first.done || first.value.length>8192) throw new Error('Bounded rollback request required');
- const request=JSON.parse(first.value);
- const keys=Object.keys(request).sort().join(',');
- if(keys!=='installation,state,target' && keys!=='installation,state,target,targetId') throw new Error('Unknown rollback request');
  try {
+  const request=JSON.parse(first.value);
+  if (!request || typeof request !== 'object' || Array.isArray(request)) throw new Error('Unknown rollback request');
+  const keys=Object.keys(request).sort().join(',');
+  // rollback-request-supports-targetId
+  if(keys!=='installation,state,target' && keys!=='installation,state,target,targetId') throw new Error('Unknown rollback request');
   await holdPolicyRollback(request,async()=>{
    process.stdout.write('{"status":"policy-ready"}\n');
    const result=await iterator.next();

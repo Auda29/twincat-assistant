@@ -2,7 +2,7 @@ Set-StrictMode -Version Latest
 function Start-PolicyRollback([string]$CurrentApplication,[string]$TargetApplication,[string]$StateRoot,[string]$InstallRoot,[string]$TargetId) {
     # Validate every byte before executing the CURRENT package. Never load any
     # executable, module or path supplied by an operator configuration. The
-    # helper checks the installed target ID in state.json for either host architecture.
+    # transaction verifies the installed target before invoking this helper.
     $currentManifest = Test-ApplicationPackage $CurrentApplication
     $targetManifest = Test-ApplicationPackage $TargetApplication
     $embedded = 'runtime/mcp/knowledge/python/python.exe'
@@ -17,6 +17,11 @@ function Start-PolicyRollback([string]$CurrentApplication,[string]$TargetApplica
     $script = Join-Path $CurrentApplication 'src/rollback-policy.mjs'
     $node = Join-Path $CurrentApplication 'runtime/node/node.exe'
     if (-not (Test-Path -LiteralPath $script -PathType Leaf)) { throw 'Use the new C1 installer/runtime for policy-aware rollback; the C0 installer cannot downgrade C1.' }
+    $payload = @{state=$StateRoot;target=$TargetApplication;installation=$InstallRoot}
+    # Released helpers without this protocol marker require exactly three fields.
+    if ($TargetId -and [IO.File]::ReadAllText($script) -cmatch '(?m)^  // rollback-request-supports-targetId\r?$') {
+        $payload.targetId = $TargetId
+    }
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName=$node; $start.Arguments='"'+$script+'"'
     $start.UseShellExecute=$false; $start.CreateNoWindow=$true
@@ -30,8 +35,6 @@ function Start-PolicyRollback([string]$CurrentApplication,[string]$TargetApplica
     $start.EnvironmentVariables['DOTNET_ROOT']=Join-Path $programs 'dotnet'
     $process=[Diagnostics.Process]::Start($start)
     try {
-        $payload = @{state=$StateRoot;target=$TargetApplication;installation=$InstallRoot}
-        if ($TargetId) { $payload.targetId = $TargetId }
         $process.StandardInput.WriteLine(($payload | ConvertTo-Json -Compress))
         $read=$process.StandardOutput.ReadLineAsync()
         if (-not $read.Wait(600000) -or $read.Result -cne '{"status":"policy-ready"}' -or $process.HasExited) { throw 'Policy downgrade did not reach its validated ready boundary; retain C1 for recovery.' }
