@@ -1,8 +1,8 @@
 # Implementation status
 
-## 0.2.2
+## 0.2.3
 
-Application `0.2.2` / native `0.2.2.0` supports TwinCAT 3.1.4026.29
+Application `0.2.3` / native `0.2.3.0` supports TwinCAT 3.1.4026.29
 with TcXaeShell 17.0 (64-bit / Shell64) or TcXaeShell 15.0 (32-bit), and
 retains TwinCAT 3.1.4024.78 with TcXaeShell 15.0 (32-bit). The package
 contains both host architectures. Setup and fresh MSI install default to
@@ -10,16 +10,21 @@ Shell64 on dual-shell 4026 systems. MSI repair and upgrade protect the saved
 host selection. Managed relocation and policy rollback cover both
 architectures, including compatibility with the 0.2.1 legacy payload.
 
-Live 4026 installation, extension launch, child-process cleanup and MSI
-uninstall passed on Windows 10 IoT Enterprise LTSC 2021 (19044.4046) for both
-shells. Shell64 also passed MSI repair. Provider login and live PLC online
-and edit workflows remain open. The private ST section-editor reader remains
-gated to `TwinCATPlcControl 3.1.4024.0`. Saved-file ST reading and editing
-use Engineering MCP.
+After a clean uninstall and reinstall into the same managed root, retained
+profiles, project workspaces and pending project configuration journals
+rebase to the current package, including across an x86-to-amd64 host switch.
+[Managed relocation contract](INSTALLER_RELOCATION.md)
+
+During 0.2.2 acceptance, live 4026 installation, extension launch,
+child-process cleanup and MSI uninstall passed on Windows 10 IoT Enterprise
+LTSC 2021 (19044.4046) for both shells. Shell64 also passed MSI repair.
+Provider login and live PLC online and edit workflows remain open. The private
+ST section-editor reader remains gated to `TwinCATPlcControl 3.1.4024.0`.
+Saved-file ST reading and editing use Engineering MCP.
 
 The MSI, Setup EXE, build provenance and checksums are pending the
 `Build-Release.ps1` build and publication. SignPath Foundation prequalification
-remains open. [0.2.2 release notes](releases/native-v0.2.2.md) ·
+remains open. [0.2.3 release notes](releases/native-v0.2.3.md) ·
 [Host acceptance](HOST_ACCEPTANCE_MATRIX.md)
 
 ## 0.2.1

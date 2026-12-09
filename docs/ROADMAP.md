@@ -10,12 +10,15 @@ The cause of the observed toolbox wait remains unknown.
 
 ## Current release and remaining work
 
-[0.2.2 (`native-v0.2.2`)](releases/native-v0.2.2.md) adds installation
+[0.2.3 (`native-v0.2.3`)](releases/native-v0.2.3.md) restores managed
+profiles and project configuration after a clean reinstall, including
+across an x86-to-amd64 host switch. It carries forward installation
 support for TwinCAT 3.1.4026.29 with TcXaeShell 17.0 (64-bit / Shell64) and
 TcXaeShell 15.0 (32-bit). TwinCAT 3.1.4024.78 with TcXaeShell 15.0 (32-bit)
-remains supported. Both 4026 shells passed live MSI install, launch, clean
-shutdown and uninstall. Shell64 also passed repair. The 0.2.2 installer
-build and publication are pending. [Host acceptance](HOST_ACCEPTANCE_MATRIX.md)
+remains supported. During 0.2.2 acceptance, both 4026 shells passed live MSI
+install, launch, clean shutdown and uninstall. Shell64 also passed repair.
+The 0.2.3 installer build and publication are pending.
+[Host acceptance](HOST_ACCEPTANCE_MATRIX.md)
 
 [Beta 17](releases/native-v0.2.0-beta.17.md) introduced staged Editor
 change-sets with Engineering MCP 0.8.0, active-object focus metadata and
@@ -44,7 +47,7 @@ its own acceptance.
 
 - **Authenticode signing:** complete provider onboarding and verify signed
   release artifacts end to end. SignPath Foundation prequalification remains
-  open. Both 0.2.2 installer formats are planned to ship unsigned.
+  open. Both 0.2.3 installer formats are planned to ship unsigned.
 - **Knowledge acceptance:** verify typed extraction quality, citations and
   cold startup with parallel queries on a real operator corpus. Beta 16 hit
   the 30 s tool-call timeout before warm queries succeeded. Beta 17 extends
@@ -83,7 +86,7 @@ creations for one review when refactoring several objects or rewriting a POU.
 
 ### Project documentation and context folders
 
-Stages 1–3 were introduced in 0.2.1 and are included in 0.2.2.
+Stages 1–3 were introduced in 0.2.1 and are included in 0.2.3.
 
 1. **Read-only document tools.** Pick local folders per project and optionally
    exclude files or subfolders. Analysis, Editor and Debug can list, search

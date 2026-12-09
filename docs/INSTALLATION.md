@@ -1,17 +1,17 @@
 # Local development and operator setup
 
-The 0.2.2 MSI, Setup EXE, SHA-256 checksums and build provenance are pending
+The 0.2.3 MSI, Setup EXE, SHA-256 checksums and build provenance are pending
 the `Build-Release.ps1` build and publication. See the
-[0.2.2 release instructions](releases/native-v0.2.2.md#installation-and-pinned-inputs)
+[0.2.3 release instructions](releases/native-v0.2.3.md#installation-and-pinned-inputs)
 for asset names. The previous release's installers are available on GitHub.
-[0.2.1 GitHub Release](https://github.com/Auda29/twincat-assistant/releases/tag/native-v0.2.1)
+[0.2.2 GitHub Release](https://github.com/Auda29/twincat-assistant/releases/tag/native-v0.2.2)
 The development commands below apply to source checkouts.
 
 Run the development commands at the repository root. Windows operator commands
 require the built native helper for safe JSON reads and Job Object ownership.
 Build it before running `init`, `doctor`, tests or `start` on Windows.
 
-TwinCAT Assistant 0.2.2 supports these installation targets on Windows x64:
+TwinCAT Assistant 0.2.3 supports these installation targets on Windows x64:
 
 | TwinCAT XAE | TcXaeShell | Host target |
 | --- | --- | --- |
@@ -19,17 +19,18 @@ TwinCAT Assistant 0.2.2 supports these installation targets on Windows x64:
 | 3.1.4026.29 | 15.0 (32-bit) | `tcxaeshell-x86-tc4026` |
 | 3.1.4026.29 | 17.0 (64-bit / Shell64) | `tcxaeshell64-amd64-tc4026` |
 
-Both 4026 targets passed live MSI install, launch, clean shutdown and
-uninstall on Windows 10 IoT Enterprise LTSC 2021 (19044.4046). Shell64
-also passed MSI repair. Full Visual Studio remains outside the supported
-installation targets. [Host acceptance and prerequisites](HOST_ACCEPTANCE_MATRIX.md)
+During 0.2.2 acceptance, both 4026 targets passed live MSI install, launch,
+clean shutdown and uninstall on Windows 10 IoT Enterprise LTSC 2021
+(19044.4046). Shell64 also passed MSI repair. Full Visual Studio remains
+outside the supported installation targets.
+[Host acceptance and prerequisites](HOST_ACCEPTANCE_MATRIX.md)
 
 The Setup EXE wizard lists eligible hosts. For fresh installs on dual-shell
 4026 systems it defaults to Shell64 17.0. For managed upgrades, keep the existing location
 and host selection unless you intend to relocate the installation through the
 Setup EXE.
 
-Both 0.2.2 installer formats are planned to ship unsigned pending Authenticode
+Both 0.2.3 installer formats are planned to ship unsigned pending Authenticode
 signing provider onboarding.
 After installation, open the tool window from **TwinCAT → TwinCAT Assistant** or
 **View → Other Windows → TwinCAT Assistant**.
@@ -44,6 +45,13 @@ Close TcXaeShell before using **Deinstallieren** (**Uninstall**) in the setup wi
 Setup removes the managed installation and its IDE extension and preserves
 data under `%LOCALAPPDATA%\TwinCatAssistant`. See the
 [uninstall policy](CODE_SIGNING.md#system-changes-and-uninstall-instructions).
+
+On a clean reinstall into the same managed installation directory, 0.2.3
+updates retained global and project configuration to use the current package
+and recovers pending project configuration updates. This also applies when
+switching from an x86 host to Shell64. Chats, provider settings and Knowledge
+corpus files stay in the operator's existing state.
+[Managed relocation requirements](INSTALLER_RELOCATION.md)
 
 ## Windows Installer (MSI)
 
