@@ -1,6 +1,7 @@
 import { resolve, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { updateProfile } from './profile-update.mjs';
+import { withPackageVerificationScope } from './package-verification-scope.mjs';
 
 export function validateModelConsent(value) {
   if (!value || Object.keys(value).some(key => !['state', 'provider', 'model', 'acceptSourceDisclosure'].includes(key))
@@ -14,16 +15,18 @@ export function validateModelConsent(value) {
 }
 
 export async function configureNativeModel(input) {
-  const request = validateModelConsent(input);
-  const verified = await updateProfile(request.state, current => {
-    const provider = request.provider ?? request.model.split('/')[0];
-    const next = { ...current, provider, sourceCodeDisclosureAccepted: true };
-    if (request.model) next.model = request.model;
-    else if (next.model?.split('/')[0] !== provider) delete next.model;
-    return next;
+  return withPackageVerificationScope(async () => {
+    const request = validateModelConsent(input);
+    const verified = await updateProfile(request.state, current => {
+      const provider = request.provider ?? request.model.split('/')[0];
+      const next = { ...current, provider, sourceCodeDisclosureAccepted: true };
+      if (request.model) next.model = request.model;
+      else if (next.model?.split('/')[0] !== provider) delete next.model;
+      return next;
+    });
+    if (!verified.modelCallsEnabled) throw new Error('Model policy not verified');
+    return { configured: true, model: verified.settings.model };
   });
-  if (!verified.modelCallsEnabled) throw new Error('Model policy not verified');
-  return { configured: true, model: verified.settings.model };
 }
 
 async function main() {
@@ -40,5 +43,5 @@ async function main() {
   process.stdout.write('{"configured":true}\n');
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { await main(); } catch { process.stdout.write('{"configured":false}\n'); process.exitCode = 1; }
+  try { await withPackageVerificationScope(main); } catch { process.stdout.write('{"configured":false}\n'); process.exitCode = 1; }
 }

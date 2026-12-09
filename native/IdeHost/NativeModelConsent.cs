@@ -40,7 +40,8 @@ namespace TwinCatAssistant.Native
                 await process.StandardInput.BaseStream.WriteAsync(request, 0, request.Length);
                 process.StandardInput.Close();
                 var response = NativeChatSession.ReadReadyAsync(process.StandardOutput);
-                if (await Task.WhenAny(response, Task.Delay(15000)) != response)
+                // Full package verification on slower industrial PCs can exceed 15 seconds.
+                if (await Task.WhenAny(response, Task.Delay(180000)) != response)
                 {
                     try { process.Kill(); } catch { }
                     throw new IOException("Model setup timed out. No automatic retry.");

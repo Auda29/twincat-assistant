@@ -60,8 +60,8 @@ namespace TwinCatAssistant.Native
                 process.StandardInput.Close();
                 var read = NativeChatSession.ReadReadyAsync(process.StandardOutput, 160000);
                 // A version transition verifies both complete package inventories.
-                // Keep a finite ceiling with room for the measured migration I/O.
-                if (await Task.WhenAny(read, Task.Delay(120000)) != read)
+                // Keep a finite ceiling with room for cold-cache IPC I/O.
+                if (await Task.WhenAny(read, Task.Delay(240000)) != read)
                 { try { process.Kill(); } catch { } throw new NativeMcpSetupException("timeout"); }
                 var result = new JavaScriptSerializer().Deserialize<NativeMcpWorkspace>(await read);
                 if (result?.configured == false)

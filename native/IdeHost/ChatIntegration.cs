@@ -1381,7 +1381,7 @@ namespace TwinCatAssistant.Native
                 var expected = new { selection.sessionId, selection.epoch, selection.documentId };
                 await _browser.CoreWebView2.ExecuteScriptAsync("window.__twinCatPolicy='pending';window.__twinCatChat.refreshPolicy(" + serializer.Serialize(expected)
                     + "," + serializer.Serialize(provider) + "," + serializer.Serialize(model) + ").then(()=>window.__twinCatPolicy='ready',()=>window.__twinCatPolicy='failed');");
-                var deadline = DateTime.UtcNow.AddSeconds(20);
+                var deadline = DateTime.UtcNow.AddSeconds(45);
                 bool confirmed = false;
                 while (!_disposed && DateTime.UtcNow < deadline)
                 {
