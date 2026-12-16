@@ -257,7 +257,7 @@ test('mismatched shell identity or missing preflight requirements fail closed', 
 });
 
 test('WebView2 preflight requires at least one valid runtime at or above the minimum', { skip: skipShell }, async () => {
-  for (const versions of [['105.0.1343.27'], ['not-a-version'], [''], ['105.0.1343.27', 'not-a-version']]) {
+  for (const versions of [['105.0.1343.27'], ['110.99'], ['not-a-version'], [''], ['105.0.1343.27', 'not-a-version']]) {
     const result = await evaluate(facts({ webView2: versions.map(version => ({ version })) }), ['-RequireAlphaTarget']);
     assert.equal(result.status, 3, result.stderr);
     const host = only(result.document);
@@ -268,7 +268,7 @@ test('WebView2 preflight requires at least one valid runtime at or above the min
       `Detected versions: ${versions.map(version => version || '(empty)').join(', ')}.`,
     ]);
   }
-  for (const versions of [['111.0.0.0'], ['105.0.1343.27', '130.0.0.0']]) {
+  for (const versions of [['111.0'], ['111.0.0'], ['111.0.0.0'], ['105.0.1343.27', '130.0.0.0']]) {
     const result = await evaluate(facts({ webView2: versions.map(version => ({ version })) }), ['-RequireAlphaTarget']);
     assert.equal(result.status, 0, result.stderr);
     const host = only(result.document);

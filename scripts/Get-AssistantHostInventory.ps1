@@ -511,15 +511,19 @@ function Get-HostEvaluation($Facts, $Targets) {
                     if ($webView2.Count -eq 0) {
                         $classification = 'prerequisite-missing'; $reasons += 'No WebView2 runtime is registered.'
                     } elseif ($minimumWebView2) {
-                        $minimumRuntimeVersion = [version]$minimumWebView2
+                        $parsedMinimum = [version]$minimumWebView2
+                        $minimumRuntimeVersion = [version]::new($parsedMinimum.Major, $parsedMinimum.Minor, [Math]::Max(0, $parsedMinimum.Build), [Math]::Max(0, $parsedMinimum.Revision))
                         $hasCompatibleRuntime = $false
                         $detectedVersions = @()
                         foreach ($runtime in $webView2) {
                             $versionText = [string](Get-Prop $runtime 'version')
                             $runtimeVersion = $null
-                            if ([version]::TryParse($versionText, [ref]$runtimeVersion) -and $runtimeVersion -ge $minimumRuntimeVersion) {
-                                $hasCompatibleRuntime = $true
-                                break
+                            if ([version]::TryParse($versionText, [ref]$runtimeVersion)) {
+                                $normalizedRuntimeVersion = [version]::new($runtimeVersion.Major, $runtimeVersion.Minor, [Math]::Max(0, $runtimeVersion.Build), [Math]::Max(0, $runtimeVersion.Revision))
+                                if ($normalizedRuntimeVersion -ge $minimumRuntimeVersion) {
+                                    $hasCompatibleRuntime = $true
+                                    break
+                                }
                             }
                             $detectedVersions += if ([string]::IsNullOrWhiteSpace($versionText)) { '(empty)' } else { $versionText }
                         }
