@@ -1,22 +1,27 @@
 # Local development and operator setup
 
-The 0.2.4 MSI, Setup EXE, SHA-256 checksums and build provenance are published
+The 0.2.5 MSI, Setup EXE, SHA-256 checksums and build provenance are published
 on GitHub.
-[0.2.4 GitHub Release](https://github.com/Auda29/twincat-assistant/releases/tag/native-v0.2.4) ·
-[0.2.4 release notes](releases/native-v0.2.4.md#installation-and-pinned-inputs)
+[0.2.5 GitHub Release](https://github.com/Auda29/twincat-assistant/releases/tag/native-v0.2.5) ·
+[0.2.5 release notes](releases/native-v0.2.5.md#installation-and-pinned-inputs)
 The development commands below apply to source checkouts.
 
 Run the development commands at the repository root. Windows operator commands
 require the built native helper for safe JSON reads and Job Object ownership.
 Build it before running `init`, `doctor`, tests or `start` on Windows.
 
-TwinCAT Assistant 0.2.4 supports these installation targets on Windows x64:
+TwinCAT Assistant 0.2.5 supports these installation targets on Windows x64:
 
 | TwinCAT XAE | TcXaeShell | Host target |
 | --- | --- | --- |
 | 3.1.4024.78 | 15.0 (32-bit) | `tcxaeshell-x86-tc4024` |
 | 3.1.4026.29 | 15.0 (32-bit) | `tcxaeshell-x86-tc4026` |
 | 3.1.4026.29 | 17.0 (64-bit / Shell64) | `tcxaeshell64-amd64-tc4026` |
+
+All three targets require WebView2 Runtime `>= 111.0.0.0` (Chromium 111+)
+for the embedded chat UI. Update WebView2 Runtime before installing on older
+Windows 10 LTSC images that ship WebView2 105, such as `105.0.1343.27`.
+Host preflight classifies older runtimes as `prerequisite-missing`.
 
 During 0.2.2 acceptance, both 4026 targets passed live MSI install, launch,
 clean shutdown and uninstall on Windows 10 IoT Enterprise LTSC 2021
@@ -29,7 +34,7 @@ The Setup EXE wizard lists eligible hosts. For fresh installs on dual-shell
 and host selection unless you intend to relocate the installation through the
 Setup EXE.
 
-Both 0.2.4 installer formats ship unsigned pending Authenticode
+Both 0.2.5 installer formats ship unsigned pending Authenticode
 signing provider onboarding.
 After installation, open the tool window from **TwinCAT → TwinCAT Assistant** or
 **View → Other Windows → TwinCAT Assistant**.
@@ -45,7 +50,7 @@ Setup removes the managed installation and its IDE extension and preserves
 data under `%LOCALAPPDATA%\TwinCatAssistant`. See the
 [uninstall policy](CODE_SIGNING.md#system-changes-and-uninstall-instructions).
 
-On a clean reinstall into the same managed installation directory, 0.2.4
+On a clean reinstall into the same managed installation directory, 0.2.5
 updates retained global and project configuration to use the current package
 and recovers pending project configuration updates. This also applies when
 switching from an x86 host to Shell64. Chats, provider settings and Knowledge

@@ -1,14 +1,20 @@
 # Implementation status
 
-## 0.2.4
+## 0.2.5
 
-Application `0.2.4` / native `0.2.4.0` supports TwinCAT 3.1.4026.29
+Application `0.2.5` / native `0.2.5.0` supports TwinCAT 3.1.4026.29
 with TcXaeShell 17.0 (64-bit / Shell64) or TcXaeShell 15.0 (32-bit), and
 retains TwinCAT 3.1.4024.78 with TcXaeShell 15.0 (32-bit). The package
 contains both host architectures. Setup and fresh MSI install default to
 Shell64 on dual-shell 4026 systems. MSI repair and upgrade protect the saved
 host selection. Managed relocation and policy rollback cover both
 architectures, including compatibility with the 0.2.1 legacy payload.
+
+Provider consent waits up to 180 seconds, MCP project preparation up to
+240 seconds, and WebView2 policy readback up to 45 seconds. Native model
+configuration verifies the package inventory once per request. All three
+hosts require WebView2 Runtime `>= 111.0.0.0`. Embedded chat provides a
+scoped `100vh` fallback for engines without `dvh` support.
 
 Manifest verification hashes up to 16 files concurrently. Native chat startup
 can wait up to 240 seconds and WebView2 navigation readiness up to 90 seconds.
@@ -27,9 +33,9 @@ ST section-editor reader remains gated to `TwinCATPlcControl 3.1.4024.0`.
 Saved-file ST reading and editing use Engineering MCP.
 
 The MSI, Setup EXE, build provenance and checksums are published on the
-[0.2.4 GitHub Release](https://github.com/Auda29/twincat-assistant/releases/tag/native-v0.2.4).
+[0.2.5 GitHub Release](https://github.com/Auda29/twincat-assistant/releases/tag/native-v0.2.5).
 SignPath Foundation prequalification remains open.
-[0.2.4 release notes](releases/native-v0.2.4.md) ·
+[0.2.5 release notes](releases/native-v0.2.5.md) ·
 [Host acceptance](HOST_ACCEPTANCE_MATRIX.md)
 
 ## 0.2.1

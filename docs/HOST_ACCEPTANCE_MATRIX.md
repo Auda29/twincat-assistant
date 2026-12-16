@@ -1,9 +1,14 @@
 # Assistant host targets, compatibility matrix and host acceptance
 
 The host matrix builds on the [installation variants](HOST_COMPATIBILITY.md)
-research. TwinCAT Assistant 0.2.2 supports the original 4024 shell and both
+research. TwinCAT Assistant 0.2.5 supports the original 4024 shell and both
 4026 shells. Static preflight and installer transactions cover all three
 targets. Live acceptance is recorded below by host and workflow.
+
+All three targets require WebView2 Runtime `>= 111.0.0.0` (Chromium 111+)
+for the full embedded chat UI. Host preflight reports older runtimes as
+`prerequisite-missing`. Update WebView2 Runtime on older Windows 10 LTSC
+images that ship version 105, including the 0.2.2 reference image below.
 
 Machine-readable sources:
 
