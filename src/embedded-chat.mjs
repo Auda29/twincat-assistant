@@ -498,6 +498,10 @@ export async function installEmbeddedChat(scope = window, preferredLanguage = nu
   style.textContent = `html[data-twincat-embedded] .oc-draft-starters{display:none}
     html[data-twincat-embedded] .main-content-safe-area > .absolute.left-0.top-0.z-30,
     html[data-twincat-embedded] header.header-safe-area{display:none}
+    @supports not (height:100dvh) {
+      html[data-twincat-embedded] .main-content-safe-area{height:100vh !important}
+      html[data-twincat-embedded] .min-h-dvh{min-height:100vh !important}
+    }
     html[data-twincat-chat-selection="empty"] .oc-draft-center h1,
     html[data-twincat-chat-selection="empty"] form:has([data-testid="chat-input"]){display:none}
     .tc-chat-intro{max-width:28rem;font:inherit;font-size:14px;line-height:1.6;color:var(--muted-foreground);text-wrap:balance}

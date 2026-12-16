@@ -505,8 +505,29 @@ function Get-HostEvaluation($Facts, $Targets) {
                 if ($minimum -and (-not $release -or [int]$release -lt [int]$minimum)) {
                     $classification = 'prerequisite-missing'; $reasons += ".NET Framework release $release is below $minimum (4.7.2)."
                 }
-                if ((Get-Prop $target 'prerequisites.webView2Runtime.required') -and @(Get-Prop $Facts 'prerequisites.webView2').Count -eq 0) {
-                    $classification = 'prerequisite-missing'; $reasons += 'No WebView2 runtime is registered.'
+                if (Get-Prop $target 'prerequisites.webView2Runtime.required') {
+                    $webView2 = @(Get-Prop $Facts 'prerequisites.webView2' | Where-Object { $null -ne $_ })
+                    $minimumWebView2 = Get-Prop $target 'prerequisites.webView2Runtime.minimumVersion'
+                    if ($webView2.Count -eq 0) {
+                        $classification = 'prerequisite-missing'; $reasons += 'No WebView2 runtime is registered.'
+                    } elseif ($minimumWebView2) {
+                        $minimumRuntimeVersion = [version]$minimumWebView2
+                        $hasCompatibleRuntime = $false
+                        $detectedVersions = @()
+                        foreach ($runtime in $webView2) {
+                            $versionText = [string](Get-Prop $runtime 'version')
+                            $runtimeVersion = $null
+                            if ([version]::TryParse($versionText, [ref]$runtimeVersion) -and $runtimeVersion -ge $minimumRuntimeVersion) {
+                                $hasCompatibleRuntime = $true
+                                break
+                            }
+                            $detectedVersions += if ([string]::IsNullOrWhiteSpace($versionText)) { '(empty)' } else { $versionText }
+                        }
+                        if (-not $hasCompatibleRuntime) {
+                            $classification = 'prerequisite-missing'
+                            $reasons += "WebView2 runtime minimum is $minimumWebView2 (Chromium 111+ required for the embedded chat UI). Detected versions: $($detectedVersions -join ', ')."
+                        }
+                    }
                 }
             }
             if ($classification -eq 'alpha-target' -and -not (@(Get-Prop $target 'twinCat.verifiedBuilds') -contains $version)) {

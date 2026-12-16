@@ -102,7 +102,8 @@ test('target description lists the three alpha target configurations', () => {
     ['tcxaeshell-x86-tc4026', 'host/x86', ['3.1.4026.29']],
     ['tcxaeshell64-amd64-tc4026', 'host/amd64', ['3.1.4026.29']],
   ]);
-  for (const { match, twinCat } of alpha) {
+  for (const { match, twinCat, prerequisites } of alpha) {
+    assert.equal(prerequisites.webView2Runtime.minimumVersion, '111.0.0.0');
     const shellMajor = match.processArchitecture === 'amd64' ? 17 : 15;
     assert.equal(match.twinCatFamily, twinCat.family);
     assert.equal(match.shellBaseMajor, shellMajor);
@@ -237,7 +238,7 @@ test('mismatched shell identity or missing preflight requirements fail closed', 
   const cases = [
     [facts({ hosts: [shell({ twinCatIntegration: { present: false, xaeBase: false, xaePlc: false } })] }), 'not-usable', /XAE Base\/Plc integration/],
     [facts({ netfx: 461308 }), 'prerequisite-missing', /\.NET Framework/],
-    [facts({ webView2: [] }), 'prerequisite-missing', /WebView2/],
+    [facts({ webView2: [] }), 'prerequisite-missing', /No WebView2 runtime is registered\./],
     [facts({ version: null }), 'unknown', /not identified/],
     [facts({ hosts: [shell({ executable: { name: 'TcXaeShell.exe', fileVersion: '15.0.1.0', architecture: 'x86' } })] }), 'unknown', /executable version/],
     [dualShellFacts({ hosts: [shell64({ executable: { ...shell64().executable, architecture: 'x86' } })] }), 'unknown', /kind\/architecture/],
@@ -252,6 +253,27 @@ test('mismatched shell identity or missing preflight requirements fail closed', 
     assert.equal(host.classification, classification);
     assert.equal(host.installerDecision, 'refuse');
     assert.match(host.reasons.join(' '), reason);
+  }
+});
+
+test('WebView2 preflight requires at least one valid runtime at or above the minimum', { skip: skipShell }, async () => {
+  for (const versions of [['105.0.1343.27'], ['not-a-version'], [''], ['105.0.1343.27', 'not-a-version']]) {
+    const result = await evaluate(facts({ webView2: versions.map(version => ({ version })) }), ['-RequireAlphaTarget']);
+    assert.equal(result.status, 3, result.stderr);
+    const host = only(result.document);
+    assert.equal(host.classification, 'prerequisite-missing');
+    assert.equal(host.installerDecision, 'refuse');
+    assert.deepEqual(host.reasons, [
+      'WebView2 runtime minimum is 111.0.0.0 (Chromium 111+ required for the embedded chat UI). ' +
+      `Detected versions: ${versions.map(version => version || '(empty)').join(', ')}.`,
+    ]);
+  }
+  for (const versions of [['111.0.0.0'], ['105.0.1343.27', '130.0.0.0']]) {
+    const result = await evaluate(facts({ webView2: versions.map(version => ({ version })) }), ['-RequireAlphaTarget']);
+    assert.equal(result.status, 0, result.stderr);
+    const host = only(result.document);
+    assert.equal(host.classification, 'alpha-target');
+    assert.equal(host.installerDecision, 'eligible');
   }
 });
 

@@ -43,6 +43,7 @@ async function authenticationFixture(t, initialResult = 200) {
   };
   let authResult = initialResult;
   let authPoll;
+  const stylesheets = [];
   const originalObserver = Object.getOwnPropertyDescriptor(globalThis, 'MutationObserver');
   Object.defineProperty(globalThis, 'MutationObserver', { configurable: true, value: class { observe() {} } });
   t.after(() => {
@@ -53,7 +54,7 @@ async function authenticationFixture(t, initialResult = 200) {
     location: { protocol: 'http:', hostname: '127.0.0.1' },
     __twinCatSource: { version: 1, stores: { ui, sessions, input, config, locale }, activate() {}, composer: () => ({ references: [] }) },
     document: {
-      documentElement: { dataset: {} }, head: { append() {} },
+      documentElement: { dataset: {} }, head: { append: style => stylesheets.push(style.textContent) },
       createElement: () => ({}), querySelector: () => null, querySelectorAll: () => [],
     },
     addEventListener() {},
@@ -71,10 +72,19 @@ async function authenticationFixture(t, initialResult = 200) {
   };
   await installEmbeddedChat(scope);
   return {
+    stylesheets,
     state: () => scope.__twinCatChat.state(),
     async poll(result) { authResult = result; await authPoll(); },
   };
 }
+
+test('embedded chat injects scoped viewport height fallbacks for engines without dvh', async t => {
+  const { stylesheets } = await authenticationFixture(t);
+  const fallback = stylesheets.join('\n').match(/@supports not \(height:100dvh\)\s*\{([^]*?)\n\s*\}/);
+  assert.ok(fallback);
+  assert.match(fallback[1], /html\[data-twincat-embedded\] \.main-content-safe-area\{height:100vh !important\}/);
+  assert.match(fallback[1], /html\[data-twincat-embedded\] \.min-h-dvh\{min-height:100vh !important\}/);
+});
 
 const authenticationFailures = {
   'HTTP 503': () => 503,
